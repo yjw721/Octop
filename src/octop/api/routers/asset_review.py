@@ -1,7 +1,7 @@
 """Asset appraisal business API — project foundation."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -112,3 +112,68 @@ async def update_project(
     if project is None:
         raise HTTPException(status_code=404, detail="project not found")
     return project
+
+class ProjectMemberWriteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    member_role: Literal["editor", "reviewer", "viewer"]
+
+
+@router.get("/projects/{project_id}/members", summary="List appraisal project members")
+async def list_project_members(
+    project_id: str,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> list[dict[str, Any]]:
+    members = _repository(server).list_members_for_user(project_id, user.id)
+    if members is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    return members
+
+
+@router.put(
+    "/projects/{project_id}/members/{member_user_id}",
+    summary="Add or update an appraisal project member",
+)
+async def upsert_project_member(
+    project_id: str,
+    member_user_id: int,
+    body: ProjectMemberWriteBody,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, bool]:
+    try:
+        _repository(server).upsert_member_for_owner(
+            project_id, user.id, member_user_id, body.member_role
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"success": True}
+
+
+@router.delete(
+    "/projects/{project_id}/members/{member_user_id}",
+    summary="Remove an appraisal project member",
+)
+async def remove_project_member(
+    project_id: str,
+    member_user_id: int,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, bool]:
+    try:
+        _repository(server).remove_member_for_owner(project_id, user.id, member_user_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"success": True}

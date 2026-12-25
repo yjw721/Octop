@@ -160,3 +160,127 @@ class AssetReviewProjectRepository:
                 ),
             )
         return self.get_for_user(project_id, user_id)
+
+    def list_members_for_user(
+        self, project_id: str, user_id: int
+    ) -> list[dict[str, Any]] | None:
+        if self.get_for_user(project_id, user_id) is None:
+            return None
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT m.user_id, u.username, u.display_name, m.member_role,
+                       m.added_by_user_id, m.created_at
+                FROM ar_project_members m
+                JOIN users u ON u.id = m.user_id
+                WHERE m.project_id = ?
+                ORDER BY CASE m.member_role
+                    WHEN 'owner' THEN 0 WHEN 'editor' THEN 1
+                    WHEN 'reviewer' THEN 2 ELSE 3 END,
+                    u.username COLLATE NOCASE
+                """,
+                (project_id,),
+            ).fetchall()
+        return [{key: row[key] for key in row.keys()} for row in rows]
+
+    def upsert_member_for_owner(
+        self,
+        project_id: str,
+        actor_user_id: int,
+        member_user_id: int,
+        member_role: str,
+    ) -> bool:
+        now = int(time.time())
+        with self._db.transaction() as conn:
+            project = conn.execute(
+                """
+                SELECT p.owner_user_id, m.member_role AS actor_role
+                FROM ar_projects p
+                JOIN ar_project_members m ON m.project_id = p.project_id
+                WHERE p.project_id = ? AND m.user_id = ?
+                """,
+                (project_id, actor_user_id),
+            ).fetchone()
+            if project is None:
+                raise LookupError("project not found")
+            if project["actor_role"] != "owner":
+                raise PermissionError("only the project owner can manage members")
+            if member_user_id == project["owner_user_id"]:
+                raise ValueError("project owner role cannot be changed")
+            target = conn.execute(
+                "SELECT id FROM users WHERE id = ?", (member_user_id,)
+            ).fetchone()
+            if target is None:
+                raise LookupError("user not found")
+            conn.execute(
+                """
+                INSERT INTO ar_project_members (
+                    project_id, user_id, member_role, added_by_user_id, created_at
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(project_id, user_id)
+                DO UPDATE SET member_role = excluded.member_role,
+                              added_by_user_id = excluded.added_by_user_id
+                """,
+                (project_id, member_user_id, member_role, actor_user_id, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO ar_audit_logs (
+                    event_id, project_id, actor_user_id, action, target_type,
+                    target_id, details_json, created_at
+                ) VALUES (?, ?, ?, 'project.member_upserted', 'project_member', ?, ?, ?)
+                """,
+                (
+                    new_ulid(),
+                    project_id,
+                    actor_user_id,
+                    str(member_user_id),
+                    _dump({"user_id": member_user_id, "member_role": member_role}),
+                    now,
+                ),
+            )
+        return True
+
+    def remove_member_for_owner(
+        self, project_id: str, actor_user_id: int, member_user_id: int
+    ) -> bool:
+        now = int(time.time())
+        with self._db.transaction() as conn:
+            project = conn.execute(
+                """
+                SELECT p.owner_user_id, m.member_role AS actor_role
+                FROM ar_projects p
+                JOIN ar_project_members m ON m.project_id = p.project_id
+                WHERE p.project_id = ? AND m.user_id = ?
+                """,
+                (project_id, actor_user_id),
+            ).fetchone()
+            if project is None:
+                raise LookupError("project not found")
+            if project["actor_role"] != "owner":
+                raise PermissionError("only the project owner can manage members")
+            if member_user_id == project["owner_user_id"]:
+                raise ValueError("project owner cannot be removed")
+            deleted = conn.execute(
+                "DELETE FROM ar_project_members WHERE project_id = ? AND user_id = ?",
+                (project_id, member_user_id),
+            )
+            if deleted.rowcount == 0:
+                raise LookupError("project member not found")
+            conn.execute(
+                """
+                INSERT INTO ar_audit_logs (
+                    event_id, project_id, actor_user_id, action, target_type,
+                    target_id, details_json, created_at
+                ) VALUES (?, ?, ?, 'project.member_removed', 'project_member', ?, ?, ?)
+                """,
+                (
+                    new_ulid(),
+                    project_id,
+                    actor_user_id,
+                    str(member_user_id),
+                    _dump({"user_id": member_user_id}),
+                    now,
+                ),
+            )
+        return True
