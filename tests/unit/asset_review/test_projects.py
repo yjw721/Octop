@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from octop.infra.asset_review.projects import AssetReviewProjectRepository
 from octop.infra.db.pool import SqlitePool
 
@@ -62,5 +64,31 @@ def test_project_list_is_scoped_to_membership(tmp_path: Path) -> None:
 
         assert [row["name"] for row in repo.list_for_user(1)] == ["项目一"]
         assert [row["name"] for row in repo.list_for_user(2)] == ["项目二"]
+    finally:
+        db.close()
+
+def test_project_updates_require_editor_membership(tmp_path: Path) -> None:
+    db = _database(tmp_path)
+    try:
+        repo = AssetReviewProjectRepository(db)
+        project = repo.create(owner_user_id=1, values={"name": "项目一"})
+        updated = repo.update_for_user(
+            project["project_id"], 1, {"description": "已补充项目说明", "status": "in_progress"}
+        )
+        assert updated is not None
+        assert updated["description"] == "已补充项目说明"
+        assert updated["status"] == "in_progress"
+
+        with db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO ar_project_members (
+                    project_id, user_id, member_role, added_by_user_id, created_at
+                ) VALUES (?, 2, 'viewer', 1, 1)
+                """,
+                (project["project_id"],),
+            )
+        with pytest.raises(PermissionError):
+            repo.update_for_user(project["project_id"], 2, {"description": "不应被写入"})
     finally:
         db.close()

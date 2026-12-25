@@ -68,7 +68,7 @@ class AssetReviewProjectRepository:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    project_id, values.get("project_code"), values["name"],
+                    project_id, values.get("project_code") or None, values["name"],
                     values.get("valuation_purpose"), values.get("valuation_type"),
                     values.get("client_name"), values.get("appraised_entity_name"),
                     values.get("benchmark_date"), values.get("description"),
@@ -107,6 +107,8 @@ class AssetReviewProjectRepository:
         updates = {key: value for key, value in values.items() if key in allowed}
         if not updates:
             return self.get_for_user(project_id, user_id)
+        if "project_code" in updates and not updates["project_code"]:
+            updates["project_code"] = None
         now = int(time.time())
         assignments = ", ".join(f"{key} = ?" for key in updates)
         with self._db.transaction() as conn:
