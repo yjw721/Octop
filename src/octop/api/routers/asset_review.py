@@ -27,6 +27,20 @@ class ProjectCreateBody(BaseModel):
     description: str | None = Field(default=None, max_length=4000)
 
 
+
+class ProjectPatchBody(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    name: str | None = Field(default=None, min_length=2, max_length=200)
+    project_code: str | None = Field(default=None, max_length=80)
+    valuation_purpose: str | None = Field(default=None, max_length=200)
+    valuation_type: str | None = Field(default=None, max_length=120)
+    client_name: str | None = Field(default=None, max_length=200)
+    appraised_entity_name: str | None = Field(default=None, max_length=200)
+    benchmark_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    description: str | None = Field(default=None, max_length=4000)
+    status: str | None = Field(default=None, pattern=r"^(draft|in_progress|completed|archived)$")
+
 def _repository(server: OctopServer) -> AssetReviewProjectRepository:
     if server.services is None:
         raise HTTPException(status_code=503, detail="database is not ready")
@@ -69,6 +83,30 @@ async def get_project(
     server: OctopServer = Depends(get_server),
 ) -> dict[str, Any]:
     project = _repository(server).get_for_user(project_id, user.id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    return project
+
+
+@router.patch("/projects/{project_id}", summary="Update an appraisal project")
+async def update_project(
+    project_id: str,
+    body: ProjectPatchBody,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, Any]:
+    values = body.model_dump(exclude_unset=True)
+    if "name" in values and not values["name"]:
+        raise HTTPException(status_code=422, detail="project name cannot be empty")
+    try:
+        project = _repository(server).update_for_user(project_id, user.id, values)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except Exception as exc:
+        if "idx_ar_projects_code" in str(exc) or "UNIQUE constraint failed: ar_projects.project_code" in str(exc):
+            raise HTTPException(status_code=409, detail="project code already exists") from exc
+        raise
     if project is None:
         raise HTTPException(status_code=404, detail="project not found")
     return project

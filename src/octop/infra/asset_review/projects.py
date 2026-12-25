@@ -95,3 +95,39 @@ class AssetReviewProjectRepository:
         result = self.get_for_user(project_id, owner_user_id)
         assert result is not None
         return result
+
+    def update_for_user(
+        self, project_id: str, user_id: int, values: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        allowed = {
+            "project_code", "name", "valuation_purpose", "valuation_type",
+            "client_name", "appraised_entity_name", "benchmark_date",
+            "description", "status",
+        }
+        updates = {key: value for key, value in values.items() if key in allowed}
+        if not updates:
+            return self.get_for_user(project_id, user_id)
+        now = int(time.time())
+        assignments = ", ".join(f"{key} = ?" for key in updates)
+        with self._db.transaction() as conn:
+            member = conn.execute(
+                "SELECT member_role FROM ar_project_members WHERE project_id = ? AND user_id = ?",
+                (project_id, user_id),
+            ).fetchone()
+            if member is None:
+                return None
+            if member["member_role"] not in ("owner", "editor"):
+                raise PermissionError("project is read-only for this member")
+            conn.execute(
+                f"UPDATE ar_projects SET {assignments}, updated_at = ? WHERE project_id = ?",
+                (*updates.values(), now, project_id),
+            )
+            conn.execute(
+                """INSERT INTO ar_audit_logs (
+                    event_id, project_id, actor_user_id, action, target_type,
+                    target_id, details_json, created_at
+                ) VALUES (?, ?, ?, 'project.updated', 'project', ?, ?, ?)""",
+                (new_ulid(), project_id, user_id, project_id,
+                 _dump({"changed_fields": sorted(updates)}), now),
+            )
+        return self.get_for_user(project_id, user_id)
