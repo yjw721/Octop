@@ -6,6 +6,8 @@ import {
   assetReviewApi,
   type AssetReviewChapterDraft,
   type AssetReviewReport,
+  type AssetReviewReportIssue,
+  type AssetReviewReportWorkflowEvent,
   type AssetReviewReportSection,
   type AssetReviewReportTemplate,
 } from "../../api/modules/assetReview";
@@ -22,6 +24,8 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [reportDetails, setReportDetails] = useState<Record<string, AssetReviewReport>>({});
+  const [workflowEvents, setWorkflowEvents] = useState<Record<string, AssetReviewReportWorkflowEvent[]>>({});
+  const [reportIssues, setReportIssues] = useState<Record<string, AssetReviewReportIssue[]>>({});
   const [chapterDrafts, setChapterDrafts] = useState<Record<string, AssetReviewChapterDraft[]>>({});
   const [generatingChapter, setGeneratingChapter] = useState<string>();
   const [editingDraft, setEditingDraft] = useState<AssetReviewChapterDraft>();
@@ -75,8 +79,14 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
 
   const loadReportDetails = async (report: AssetReviewReport) => {
     try {
-      const result = await assetReviewApi.getReport(report.report_id);
+      const [result, eventResult, issueResult] = await Promise.all([
+        assetReviewApi.getReport(report.report_id),
+        assetReviewApi.listReportWorkflowEvents(report.report_id),
+        assetReviewApi.listReportIssues(report.report_id),
+      ]);
       setReportDetails((current) => ({ ...current, [report.report_id]: result.report }));
+      setWorkflowEvents((current) => ({ ...current, [report.report_id]: eventResult.items }));
+      setReportIssues((current) => ({ ...current, [report.report_id]: issueResult.items }));
       await Promise.all((result.report.sections ?? []).map(async (section) => {
         const drafts = await assetReviewApi.listChapterDrafts(report.report_id, section.section_code);
         setChapterDrafts((current) => ({
@@ -235,8 +245,73 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
         expandedRowRender={(row) => {
           const detail = reportDetails[row.report_id];
           if (!detail) return <Typography.Text type="secondary">正在加载章节信息…</Typography.Text>;
+          const statusLabels: Record<string, string> = {
+            drafting: "编写中",
+            submitted: "已报送",
+            in_review: "审核中",
+            rectification: "整改中",
+            approved: "审核通过",
+            finalized: "已定稿",
+          };
+          const issueStatusLabels: Record<string, string> = {
+            open: "待答复",
+            responded: "待复核",
+            resolved: "已解决",
+            closed: "已关闭",
+          };
+          const eventItems = workflowEvents[row.report_id] ?? [];
+          const issues = reportIssues[row.report_id] ?? [];
           return (
             <Space direction="vertical" size={12} style={{ width: "100%" }}>
+              <Card size="small" title="报告级审核与整改">
+                <Space wrap style={{ marginBottom: 8 }}>
+                  <Tag color={detail.workflow_status === "finalized" ? "success" : detail.workflow_status === "rectification" ? "warning" : "processing"}>
+                    {statusLabels[detail.workflow_status] ?? detail.workflow_status}
+                  </Tag>
+                  {detail.reviewer_user_id ? (
+                    <Typography.Text type="secondary">审核人用户 ID：{detail.reviewer_user_id}</Typography.Text>
+                  ) : null}
+                  <Typography.Text type="secondary">整改事项：{issues.length}</Typography.Text>
+                </Space>
+                {issues.length ? (
+                  <Space direction="vertical" size={8} style={{ width: "100%" }}>
+                    {issues.map((issue) => (
+                      <Card key={issue.issue_id} size="small">
+                        <Space wrap>
+                          <Tag color={issue.severity === "critical" ? "error" : issue.severity === "major" ? "warning" : "default"}>
+                            {issue.severity === "critical" ? "重大问题" : issue.severity === "major" ? "一般问题" : "提示"}
+                          </Tag>
+                          <Tag>{issueStatusLabels[issue.status] ?? issue.status}</Tag>
+                          {issue.section_code ? <Tag>章节 {issue.section_code}</Tag> : null}
+                          <Typography.Text strong>{issue.title}</Typography.Text>
+                        </Space>
+                        <Typography.Paragraph style={{ marginTop: 6, marginBottom: 4 }}>
+                          {issue.description}
+                        </Typography.Paragraph>
+                        {issue.response_text ? (
+                          <Typography.Text type="secondary">答复：{issue.response_text}</Typography.Text>
+                        ) : null}
+                      </Card>
+                    ))}
+                  </Space>
+                ) : (
+                  <Typography.Text type="secondary">尚无报告级审核问题记录。</Typography.Text>
+                )}
+                <Typography.Divider style={{ margin: "12px 0" }} />
+                <Typography.Text strong>流程事件</Typography.Text>
+                {eventItems.length ? eventItems.map((event) => (
+                  <div key={event.event_id} style={{ padding: "6px 0", borderBottom: "1px solid #f0f0f0" }}>
+                    <Space wrap>
+                      <Tag>{event.event_type}</Tag>
+                      <Typography.Text type="secondary">
+                        {new Date(event.created_at * 1000).toLocaleString()}
+                      </Typography.Text>
+                      <Typography.Text type="secondary">操作人：{event.actor_user_id}</Typography.Text>
+                    </Space>
+                    {event.comment ? <Typography.Paragraph style={{ margin: "4px 0 0" }}>{event.comment}</Typography.Paragraph> : null}
+                  </div>
+                )) : <Typography.Text type="secondary">暂无流程事件。</Typography.Text>}
+              </Card>
               {(detail.sections ?? []).map((section) => {
                 const key = chapterKey(row.report_id, section.section_code);
                 const drafts = chapterDrafts[key] ?? [];
