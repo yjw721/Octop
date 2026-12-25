@@ -49,6 +49,25 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     }.issubset(tables)
     assert version == 40
 
+    # Re-running startup migrations must be idempotent.
+    run_migrations(db)
+    with db.connect() as conn:
+        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 40
+
+    # Simulate a database restored at v39 and verify the v40 upgrade path.
+    with db.connect() as conn:
+        conn.execute("DROP TABLE asset_review_standard_package_events")
+        conn.execute("UPDATE _schema_version SET version = 39")
+    run_migrations(db)
+    with db.connect() as conn:
+        upgraded_version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
+        upgraded_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'asset_review_standard_package_events'"
+        ).fetchone()
+    assert upgraded_version == 40
+    assert upgraded_table is not None
+
 
 def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: int) -> None:
     repo = AssetReviewRepo(db)
