@@ -57,22 +57,17 @@ def inspect_docx_template(content: bytes) -> dict[str, Any]:
             table_count += 1
             for row_index, row in enumerate(table.rows, 1):
                 for cell_index, cell in enumerate(row.cells, 1):
-                    for paragraph_index, paragraph in enumerate(cell.paragraphs, 1):
-                        paragraph_count += 1
-                        if paragraph_count > _MAX_PARAGRAPHS:
-                            raise ValueError("DOCX 模板段落数量超过安全限制")
-                        for match in _VARIABLE_RE.finditer(paragraph.text or ""):
-                            name = match.group(1).strip()
-                            if name:
-                                occurrences.setdefault(name, []).append(
-                                    {
-                                        **location,
-                                        "table": table_index,
-                                        "row": row_index,
-                                        "cell": cell_index,
-                                        "paragraph": paragraph_index,
-                                    }
-                                )
+                    # Recurse into cells so placeholders inside nested tables are
+                    # discovered with the same locator and safety accounting.
+                    scan_container(
+                        cell,
+                        {
+                            **location,
+                            "table": table_index,
+                            "row": row_index,
+                            "cell": cell_index,
+                        },
+                    )
 
     scan_container(document, {"part": "body"})
     for section_index, section in enumerate(document.sections, 1):
