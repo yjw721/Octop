@@ -6,8 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
-from fastapi import HTTPException
 import pytest
+from fastapi import HTTPException
 
 from octop.api.routers.asset_review import (
     StandardItemReview,
