@@ -796,6 +796,8 @@ async def publish_report_template(
         template = repo.publish_report_template(template_id=template_id, published_by=user.id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if template is None:
+        raise HTTPException(status_code=404, detail="report template not found")
     return {"template": template}
 
 
