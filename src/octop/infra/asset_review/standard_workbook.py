@@ -70,15 +70,20 @@ class WorkbookImportProfile:
         roles_raw = raw.get("sheet_roles", defaults.sheet_roles)
         if not isinstance(roles_raw, dict):
             raise ValueError("asset_review_workbook.sheet_roles must be an object")
-        roles: dict[str, tuple[str, ...]] = {}
+        roles: dict[str, tuple[str, ...]] = dict(defaults.sheet_roles)
         for role, aliases in roles_raw.items():
             if isinstance(aliases, str):
                 aliases = [aliases]
             if not isinstance(aliases, (list, tuple)):
                 raise ValueError(f"asset_review_workbook.sheet_roles.{role} must be a list")
             normalized = tuple(str(alias).strip() for alias in aliases if str(alias).strip())
+            role_name = str(role).strip()
+            if not role_name:
+                raise ValueError("asset_review_workbook sheet role names must not be empty")
             if normalized:
-                roles[str(role).strip()] = normalized
+                roles[role_name] = normalized
+            else:
+                roles.pop(role_name, None)
         try:
             limits = {
                 name: int(raw.get(name, getattr(defaults, name)))
