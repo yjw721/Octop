@@ -38,6 +38,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_standard_packages",
         "asset_review_standard_items",
         "asset_review_standard_events",
+        "asset_review_standard_package_events",
         "asset_review_report_templates",
         "asset_review_template_variables",
         "asset_review_template_events",
@@ -46,7 +47,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_chapter_drafts",
         "asset_review_chapter_draft_events",
     }.issubset(tables)
-    assert version == 39
+    assert version == 40
 
 
 def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: int) -> None:
@@ -241,7 +242,7 @@ def test_standard_workbook_package_review_and_activation(db: SqlitePool, owner_i
     assert len(items) == 2
     assert items[0]["review_state"] == "pending"
     with pytest.raises(ValueError, match="at least one dictionary field"):
-        repo.activate_standard_package(package["package_id"])
+        repo.activate_standard_package(package["package_id"], activated_by=owner_id)
 
     confirmed = repo.review_standard_item(
         item_id=items[0]["item_id"],
@@ -256,6 +257,9 @@ def test_standard_workbook_package_review_and_activation(db: SqlitePool, owner_i
     assert active["status"] == "active"
     assert active["confirmed_count"] == 1
     assert active["confirmed_dictionary_count"] == 1
+    lifecycle_events = repo.list_standard_package_events(package["package_id"])
+    assert [event["event_type"] for event in lifecycle_events] == ["activated", "imported"]
+    assert lifecycle_events[0]["actor_user_id"] == owner_id
     assert active["confirmed_dictionary_count"] == 1
     with pytest.raises(ValueError, match="only draft standard packages"):
         repo.review_standard_item(
@@ -310,7 +314,7 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
         comment="专业确认",
         reviewed_by=owner_id,
     )
-    repo.activate_standard_package(package_id)
+    repo.activate_standard_package(package_id, activated_by=owner_id)
 
     document = repo.create_document(
         project_id=project["project_id"],
