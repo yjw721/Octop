@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Card, Input, Select, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Download, FileOutput, RefreshCw } from "lucide-react";
-import { assetReviewApi, type AssetReviewReport, type AssetReviewReportTemplate } from "../../api/modules/assetReview";
+import {
+  assetReviewApi,
+  type AssetReviewChapterDraft,
+  type AssetReviewReport,
+  type AssetReviewReportSection,
+  type AssetReviewReportTemplate,
+} from "../../api/modules/assetReview";
 import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
 
 type Props = { projectId: string; businessType: string };
@@ -15,6 +21,9 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
   const [periodKey, setPeriodKey] = useState("");
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [reportDetails, setReportDetails] = useState<Record<string, AssetReviewReport>>({});
+  const [chapterDrafts, setChapterDrafts] = useState<Record<string, AssetReviewChapterDraft[]>>({});
+  const [generatingChapter, setGeneratingChapter] = useState<string>();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -54,6 +63,41 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
       message.error(error instanceof Error ? error.message : "报告初稿生成失败");
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const chapterKey = (reportId: string, sectionCode: string) => `${reportId}:${sectionCode}`;
+
+  const loadReportDetails = async (report: AssetReviewReport) => {
+    try {
+      const result = await assetReviewApi.getReport(report.report_id);
+      setReportDetails((current) => ({ ...current, [report.report_id]: result.report }));
+      await Promise.all((result.report.sections ?? []).map(async (section) => {
+        const drafts = await assetReviewApi.listChapterDrafts(report.report_id, section.section_code);
+        setChapterDrafts((current) => ({
+          ...current,
+          [chapterKey(report.report_id, section.section_code)]: drafts.items,
+        }));
+      }));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "章节草稿加载失败");
+    }
+  };
+
+  const generateChapter = async (report: AssetReviewReport, section: AssetReviewReportSection) => {
+    const key = chapterKey(report.report_id, section.section_code);
+    setGeneratingChapter(key);
+    try {
+      const result = await assetReviewApi.generateChapterDraft(report.report_id, section.section_code);
+      setChapterDrafts((current) => ({
+        ...current,
+        [key]: [result.draft, ...(current[key] ?? [])],
+      }));
+      message.success(`章节“${section.section_name}”已生成待审草稿`);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "AI章节生成失败");
+    } finally {
+      setGeneratingChapter(undefined);
     }
   };
 
@@ -119,10 +163,79 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
       <Alert
         type="info"
         showIcon
-        message="当前版本执行模板变量填充和章节上下文装配，不自动撰写专业叙述或形成评估结论。未匹配变量保留在 DOCX 中，供评估人员补充。"
+        message="报告初稿先填充模板变量；展开报告后可逐章调用本地模型生成待审草稿。远程模型不会自动调用，AI内容及事实引用均需专业人员核验。"
         style={{ marginBottom: 12 }}
       />
-      <Table rowKey="report_id" size="small" loading={loading} columns={columns} dataSource={reports} pagination={{ pageSize: 8 }} />
+      <Table
+        rowKey="report_id"
+        size="small"
+        loading={loading}
+        columns={columns}
+        dataSource={reports}
+        pagination={{ pageSize: 8 }}
+        onExpand={(expanded, row) => { if (expanded) void loadReportDetails(row); }}
+        expandedRowRender={(row) => {
+          const detail = reportDetails[row.report_id];
+          if (!detail) return <Typography.Text type="secondary">正在加载章节信息…</Typography.Text>;
+          return (
+            <Space direction="vertical" size={12} style={{ width: "100%" }}>
+              {(detail.sections ?? []).map((section) => {
+                const key = chapterKey(row.report_id, section.section_code);
+                const drafts = chapterDrafts[key] ?? [];
+                return (
+                  <Card
+                    key={section.section_code}
+                    size="small"
+                    title={`${section.ordinal}. ${section.section_name}`}
+                    extra={
+                      <Button
+                        size="small"
+                        type="primary"
+                        loading={generatingChapter === key}
+                        onClick={() => void generateChapter(row, section)}
+                      >
+                        AI生成章节
+                      </Button>
+                    }
+                  >
+                    <Typography.Text type="secondary">
+                      必需字段：{section.required_field_codes.join("、") || "未配置"}
+                      {section.missing_field_codes.length
+                        ? `；报告生成时缺失：${section.missing_field_codes.join("、")}`
+                        : ""}
+                    </Typography.Text>
+                    {drafts.map((draft) => (
+                      <Card key={draft.draft_id} size="small" style={{ marginTop: 10 }}>
+                        <Space wrap>
+                          <Tag color="processing">草稿 v{draft.version}</Tag>
+                          <Tag>{draft.model_ref}</Tag>
+                          <Typography.Text type="secondary">
+                            {new Date(draft.created_at * 1000).toLocaleString()}
+                          </Typography.Text>
+                        </Space>
+                        <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginTop: 10 }}>
+                          {draft.content_markdown}
+                        </Typography.Paragraph>
+                        {draft.citations.length ? (
+                          <Typography.Text type="secondary">
+                            事实引用：{draft.citations.map((item) => item.fact_version_id).join("、")}
+                          </Typography.Text>
+                        ) : null}
+                        {draft.missing_data.length ? (
+                          <Alert type="warning" showIcon message={`缺失资料：${draft.missing_data.join("、")}`} style={{ marginTop: 8 }} />
+                        ) : null}
+                        {draft.warnings.length ? (
+                          <Alert type="warning" showIcon message={draft.warnings.join("；")} style={{ marginTop: 8 }} />
+                        ) : null}
+                      </Card>
+                    ))}
+                  </Card>
+                );
+              })}
+            </Space>
+          );
+        }}
+      />
       {reports[0]?.generation_summary.unresolved_variables.length ? (
         <Typography.Text type="secondary">最近一次初稿尚有变量待补充：{reports[0].generation_summary.unresolved_variables.join("、")}</Typography.Text>
       ) : null}

@@ -167,6 +167,15 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/reports/generate`,
       { method: "POST", body: JSON.stringify(body) },
     ),
+  generateChapterDraft: (reportId: string, sectionCode: string) =>
+    request<{ draft: AssetReviewChapterDraft }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/sections/${encodeURIComponent(sectionCode)}/generate`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+  listChapterDrafts: (reportId: string, sectionCode: string) =>
+    request<{ items: AssetReviewChapterDraft[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/sections/${encodeURIComponent(sectionCode)}/drafts`,
+    ),
   downloadReport: (reportId: string) =>
     requestBlob(`/asset-review/reports/${encodeURIComponent(reportId)}/download`),
   getReport: (reportId: string) =>
@@ -279,6 +288,21 @@ export interface AssetReviewStandardItem {
   review_comment: string;
 }
 
+
+export interface AssetReviewChapterDraft {
+  draft_id: string;
+  report_id: string;
+  section_code: string;
+  version: number;
+  status: "draft" | "accepted" | "rejected";
+  content_markdown: string;
+  citations: Array<{ fact_version_id: string; field_code: string }>;
+  missing_data: string[];
+  warnings: string[];
+  model_ref: string;
+  prompt_version: string;
+  created_at: number;
+}
 
 export interface AssetReviewReportSection {
   section_id: string;
