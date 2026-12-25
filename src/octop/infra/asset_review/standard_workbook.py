@@ -455,7 +455,7 @@ def parse_standard_workbook(
                     ),
                     "",
                 )
-            )
+            ).casefold()
             for item in items
             if item.get("sheet_role") == "dictionary"
         }
@@ -473,7 +473,7 @@ def parse_standard_workbook(
                     "",
                 )
             )
-            if target and target not in dictionary:
+            if target and target.casefold() not in dictionary:
                 warnings.append(
                     {
                         "sheet_name": item["sheet_name"],
@@ -502,7 +502,7 @@ def parse_standard_workbook(
                 if code.strip()
             ]
             for field_code in referenced_codes:
-                if field_code not in dictionary:
+                if field_code.casefold() not in dictionary:
                     warnings.append(
                         {
                             "sheet_name": item["sheet_name"],
