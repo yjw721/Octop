@@ -490,25 +490,19 @@ def _validate_standard_workbook(filename: str, content: bytes) -> None:
         raise HTTPException(status_code=415, detail="invalid Excel workbook container") from exc
 
 
-def _standard_package_or_404(
-    repo: AssetReviewRepo, package_id: str, user: User
-) -> dict[str, Any]:
+def _standard_package_or_404(repo: AssetReviewRepo, package_id: str, user: User) -> dict[str, Any]:
     package = repo.get_standard_package(package_id)
     if package is None or (not user.is_admin and int(package["owner_user_id"]) != user.id):
         raise HTTPException(status_code=404, detail="standard package not found")
     return package
 
 
-def _standard_item_or_404(
-    repo: AssetReviewRepo, item_id: str, user: User
-) -> dict[str, Any]:
+def _standard_item_or_404(repo: AssetReviewRepo, item_id: str, user: User) -> dict[str, Any]:
     item = repo.get_standard_item(item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="standard item not found")
     package = repo.get_standard_package(str(item["package_id"]))
-    if package is None or (
-        not user.is_admin and int(package["owner_user_id"]) != user.id
-    ):
+    if package is None or (not user.is_admin and int(package["owner_user_id"]) != user.id):
         # Keep the response identical for unknown and cross-owner item IDs.
         raise HTTPException(status_code=404, detail="standard item not found")
     return item
@@ -537,9 +531,7 @@ async def import_standard_workbook(
         raise HTTPException(
             status_code=500, detail="institution workbook import profile is invalid"
         ) from exc
-    content = await _read_request_capped(
-        request, min(max_bytes, import_profile.max_workbook_bytes)
-    )
+    content = await _read_request_capped(request, min(max_bytes, import_profile.max_workbook_bytes))
     if not content:
         raise HTTPException(status_code=400, detail="uploaded workbook is empty")
     filename = Path(unquote(filename_header).replace(chr(92), "/")).name
@@ -580,11 +572,7 @@ async def list_standard_packages(
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
-    return {
-        "items": _repo(server).list_standard_packages(
-            user_id=user.id, is_admin=user.is_admin
-        )
-    }
+    return {"items": _repo(server).list_standard_packages(user_id=user.id, is_admin=user.is_admin)}
 
 
 @router.get("/standards/packages/{package_id}")
