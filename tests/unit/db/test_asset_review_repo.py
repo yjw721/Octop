@@ -46,7 +46,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_chapter_drafts",
         "asset_review_chapter_draft_events",
     }.issubset(tables)
-    assert version == 42
+    assert version == 43
     with db.connect() as conn:
         item_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(asset_review_standard_items)")
