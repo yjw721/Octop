@@ -1097,6 +1097,10 @@ class AssetReviewRepo:
             draft = self._decode_chapter_draft(row) or {}
             if draft["status"] != "draft":
                 raise ValueError("only pending chapter drafts can be reviewed")
+            if decision == "accepted" and (
+                draft.get("missing_data") or draft.get("warnings")
+            ) and not comment.strip():
+                raise ValueError("a review comment is required when accepting warnings or missing data")
             latest = conn.execute(
                 "SELECT MAX(version) AS latest_version FROM asset_review_chapter_drafts "
                 "WHERE report_id = ? AND section_code = ?",

@@ -441,13 +441,6 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
     )
     assert chapter["version"] == 1
     assert repo.list_chapter_draft_events(chapter["draft_id"])[0]["event_type"] == "generated"
-    with pytest.raises(ValueError, match="only the latest chapter draft"):
-        repo.review_chapter_draft(
-            draft_id=chapter["draft_id"],
-            decision="accepted",
-            comment="",
-            reviewed_by=owner_id,
-        )
     revised = repo.create_chapter_draft(
         report_id=report["report_id"],
         section_code="C1",
@@ -462,6 +455,13 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
     )
     assert revised["version"] == 2
     assert repo.list_chapter_draft_events(revised["draft_id"])[0]["event_type"] == "revised"
+    with pytest.raises(ValueError, match="only the latest chapter draft"):
+        repo.review_chapter_draft(
+            draft_id=chapter["draft_id"],
+            decision="accepted",
+            comment="已核对",
+            reviewed_by=owner_id,
+        )
     accepted = repo.review_chapter_draft(
         draft_id=revised["draft_id"],
         decision="accepted",
