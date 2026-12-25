@@ -21,6 +21,13 @@ class AssetReviewDocumentRepository:
             ).fetchone()
         return str(row["member_role"]) if row else None
 
+    def require_write_access(self, project_id: str, user_id: int) -> None:
+        role = self._member(project_id, user_id)
+        if role is None:
+            raise LookupError("project not found")
+        if role not in {"owner", "editor"}:
+            raise PermissionError("project is read-only for this member")
+
     def list_for_user(self, project_id: str, user_id: int) -> list[dict[str, Any]] | None:
         if self._member(project_id, user_id) is None:
             return None
@@ -85,6 +92,7 @@ class AssetReviewDocumentRepository:
         extracted_char_count: int, parse_error: str | None, parser: str | None,
         ocr_used: bool = False,
     ) -> None:
+        self.require_write_access(project_id, user_id)
         now = int(time.time())
         with self._db.transaction() as conn:
             conn.execute(
