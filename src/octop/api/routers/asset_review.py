@@ -633,6 +633,8 @@ async def review_standard_item(
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if reviewed is None:
+        raise HTTPException(status_code=404, detail="standard item not found")
     return {"item": reviewed}
 
 
@@ -648,6 +650,8 @@ async def activate_standard_package(
         package = repo.activate_standard_package(package_id, activated_by=user.id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if package is None:
+        raise HTTPException(status_code=404, detail="standard package not found")
     return {"package": package}
 
 
