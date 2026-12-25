@@ -731,9 +731,6 @@ class AssetReviewRepo:
             "WHERE i.package_id = p.package_id AND i.sheet_name = '02_数据字典' "
             "AND i.review_state = 'confirmed') AS confirmed_dictionary_count, "
             "(SELECT COUNT(*) FROM asset_review_standard_items i "
-            "WHERE i.package_id = p.package_id AND i.sheet_name = '02_数据字典' "
-            "AND i.review_state = 'confirmed') AS confirmed_dictionary_count, "
-            "(SELECT COUNT(*) FROM asset_review_standard_items i "
             "WHERE i.package_id = p.package_id AND i.review_state = 'pending') "
             "AS pending_count "
             "FROM asset_review_standard_packages p"
@@ -817,6 +814,10 @@ class AssetReviewRepo:
         comment: str,
         reviewed_by: int,
     ) -> dict[str, Any] | None:
+        if decision not in {"confirmed", "rejected"}:
+            raise ValueError("review decision must be confirmed or rejected")
+        if decision == "rejected" and not comment.strip():
+            raise ValueError("a rejection comment is required")
         ts = now_ts()
         with self._db.transaction() as conn:
             sql = (
@@ -860,22 +861,39 @@ class AssetReviewRepo:
                 return None
             if package["status"] != "draft":
                 raise ValueError("only draft standard packages can be activated")
-            dictionary = conn.execute(
-                "SELECT COUNT(*) AS total FROM asset_review_standard_items "
+            dictionary_rows = conn.execute(
+                "SELECT item_key, payload_json FROM asset_review_standard_items "
                 "WHERE package_id = ? AND sheet_name = '02_数据字典' "
-                "AND review_state = 'confirmed'",
+                "AND review_state = 'confirmed' ORDER BY row_number",
                 (package_id,),
-            ).fetchone()
-            if int(dictionary["total"]) < 1:
+            ).fetchall()
+            if not dictionary_rows:
                 raise ValueError("at least one dictionary field must be professionally confirmed")
-            duplicates = conn.execute(
-                "SELECT item_key FROM asset_review_standard_items "
-                "WHERE package_id = ? AND sheet_name = '02_数据字典' "
-                "AND review_state = 'confirmed' GROUP BY item_key HAVING COUNT(*) > 1 LIMIT 1",
-                (package_id,),
-            ).fetchone()
-            if duplicates is not None:
-                raise ValueError("confirmed dictionary field codes must be unique")
+            seen_field_codes: set[str] = set()
+            field_code_columns = (
+                "标准字段编码（Field Code）",
+                "标准字段编码",
+                "字段编码",
+                "Field Code",
+            )
+            for row in dictionary_rows:
+                payload = json.loads(row["payload_json"] or "{}")
+                field_code = next(
+                    (
+                        str(payload.get(column) or "").strip()
+                        for column in field_code_columns
+                        if str(payload.get(column) or "").strip()
+                    ),
+                    "",
+                )
+                if not field_code:
+                    raise ValueError(
+                        "every confirmed dictionary row must have a canonical field code"
+                    )
+                normalized_code = field_code.casefold()
+                if normalized_code in seen_field_codes:
+                    raise ValueError("confirmed dictionary field codes must be unique")
+                seen_field_codes.add(normalized_code)
             conn.execute(
                 "UPDATE asset_review_standard_packages SET status = 'archived' "
                 "WHERE owner_user_id = ? AND status = 'active'",
