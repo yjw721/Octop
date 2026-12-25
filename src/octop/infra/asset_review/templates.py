@@ -245,8 +245,9 @@ class AssetReviewTemplateRepository:
                     system_name, business_definition, data_domain, data_type, unit,
                     currency, precision_scale, nullable, normalization_json,
                     sensitivity_level, applicable_business_types_json, source_priority,
-                    related_rule_ids_json, confirmation_status, created_by_user_id, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    related_rule_ids_json, confirmation_status, source_document_id, source_sheet, source_row,
+                    created_by_user_id, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (new_ulid(), project_id, field_code, version_no, field_name,
                  values.get("system_name"), values.get("business_definition"),
                  values.get("data_domain"), values.get("data_type") or "Text",
@@ -257,7 +258,8 @@ class AssetReviewTemplateRepository:
                  json.dumps(values.get("applicable_business_types") or [], ensure_ascii=False),
                  values.get("source_priority"),
                  json.dumps(values.get("related_rule_ids") or [], ensure_ascii=False),
-                 values.get("confirmation_status") or "pending", user_id, now),
+                 values.get("confirmation_status") or "pending", values.get("source_document_id"),
+                 values.get("source_sheet"), values.get("source_row"), user_id, now),
             )
             conn.execute(
                 """INSERT INTO ar_audit_logs
