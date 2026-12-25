@@ -56,3 +56,37 @@ def test_parser_rejects_missing_required_dictionary_sheet() -> None:
 def test_parser_rejects_unsupported_extension() -> None:
     with pytest.raises(ValueError, match="仅支持 .xlsx"):
         parse_standard_workbook(_workbook_bytes(), "institution.xls")
+
+
+def test_parser_prefers_professional_confirmation_over_rule_draft_status() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "评估机构填写"],
+        ["标准字段编码（Field Code）", "字段中文名称"],
+        ["示例", "示例"],
+        ["FIELD_A", "基准日"],
+    ]:
+        dictionary.append(row)
+    rules = workbook.create_sheet("05_CEL审核规则")
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "评估机构填写", "评估机构填写"],
+        ["规则ID", "规则状态", "专业确认状态"],
+        ["示例", "草拟", "已确认"],
+        ["RULE-001", "草拟", "待机构确认"],
+    ]:
+        rules.append(row)
+    output = BytesIO()
+    workbook.save(output)
+    result = parse_standard_workbook(output.getvalue(), "institution.xlsx")
+    rule = next(
+        item for item in result["items"] if item["sheet_name"] == "05_CEL审核规则"
+    )
+    assert rule["source_status"] == "待机构确认"

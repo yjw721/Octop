@@ -85,18 +85,18 @@ def _item_key(
 
 
 def _source_status(headers: list[str], payload: dict[str, Any]) -> str:
-    status_headers = {
-        "确认状态",
+    status_priority = (
         "专业确认状态",
+        "确认状态",
         "核验状态",
         "规则状态",
         "标注状态",
         "质量状态",
         "当前有效状态",
         "状态",
-    }
-    for header in headers:
-        if header in status_headers:
+    )
+    for header in status_priority:
+        if header in headers:
             return _text(payload.get(header))
     return ""
 
