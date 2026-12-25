@@ -196,6 +196,12 @@ class AssetReviewRepo:
             if row is None:
                 return None
             payload = dict(row)
+            referenced = conn.execute(
+                "SELECT 1 FROM asset_review_fact_versions WHERE source_document_id = ? LIMIT 1",
+                (document_id,),
+            ).fetchone()
+            if referenced is not None:
+                raise ValueError("document is referenced by project facts")
             conn.execute(
                 "DELETE FROM asset_review_documents WHERE document_id = ?",
                 (document_id,),

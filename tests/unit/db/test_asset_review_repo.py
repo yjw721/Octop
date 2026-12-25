@@ -140,3 +140,36 @@ def test_project_document_metadata_and_fact_source_scope(db: SqlitePool, owner_i
             source_locator={"row": 2},
             created_by=owner_id,
         )
+
+
+
+def test_referenced_project_document_cannot_be_deleted(db: SqlitePool, owner_id: int) -> None:
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Protected source project",
+        project_type="custom",
+    )
+    document = repo.create_document(
+        project_id=project["project_id"],
+        filename="source.csv",
+        media_type="text/csv",
+        byte_size=10,
+        sha256="b" * 64,
+        storage_key="opaque/source.bin",
+        created_by=owner_id,
+        document_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    )
+    repo.create_fact_version(
+        project_id=project["project_id"],
+        field_code="SOURCE_TOTAL",
+        subject_key="",
+        period_key="2025",
+        value=100,
+        unit="CNY",
+        source_document_id=document["document_id"],
+        source_locator={"row": 2},
+        created_by=owner_id,
+    )
+    with pytest.raises(ValueError, match="referenced by project facts"):
+        repo.delete_document(document["document_id"])

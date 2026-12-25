@@ -230,7 +230,10 @@ async def delete_project_document(
 ) -> None:
     repo = _repo(server)
     _document_or_404(repo, document_id, user)
-    deleted = repo.delete_document(document_id)
+    try:
+        deleted = repo.delete_document(document_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if deleted is not None:
         delete_document_files(document_id)
 
