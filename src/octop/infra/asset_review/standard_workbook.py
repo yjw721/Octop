@@ -42,6 +42,7 @@ class WorkbookImportProfile:
     header_scan_rows: int = 8
     minimum_header_columns: int = 3
     minimum_data_columns: int = 2
+    fallback_key_column_count: int = 2
     max_workbook_bytes: int = 20 * 1024 * 1024
     max_sheets: int = 80
     max_rows_per_sheet: int = 20_000
@@ -89,7 +90,8 @@ class WorkbookImportProfile:
                 name: int(raw.get(name, getattr(defaults, name)))
                 for name in (
                     "header_scan_rows", "minimum_header_columns", "minimum_data_columns",
-                    "max_workbook_bytes", "max_sheets", "max_rows_per_sheet", "max_total_items"
+                    "fallback_key_column_count", "max_workbook_bytes", "max_sheets",
+                    "max_rows_per_sheet", "max_total_items"
                 )
             }
         except (TypeError, ValueError) as exc:
@@ -127,10 +129,16 @@ class WorkbookImportProfile:
 
 def _sheet_role(title: str, profile: WorkbookImportProfile) -> str | None:
     normalized = title.casefold()
-    for role, aliases in profile.sheet_roles.items():
-        if any(alias.casefold() in normalized for alias in aliases):
-            return role
-    return None
+    matches = {
+        role
+        for role, aliases in profile.sheet_roles.items()
+        if any(alias.casefold() in normalized for alias in aliases)
+    }
+    if len(matches) > 1:
+        raise ValueError(
+            f"工作表 {title} 同时匹配多个业务角色：{', '.join(sorted(matches))}"
+        )
+    return next(iter(matches), None)
 
 
 def _is_meta_sheet(title: str, profile: WorkbookImportProfile) -> bool:
@@ -167,7 +175,10 @@ def _header_row_index(
             if header_index < len(rows):
                 return header_index
     for index, row in enumerate(rows[: profile.header_scan_rows]):
-        if sum(bool(_text(value)) for value in row) >= 3:
+        if (
+            sum(bool(_text(value)) for value in row)
+            >= profile.minimum_header_columns
+        ):
             return index
     raise ValueError(f"工作表 {title} 未识别到有效表头")
 
@@ -188,7 +199,7 @@ def _key_column_indices(
             }
             scored.append((len(values), -index, index))
         return [max(scored)[2]]
-    return list(range(min(2, len(headers))))
+    return list(range(min(profile.fallback_key_column_count, len(headers))))
 
 
 def _item_key(
