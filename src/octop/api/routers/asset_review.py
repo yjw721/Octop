@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from octop.api.deps import current_user, get_server, require_permission
 from octop.api.routers.asset_review_documents import router as documents_router
 from octop.infra.asset_review.projects import AssetReviewProjectRepository
+from octop.infra.asset_review.template_engine import WorkbookImportProfile
+from octop.infra.asset_review.templates import AssetReviewTemplateRepository
 from octop.infra.server import OctopServer
 from octop.infra.users.identity import User
 
@@ -47,6 +49,12 @@ def _repository(server: OctopServer) -> AssetReviewProjectRepository:
     if server.services is None:
         raise HTTPException(status_code=503, detail="database is not ready")
     return AssetReviewProjectRepository(server.services.db)
+
+
+def _template_repository(server: OctopServer) -> AssetReviewTemplateRepository:
+    if server.services is None:
+        raise HTTPException(status_code=503, detail="database is not ready")
+    return AssetReviewTemplateRepository(server.services.db)
 
 
 @router.get("/projects", summary="List appraisal projects")
@@ -184,3 +192,76 @@ async def remove_project_member(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"success": True}
+
+
+class TemplateImportBody(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    template_document_id: str = Field(min_length=10, max_length=40)
+    dictionary_document_id: str = Field(min_length=10, max_length=40)
+    template_name: str = Field(min_length=2, max_length=200)
+    template_code: str = Field(min_length=2, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+    business_type: str = Field(min_length=2, max_length=120)
+    import_profile: dict[str, Any] | None = None
+
+
+@router.get("/projects/{project_id}/templates", summary="List appraisal report templates")
+async def list_report_templates(
+    project_id: str,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> list[dict[str, Any]]:
+    result = _template_repository(server).list_for_user(project_id, user.id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    return result
+
+
+@router.post(
+    "/projects/{project_id}/templates/import",
+    status_code=201,
+    summary="Import a DOCX report template and XLSX field dictionary",
+)
+async def import_report_template(
+    project_id: str,
+    body: TemplateImportBody,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        profile = WorkbookImportProfile(**body.import_profile) if body.import_profile else None
+        return _template_repository(server).import_from_documents(
+            project_id=project_id,
+            user_id=user.id,
+            template_document_id=body.template_document_id,
+            dictionary_document_id=body.dictionary_document_id,
+            template_name=body.template_name,
+            template_code=body.template_code,
+            business_type=body.business_type,
+            profile=profile,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get(
+    "/projects/{project_id}/templates/{template_id}",
+    summary="Get an appraisal report template and field mappings",
+)
+async def get_report_template(
+    project_id: str,
+    template_id: str,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, Any]:
+    result = _template_repository(server).get_for_user(project_id, template_id, user.id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="template not found")
+    return result
