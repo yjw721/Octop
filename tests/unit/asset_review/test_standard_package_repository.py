@@ -220,7 +220,6 @@ def test_review_requires_reason_for_rejection(tmp_path: Path) -> None:
         pool.close()
 
 
-
 def test_list_standard_packages_isolated_by_owner_and_admin_override(tmp_path: Path) -> None:
     pool, repo = _repo(tmp_path)
     try:
