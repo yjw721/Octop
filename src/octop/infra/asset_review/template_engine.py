@@ -36,6 +36,7 @@ class WorkbookImportProfile:
     related_rules_header: str = "关联规则ID"
     confirmation_header: str = "确认状态"
     confirmation_values: tuple[str, ...] = ("已确认", "confirmed", "published")
+    placeholder_field_aliases: dict[str, str] | None = None
 
 
 def _clean(value: Any) -> str | None:
@@ -237,7 +238,12 @@ def build_template_import(
     prefix = re.sub(r"[^A-Za-z0-9]+", "_", template_code).strip("_").upper()
     for placeholder in template["placeholders"]:
         key = placeholder["placeholder_key"]
-        field = by_system_name.get(key.casefold()) or by_code.get(key.casefold())
+        aliases = (profile or WorkbookImportProfile()).placeholder_field_aliases or {}
+        alias_code = aliases.get(key)
+        field = (
+            by_code.get(alias_code.casefold()) if alias_code
+            else by_system_name.get(key.casefold()) or by_code.get(key.casefold())
+        )
         if field:
             field_code = field["field_code"]
             status = field["confirmation_status"]
