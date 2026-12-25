@@ -16,7 +16,11 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
-from octop.infra.asset_review.report_pipeline import extract_source_blocks
+from octop.infra.asset_review.report_pipeline import (
+    extract_source_blocks,
+    render_docx_template,
+    unresolved_docx_variables,
+)
 from octop.infra.asset_review.standard_workbook import parse_standard_workbook
 from octop.infra.asset_review.storage import (
     allocate_document_id,
@@ -73,6 +77,10 @@ class TemplateVariableMapping(BaseModel):
     mapping_status: str = Field(pattern="^(mapped|ignored)$")
     field_code: str | None = Field(default=None, max_length=128)
     comment: str = Field(default="", max_length=4000)
+
+
+class TemplateRenderTest(BaseModel):
+    field_values: dict[str, Any] = Field(default_factory=dict)
 
 
 def _repo(server: OctopServer) -> AssetReviewRepo:
@@ -707,3 +715,63 @@ async def download_report_template_source(
         filename=document["filename"],
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
+
+
+@router.post("/templates/{template_id}/test")
+async def test_report_template_render(
+    template_id: str,
+    body: TemplateRenderTest,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    template = _report_template_or_404(repo, template_id, user)
+    if len(body.field_values) > 5000:
+        raise HTTPException(status_code=413, detail="too many test field values")
+    if any(len(str(key)) > 128 for key in body.field_values):
+        raise HTTPException(status_code=422, detail="test field code is too long")
+    if any(len(str(value)) > 100_000 for value in body.field_values.values()):
+        raise HTTPException(status_code=413, detail="test field value is too large")
+    variables = template["variables"]
+    pending = [item["variable_name"] for item in variables if item["mapping_status"] == "pending"]
+    if pending:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "all variables must be mapped or explicitly ignored before testing", "pending_variables": pending},
+        )
+    document = repo.get_document(str(template["source_document_id"]))
+    if document is None:
+        raise HTTPException(status_code=404, detail="template source document not found")
+    try:
+        content = read_source(str(template["source_document_id"]))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="template source file not found") from exc
+    if hashlib.sha256(content).hexdigest() != template["source_sha256"]:
+        raise HTTPException(status_code=500, detail="template source integrity check failed")
+    variable_mapping: dict[str, str] = {}
+    field_values = dict(body.field_values)
+    for item in variables:
+        if item["mapping_status"] == "mapped":
+            variable_mapping[str(item["variable_name"])] = str(item["field_code"])
+        else:
+            variable_mapping[str(item["variable_name"])] = "__ASSET_REVIEW_IGNORED__"
+    if any(item["mapping_status"] == "ignored" for item in variables):
+        field_values["__ASSET_REVIEW_IGNORED__"] = ""
+    unresolved = unresolved_docx_variables(content, variable_mapping, field_values)
+    if unresolved:
+        return {
+            "test_passed": False,
+            "unresolved_variables": unresolved,
+            "message": "缺少测试值或映射字段值；本次未生成可发布报告",
+        }
+    try:
+        rendered = render_docx_template(content, field_values, variable_mapping)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="DOCX test rendering failed") from exc
+    return {
+        "test_passed": True,
+        "unresolved_variables": [],
+        "rendered_size": len(rendered),
+        "rendered_sha256": hashlib.sha256(rendered).hexdigest(),
+        "message": "模板变量均已解析，DOCX 试渲染成功；测试值未写入项目事实或正式报告",
+    }
