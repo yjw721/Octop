@@ -212,6 +212,8 @@ export const assetReviewApi = {
     request<{ items: Array<Record<string, unknown>> }>(
       `/asset-review/chapter-drafts/${encodeURIComponent(draftId)}/events`,
     ),
+  listAssignedReportReviewInbox: () =>
+    request<{ items: AssetReviewReport[] }>("/asset-review/review-inbox"),
   submitReportForReview: (reportId: string, reviewerUserId: number, comment = "") =>
     request<{ report: AssetReviewReport; events: AssetReviewReportWorkflowEvent[] }>(
       `/asset-review/reports/${encodeURIComponent(reportId)}/submit`,
