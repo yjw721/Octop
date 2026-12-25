@@ -99,11 +99,19 @@ class WorkbookImportProfile:
             sheet_roles=roles,
             required_sheet_roles=required,
             metadata_sheet_tokens=strings("metadata_sheet_tokens", defaults.metadata_sheet_tokens),
-            reference_sheet_tokens=strings("reference_sheet_tokens", defaults.reference_sheet_tokens),
-            responsibility_header=str(raw.get("responsibility_header", defaults.responsibility_header)).strip(),
+            reference_sheet_tokens=strings(
+                "reference_sheet_tokens", defaults.reference_sheet_tokens
+            ),
+            responsibility_header=str(
+                raw.get("responsibility_header", defaults.responsibility_header)
+            ).strip(),
             field_code_columns=strings("field_code_columns", defaults.field_code_columns),
-            mapping_target_columns=strings("mapping_target_columns", defaults.mapping_target_columns),
-            status_column_priority=strings("status_column_priority", defaults.status_column_priority),
+            mapping_target_columns=strings(
+                "mapping_target_columns", defaults.mapping_target_columns
+            ),
+            status_column_priority=strings(
+                "status_column_priority", defaults.status_column_priority
+            ),
             key_column_tokens=strings("key_column_tokens", defaults.key_column_tokens),
             **limits,
         )
