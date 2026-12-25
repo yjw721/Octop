@@ -40,6 +40,7 @@
     "header_scan_rows": 8,
     "minimum_header_columns": 3,
     "minimum_data_columns": 2,
+    "fallback_key_column_count": 2,
     "max_workbook_bytes": 20971520,
     "max_sheets": 80,
     "max_rows_per_sheet": 20000,
@@ -63,6 +64,7 @@
 | `key_column_tokens` | 用于识别稳定行标识列的名称片段 |
 | `header_scan_rows` | 表头扫描范围 |
 | `minimum_header_columns` / `minimum_data_columns` | 表头候选及有效表头的最少非空列数 |
+| `fallback_key_column_count` | 未识别到稳定键列时，参与临时组合键的前置列数 |
 | `max_workbook_bytes` | 工作簿文件大小上限；同时受系统上传上限约束 |
 | `max_sheets` / `max_rows_per_sheet` / `max_total_items` | 工作表数量、单表行数及总导入数据量上限 |
 
@@ -80,6 +82,11 @@
 1. Excel 内的“已确认”“已审核”等状态只作为 `source_status` 原始信息保存，所有新导入数据仍为 `pending`。
 2. 字段映射必须引用字典角色中的规范字段编码；映射 ID 与规范字段编码不可混用。
 3. 只有经过人工确认的字典行才可参与激活和模板变量映射。
-4. 机构自定义配置必须经过配置校验；非法角色、字段别名类型或容量参数不得静默回退。
+4. 机构自定义配置必须经过配置校验；非法角色、字段别名类型或容量参数不得静默回退；一个工作表别名同时命中多个角色时，导入应明确报错，不得依赖配置顺序猜测角色。
 5. 配置变更不应覆盖历史导入快照；已导入条目保留当时解析出的工作表名称、角色和规范字段编码。
 6. 新增机构模板时，先配置角色与字段别名，再用该机构工作簿执行回归测试；不要在解析器中增加机构专属分支。
+
+
+## 兼容性说明
+
+迁移版本 041 中针对历史记录的旧工作表名称回填，仅用于把迁移前已入库的数据转换为稳定角色；新导入的数据必须由当前机构的 `asset_review_workbook.sheet_roles` 配置解析角色。后续业务查询应使用 `sheet_role`，不得再依赖历史工作表名称。
