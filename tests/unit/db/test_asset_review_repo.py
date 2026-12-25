@@ -813,6 +813,14 @@ def test_report_review_workflow_requires_distinct_reviewer_and_resolved_issues(
         reviewed_by=reviewer_id,
     )
     assert approved is not None and approved["workflow_status"] == "approved"
+    with pytest.raises(ValueError, match="approved or finalized"):
+        repo.create_report_issue(
+            report_id=report["report_id"],
+            title="Late issue",
+            description="This must not be added after approval.",
+            severity="major",
+            created_by=reviewer_id,
+        )
 
     finalized = repo.finalize_report(
         report_id=report["report_id"],
