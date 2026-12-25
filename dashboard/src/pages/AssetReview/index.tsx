@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { ChangeEvent } from "react";
 import {
   AuditOutlined,
   FileSearchOutlined,
@@ -130,7 +131,7 @@ export default function AssetReviewPage() {
   };
 
 
-  const uploadDocument = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const uploadDocument = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file || !documentProjectId) return;
