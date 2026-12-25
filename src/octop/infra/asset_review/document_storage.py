@@ -10,7 +10,13 @@ class LocalDocumentStorage:
 
     def __init__(self, root: Path | None = None) -> None:
         configured = os.environ.get("OCTOP_ASSET_REVIEW_STORAGE_DIR", "").strip()
-        self.root = (root or Path(configured).expanduser() if configured else root or Path.home() / ".octop" / "asset-review" / "documents").resolve()
+        if root is not None:
+            storage_root = root
+        elif configured:
+            storage_root = Path(configured).expanduser()
+        else:
+            storage_root = Path.home() / ".octop" / "asset-review" / "documents"
+        self.root = storage_root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, storage_key: str) -> Path:
