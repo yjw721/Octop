@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
+import stat
 import zipfile
 from pathlib import Path
 
@@ -87,6 +89,9 @@ def test_local_document_storage_uses_opaque_keys_and_rejects_traversal(tmp_path:
     storage.put("01ABC.pdf", b"%PDF-1.7 sample")
     assert storage.get("01ABC.pdf") == b"%PDF-1.7 sample"
     assert storage.exists("01ABC.pdf")
+    if os.name == "posix":
+        assert stat.S_IMODE(storage.root.stat().st_mode) == 0o700
+        assert stat.S_IMODE((storage.root / "01ABC.pdf").stat().st_mode) == 0o600
     with pytest.raises(ValueError):
         storage.get("../secret")
     storage.delete("01ABC.pdf")
