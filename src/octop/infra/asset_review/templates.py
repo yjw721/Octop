@@ -97,20 +97,22 @@ class AssetReviewTemplateRepository:
             )
             for field in fields:
                 latest = conn.execute(
-                    "SELECT MAX(version_no) AS version_no FROM ar_data_dictionary_fields WHERE field_code = ?",
-                    (field["field_code"],),
+                    """SELECT MAX(version_no) AS version_no
+                       FROM ar_data_dictionary_fields
+                       WHERE project_id = ? AND field_code = ?""",
+                    (project_id, field["field_code"]),
                 ).fetchone()
                 version_no = int(latest["version_no"] or 0) + 1
                 conn.execute(
                     """INSERT INTO ar_data_dictionary_fields
-                       (field_record_id, field_code, version_no, field_name, system_name,
+                       (field_record_id, project_id, field_code, version_no, field_name, system_name,
                         business_definition, data_domain, data_type, unit, currency,
                         precision_scale, nullable, normalization_json, sensitivity_level,
                         applicable_business_types_json, source_priority, related_rule_ids_json,
                         confirmation_status, source_document_id, source_sheet, source_row,
                         created_by_user_id, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (new_ulid(), field["field_code"], version_no, field["field_name"],
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (new_ulid(), project_id, field["field_code"], version_no, field["field_name"],
                      field.get("system_name"), field.get("business_definition"),
                      field.get("data_domain"), field.get("data_type") or "Text",
                      field.get("unit"), field.get("currency"), field.get("precision_scale"),
@@ -151,10 +153,8 @@ class AssetReviewTemplateRepository:
         return self.get_for_user(project_id, template_id, user_id) or {}
 
     def list_for_user(self, project_id: str, user_id: int) -> list[dict[str, Any]] | None:
-        if self._documents.get_for_user(project_id, "__membership_probe__", user_id) is None:
-            role = self._documents._member(project_id, user_id)
-            if role is None:
-                return None
+        if self._documents.member_role(project_id, user_id) is None:
+            return None
         with self._db.connect() as conn:
             rows = conn.execute(
                 """SELECT t.template_id, t.project_id, t.template_name, t.asset_category,
@@ -173,7 +173,7 @@ class AssetReviewTemplateRepository:
         return [self._decode(row) for row in rows]
 
     def get_for_user(self, project_id: str, template_id: str, user_id: int) -> dict[str, Any] | None:
-        role = self._documents._member(project_id, user_id)
+        role = self._documents.member_role(project_id, user_id)
         if role is None:
             return None
         with self._db.connect() as conn:
