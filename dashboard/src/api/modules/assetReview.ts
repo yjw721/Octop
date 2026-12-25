@@ -68,9 +68,9 @@ export interface AssetReviewDocument {
 export const assetReviewDocumentApi = {
   list: (projectId: string) =>
     request<AssetReviewDocument[]>("/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/documents"),
-  upload: (projectId: string, file: File) =>
+  upload: (projectId: string, file: File, documentType = "source") =>
     request<AssetReviewDocument>(
-      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/documents",
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/documents?document_type=" + encodeURIComponent(documentType),
       {
         method: "POST",
         body: file,
