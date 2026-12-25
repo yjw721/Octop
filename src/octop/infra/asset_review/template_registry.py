@@ -102,8 +102,25 @@ def inspect_docx_template(content: bytes) -> dict[str, Any]:
 def suggest_variable_mappings(
     variables: Iterable[str],
     dictionary_items: Iterable[Mapping[str, Any]],
+    *,
+    field_code_columns: Iterable[str] = (
+        "标准字段编码（Field Code）",
+        "标准字段编码",
+        "字段编码",
+        "Field Code",
+    ),
+    field_name_columns: Iterable[str] = (
+        "英文/系统字段名（可选）",
+        "系统字段名",
+        "英文名称",
+        "字段英文名称",
+        "系统变量名",
+        "English Name",
+    ),
 ) -> dict[str, list[str]]:
     """Return exact identifier matches only; suggestions never confirm mappings."""
+    code_columns = tuple(field_code_columns)
+    name_columns = tuple(field_name_columns)
     candidates: dict[str, set[str]] = {}
     for item in dictionary_items:
         review_state = item.get("review_state")
@@ -113,21 +130,13 @@ def suggest_variable_mappings(
         if not isinstance(payload, Mapping):
             continue
         field_code = str(
-            payload.get("标准字段编码（Field Code）")
-            or payload.get("标准字段编码")
-            or payload.get("字段编码")
-            or payload.get("Field Code")
+            item.get("canonical_field_code")
+            or next((payload.get(column) for column in code_columns if payload.get(column)), "")
             or ""
         ).strip()
         if not field_code:
             continue
-        names = [
-            field_code,
-            payload.get("英文/系统字段名（可选）"),
-            payload.get("系统字段名"),
-            payload.get("英文名称"),
-            payload.get("English Name"),
-        ]
+        names = [field_code, *(payload.get(column) for column in name_columns)]
         for name in names:
             normalized = _normal(name)
             if normalized:
