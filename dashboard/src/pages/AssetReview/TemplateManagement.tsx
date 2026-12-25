@@ -19,6 +19,9 @@ export default function TemplateManagement() {
   const [chapterName, setChapterName] = useState("");
   const [chapterFields, setChapterFields] = useState("");
   const [savingChapter, setSavingChapter] = useState(false);
+  const [validationResult, setValidationResult] = useState<Awaited<ReturnType<typeof assetReviewTemplateApi.validate>> | null>(null);
+  const [validating, setValidating] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [businessType, setBusinessType] = useState("");
@@ -108,12 +111,14 @@ export default function TemplateManagement() {
     }
   };
 
-  const saveMapping = async (placeholderKey: string, fieldCode: string) => {
+  const saveMapping = async (
+    placeholderKey: string, fieldCode: string, confirmationStatus: "pending" | "confirmed" = "pending",
+  ) => {
     if (!projectId || !selectedTemplateId || !fieldCode) return;
     try {
       await assetReviewTemplateApi.updateMapping(projectId, selectedTemplateId, placeholderKey, {
         field_code: fieldCode,
-        confirmation_status: "pending",
+        confirmation_status: confirmationStatus,
       });
       setTemplates(await assetReviewTemplateApi.list(projectId));
       message.success("变量映射已保存，等待专业确认");
@@ -123,6 +128,37 @@ export default function TemplateManagement() {
   };
 
   const selectedTemplate = templates.find((item) => item.template_id === selectedTemplateId);
+  const validateSelectedTemplate = async () => {
+    if (!projectId || !selectedTemplateId) return;
+    setValidating(true);
+    try {
+      const result = await assetReviewTemplateApi.validate(projectId, selectedTemplateId);
+      setValidationResult(result);
+      message[result.publishable ? "success" : "warning"](
+        result.publishable ? "模板校验通过，可以发布" : "模板仍有待处理问题，暂不能发布",
+      );
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "模板校验失败");
+    } finally {
+      setValidating(false);
+    }
+  };
+
+  const publishSelectedTemplate = async () => {
+    if (!projectId || !selectedTemplateId) return;
+    setPublishing(true);
+    try {
+      await assetReviewTemplateApi.publish(projectId, selectedTemplateId);
+      setTemplates(await assetReviewTemplateApi.list(projectId));
+      setValidationResult(null);
+      message.success("模板已发布");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "模板发布失败，请先完成校验");
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   const saveChapterMapping = async () => {
     if (!projectId || !selectedTemplate || !chapterCode.trim() || !chapterName.trim()) {
       message.warning("请选择模板并填写章节编码和名称");
@@ -274,7 +310,11 @@ export default function TemplateManagement() {
               { title: "映射状态", dataIndex: "mapping_status", key: "mapping_status",
                 render: (value: string) => <Tag color={value === "mapped" ? "success" : "warning"}>{value === "mapped" ? "已关联" : "待关联"}</Tag> },
               { title: "专业确认", dataIndex: "confirmation_status", key: "confirmation_status",
-                render: (value: string) => <Tag color={value === "confirmed" ? "success" : "warning"}>{value === "confirmed" ? "已确认" : "待确认"}</Tag> },
+                render: (value: string, item) => (
+                  <Select size="small" value={value} style={{ width: 110 }}
+                    options={[{ value: "pending", label: "待确认" }, { value: "confirmed", label: "已确认" }]}
+                    onChange={(next) => void saveMapping(item.placeholder_key, item.field_code, next)} />
+                ) },
             ]}
             scroll={{ x: 900 }}
           />
@@ -286,6 +326,29 @@ export default function TemplateManagement() {
         </Paragraph>
         {selectedTemplate ? (
           <>
+            <Space style={{ marginBottom: 12 }}>
+              <Button loading={validating} onClick={() => void validateSelectedTemplate()}>校验当前模板</Button>
+              <Button type="primary" loading={publishing}
+                disabled={!validationResult?.publishable || selectedTemplate.status === "published"}
+                onClick={() => void publishSelectedTemplate()}>发布模板</Button>
+              <Tag color={selectedTemplate.status === "published" ? "success" : "default"}>
+                {selectedTemplate.status === "published" ? "已发布" : "草稿"}
+              </Tag>
+            </Space>
+            {validationResult ? (
+              <Card size="small" style={{ marginBottom: 12 }}>
+                <Space wrap>
+                  <Tag color={validationResult.error_count ? "error" : "success"}>错误 {validationResult.error_count}</Tag>
+                  <Tag color={validationResult.warning_count ? "warning" : "success"}>警告 {validationResult.warning_count}</Tag>
+                  <Tag color={validationResult.publishable ? "success" : "warning"}>
+                    {validationResult.publishable ? "可发布" : "暂不可发布"}
+                  </Tag>
+                </Space>
+                {[...validationResult.errors, ...validationResult.warnings].map((item, index) => (
+                  <Paragraph key={item.code + index} style={{ marginBottom: 4 }}>{item.message}</Paragraph>
+                ))}
+              </Card>
+            ) : null}
             <Table
               rowKey="chapter_code"
               size="small"
