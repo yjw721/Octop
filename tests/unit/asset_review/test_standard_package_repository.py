@@ -29,6 +29,17 @@ def _repo(tmp_path: Path) -> tuple[SqlitePool, AssetReviewRepo]:
                 created_at INTEGER NOT NULL,
                 activated_at INTEGER
             );
+            CREATE TABLE asset_review_standard_package_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL UNIQUE,
+                package_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                from_status TEXT NOT NULL DEFAULT '',
+                to_status TEXT NOT NULL,
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                actor_user_id INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
             CREATE TABLE asset_review_standard_items (
                 item_id TEXT PRIMARY KEY,
                 package_id TEXT NOT NULL,
@@ -81,6 +92,28 @@ def _dictionary_item(
                 json.dumps(payload, ensure_ascii=False),
             ),
         )
+
+
+def test_import_and_activation_record_package_lifecycle_events(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-old", "active")
+        _package(pool, "pkg-new")
+        _dictionary_item(pool, "pkg-new", "item-1", 1, "FIELD_A")
+
+        activated = repo.activate_standard_package("pkg-new", activated_by=7)
+
+        assert activated["status"] == "active"
+        new_events = repo.list_standard_package_events("pkg-new")
+        old_events = repo.list_standard_package_events("pkg-old")
+        assert [event["event_type"] for event in new_events] == ["activated"]
+        assert new_events[0]["from_status"] == "draft"
+        assert new_events[0]["to_status"] == "active"
+        assert new_events[0]["payload"]["archived_package_ids"] == ["pkg-old"]
+        assert [event["event_type"] for event in old_events] == ["archived"]
+        assert old_events[0]["payload"]["superseded_by"] == "pkg-new"
+    finally:
+        pool.close()
 
 
 def test_activation_rejects_confirmed_dictionary_row_without_canonical_code(tmp_path: Path) -> None:
