@@ -357,6 +357,7 @@ def test_standard_package_persists_and_filters_semantic_sheet_roles(
     finally:
         pool.close()
 
+
 def test_item_review_events_are_queryable_in_transition_order(tmp_path: Path) -> None:
     pool, repo = _repo(tmp_path)
     try:
