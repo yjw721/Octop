@@ -335,12 +335,12 @@ def build_app(server: OctopServer) -> FastAPI:
     from octop.api.routers import (
         acp,
         admin,
-        asset_review,
         agent_files,
         agent_mcp,
         agent_tools,
         agents,
         app_config,
+        asset_review,
         auth,
         auth_device,
         auth_ldap,
