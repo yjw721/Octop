@@ -97,7 +97,7 @@ def test_activation_rejects_confirmed_dictionary_row_without_canonical_code(tmp_
         pool.close()
 
 
-def test_activation_rejects_duplicate_codes_case_insensitively(tmp_path) -> None:
+def test_activation_rejects_duplicate_codes_case_insensitively(tmp_path: Path) -> None:
     pool, repo = _repo(tmp_path)
     try:
         _package(pool, "pkg-duplicate")
@@ -112,7 +112,7 @@ def test_activation_rejects_duplicate_codes_case_insensitively(tmp_path) -> None
         pool.close()
 
 
-def test_activation_archives_previous_package_only_after_validation(tmp_path) -> None:
+def test_activation_archives_previous_package_only_after_validation(tmp_path: Path) -> None:
     pool, repo = _repo(tmp_path)
     try:
         _package(pool, "pkg-old", "active")
@@ -128,7 +128,7 @@ def test_activation_archives_previous_package_only_after_validation(tmp_path) ->
 
 
 @pytest.mark.parametrize("decision", ["pending", "approved", "confirmed; DROP TABLE"])
-def test_review_rejects_invalid_decision_before_database_access(tmp_path, decision: str) -> None:
+def test_review_rejects_invalid_decision_before_database_access(tmp_path: Path, decision: str) -> None:
     pool, repo = _repo(tmp_path)
     try:
         with pytest.raises(ValueError, match="review decision"):
@@ -142,7 +142,7 @@ def test_review_rejects_invalid_decision_before_database_access(tmp_path, decisi
         pool.close()
 
 
-def test_review_requires_reason_for_rejection(tmp_path) -> None:
+def test_review_requires_reason_for_rejection(tmp_path: Path) -> None:
     pool, repo = _repo(tmp_path)
     try:
         with pytest.raises(ValueError, match="rejection comment"):
