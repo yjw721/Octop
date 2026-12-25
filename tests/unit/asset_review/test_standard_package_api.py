@@ -10,9 +10,13 @@ import pytest
 from fastapi import HTTPException
 
 from octop.api.routers.asset_review import (
+    StandardItemReview,
     _standard_item_or_404,
     _standard_package_or_404,
+    activate_standard_package as activate_standard_package_api,
     list_standard_item_events,
+    list_standard_package_events as list_standard_package_events_api,
+    review_standard_item as review_standard_item_api,
 )
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
@@ -136,5 +140,106 @@ async def test_item_event_api_returns_history_and_enforces_owner_scope(tmp_path:
             )
         assert error.value.status_code == 404
         assert error.value.detail == "standard item not found"
+    finally:
+        pool.close()
+
+@pytest.mark.asyncio
+async def test_review_activation_and_package_event_api_enforce_owner_scope(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "standard-package-lifecycle.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="standard-lifecycle-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        package = repo.create_standard_package(
+            package_id="01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+            owner_user_id=owner_id,
+            name="Lifecycle standards",
+            source_filename="standards.xlsx",
+            source_sha256="d" * 64,
+            source_storage_key="lifecycle/source.xlsx",
+            summary={},
+            items=[
+                {
+                    "sheet_name": "02_数据字典",
+                    "sheet_role": "dictionary",
+                    "canonical_field_code": "FIELD_A",
+                    "row_number": 7,
+                    "item_key": "字段编码=FIELD_A",
+                    "payload": {"标准字段编码（Field Code）": "FIELD_A"},
+                    "responsibility": [],
+                    "source_status": "待机构确认",
+                }
+            ],
+            created_by=owner_id,
+        )
+        item = repo.list_standard_package_items(package["package_id"])[0]
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+        review_body = StandardItemReview(
+            decision="confirmed",
+            comment="字段定义和适用口径已确认",
+        )
+
+        with pytest.raises(HTTPException) as review_error:
+            await review_standard_item_api(
+                item["item_id"],
+                review_body,
+                server=server,
+                user=_user(owner_id + 100),
+            )
+        assert review_error.value.status_code == 404
+
+        reviewed = await review_standard_item_api(
+            item["item_id"],
+            review_body,
+            server=server,
+            user=_user(owner_id),
+        )
+        assert reviewed["item"]["review_state"] == "confirmed"
+
+        with pytest.raises(HTTPException) as activate_error:
+            await activate_standard_package_api(
+                package["package_id"],
+                server=server,
+                user=_user(owner_id + 100),
+            )
+        assert activate_error.value.status_code == 404
+
+        with pytest.raises(HTTPException) as events_error:
+            await list_standard_package_events_api(
+                package["package_id"],
+                server=server,
+                user=_user(owner_id + 100),
+            )
+        assert events_error.value.status_code == 404
+
+        activated = await activate_standard_package_api(
+            package["package_id"],
+            server=server,
+            user=_user(owner_id),
+        )
+        assert activated["package"]["status"] == "active"
+
+        events = await list_standard_package_events_api(
+            package["package_id"],
+            server=server,
+            user=_user(owner_id),
+        )
+        assert [event["event_type"] for event in events["items"]] == [
+            "imported",
+            "activated",
+        ]
+
+        with pytest.raises(HTTPException) as immutable_error:
+            await review_standard_item_api(
+                item["item_id"],
+                StandardItemReview(decision="rejected", comment="不应再修改"),
+                server=server,
+                user=_user(owner_id),
+            )
+        assert immutable_error.value.status_code == 409
     finally:
         pool.close()
