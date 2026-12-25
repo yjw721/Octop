@@ -564,6 +564,17 @@ async def get_standard_package(
     }
 
 
+
+@router.get("/standards/packages/{package_id}/events")
+async def list_standard_package_events(
+    package_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _standard_package_or_404(repo, package_id, user)
+    return {"items": repo.list_standard_package_events(package_id)}
+
 @router.post("/standards/items/{item_id}/review")
 async def review_standard_item(
     item_id: str,
@@ -597,7 +608,7 @@ async def activate_standard_package(
     repo = _repo(server)
     _standard_package_or_404(repo, package_id, user)
     try:
-        package = repo.activate_standard_package(package_id)
+        package = repo.activate_standard_package(package_id, activated_by=user.id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"package": package}
