@@ -88,3 +88,40 @@ def test_parser_prefers_professional_confirmation_over_rule_draft_status() -> No
     result = parse_standard_workbook(output.getvalue(), "institution.xlsx")
     rule = next(item for item in result["items"] if item["sheet_name"] == "05_CEL审核规则")
     assert rule["source_status"] == "待机构确认"
+
+
+def test_mapping_reference_validation_uses_canonical_field_code_not_mapping_id() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "程序员填写", "评估机构填写"],
+        ["映射ID", "标准字段编码（Field Code）", "字段中文名称"],
+        ["示例ID", "EXAMPLE", "示例字段"],
+        ["MAP-001", "FIELD_A", "评估基准日"],
+    ]:
+        dictionary.append(row)
+
+    mappings = workbook.create_sheet("03_字段映射")
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "评估机构填写", "程序员填写"],
+        ["映射ID", "目标标准字段编码（Field Code）", "源字段名称"],
+        ["示例映射", "EXAMPLE", "示例"],
+        ["MAP-002", "FIELD_A", "基准日"],
+    ]:
+        mappings.append(row)
+
+    output = BytesIO()
+    workbook.save(output)
+    result = parse_standard_workbook(output.getvalue(), "institution.xlsx")
+
+    assert not any(
+        warning["code"] == "unknown_dictionary_reference"
+        for warning in result["summary"]["warnings"]
+    )
