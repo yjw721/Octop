@@ -68,10 +68,16 @@ class WorkbookImportProfile:
                 raise ValueError(f"asset_review_workbook.{name} must be a string or list")
             return tuple(str(item).strip() for item in value if str(item).strip())
 
-        roles_raw = raw.get("sheet_roles", defaults.sheet_roles)
+        roles_raw = raw.get("sheet_roles")
+        if roles_raw is None:
+            roles_raw = defaults.sheet_roles
+            roles: dict[str, tuple[str, ...]] = dict(defaults.sheet_roles)
+        else:
+            # An explicit role map is authoritative; do not silently retain
+            # legacy aliases that the institution did not configure.
+            roles = {}
         if not isinstance(roles_raw, dict):
             raise ValueError("asset_review_workbook.sheet_roles must be an object")
-        roles: dict[str, tuple[str, ...]] = dict(defaults.sheet_roles)
         for role, aliases in roles_raw.items():
             if isinstance(aliases, str):
                 aliases = [aliases]
