@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from octop.api.deps import current_user, get_server
@@ -30,16 +30,15 @@ from octop.infra.asset_review.standard_workbook import parse_standard_workbook
 from octop.infra.asset_review.storage import (
     allocate_document_id,
     delete_document_files,
+    delete_report,
     read_extracted,
+    read_report,
     read_source,
     source_path,
     write_extracted,
-    write_source,
     write_report,
-    read_report,
-    delete_report,
-)
-from octop.infra.asset_review.template_registry import (
+    write_source,
+)from octop.infra.asset_review.template_registry import (
     inspect_docx_template,
     suggest_variable_mappings,
 )
@@ -890,7 +889,6 @@ async def get_project_report(report_id: str, server: OctopServer = Depends(get_s
 @router.get("/reports/{report_id}/download")
 async def download_project_report(report_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)) -> Any:
     from io import BytesIO
-    from fastapi.responses import StreamingResponse
     repo = _repo(server)
     report = repo.get_report(report_id)
     if report is None:

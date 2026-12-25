@@ -1,4 +1,7 @@
-from octop.infra.asset_review.report_generation import build_chapter_context, resolve_template_values
+from octop.infra.asset_review.report_generation import (
+    build_chapter_context,
+    resolve_template_values,
+)
 
 
 def test_template_values_require_unique_confirmed_fact_match() -> None:

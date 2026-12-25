@@ -926,7 +926,8 @@ class AssetReviewRepo:
 
     @staticmethod
     def _decode_report(row: Any) -> dict[str, Any] | None:
-        if row is None: return None
+        if row is None:
+            return None
         result = dict(row)
         result["facts_snapshot"] = json.loads(result.pop("facts_snapshot_json") or "[]")
         result["generation_summary"] = json.loads(result.pop("generation_summary_json") or "{}")
@@ -951,7 +952,8 @@ class AssetReviewRepo:
                 (report_id,),
             ).fetchall()
         result = self._decode_report(row)
-        if result is None: return None
+        if result is None:
+            return None
         result["sections"] = []
         for section in sections:
             item = dict(section)
