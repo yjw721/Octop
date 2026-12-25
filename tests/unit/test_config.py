@@ -553,13 +553,10 @@ def test_asset_review_workbook_profile_is_loaded_from_config(tmp_path: Path) -> 
 
 def test_asset_review_workbook_profile_must_be_an_object(tmp_path: Path) -> None:
     cfg_path = tmp_path / "config.json"
-    cfg_path.write_text(
-        json.dumps({"asset_review_workbook": ["invalid"]}), encoding="utf-8"
-    )
+    cfg_path.write_text(json.dumps({"asset_review_workbook": ["invalid"]}), encoding="utf-8")
 
     with pytest.raises(ValueError, match="asset_review_workbook must be an object"):
         load_config(cfg_path)
-
 
 
 def test_asset_review_workbook_profile_is_validated_during_config_load(
