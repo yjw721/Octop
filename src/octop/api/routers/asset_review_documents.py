@@ -8,8 +8,9 @@ import os
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -83,16 +84,18 @@ async def list_documents(
 @router.post("/projects/{project_id}/documents", status_code=201, summary="Upload a project document")
 async def upload_document(
     project_id: str,
-    file: UploadFile = File(...),
+    request: Request,
     document_type: str = Query(default="source", max_length=40),
     user: User = Depends(current_user),
     _permission: User = Depends(require_permission("asset_review")),
     server: OctopServer = Depends(get_server),
 ) -> dict[str, Any]:
+    """Accept the raw file body; X-File-Name carries the URL-encoded display name."""
     repo, storage, max_bytes = _services(server)
+    filename = unquote(request.headers.get("x-file-name", "document"))
     chunks: list[bytes] = []
     size = 0
-    while chunk := await file.read(1024 * 1024):
+    async for chunk in request.stream():
         size += len(chunk)
         if size > max_bytes:
             raise HTTPException(status_code=413, detail=f"file exceeds upload limit ({max_bytes} bytes)")
@@ -100,8 +103,8 @@ async def upload_document(
     data = b"".join(chunks)
     if not data:
         raise HTTPException(status_code=422, detail="empty files are not allowed")
-    original = Path(file.filename or "document").name
-    suffix, mime = _validate_file(original, file.content_type or "", data)
+    original = Path(filename).name
+    suffix, mime = _validate_file(original, request.headers.get("content-type", ""), data)
     safe_name = _SAFE_NAME.sub("_", original).strip("._")[:180] or "document" + suffix
     storage_key = f"{new_ulid()}{suffix}"
     digest = hashlib.sha256(data).hexdigest()
@@ -116,7 +119,6 @@ async def upload_document(
         storage.delete(storage_key)
         raise
     return record
-
 
 @router.get("/projects/{project_id}/documents/{document_id}/download", summary="Download a project document")
 async def download_document(
