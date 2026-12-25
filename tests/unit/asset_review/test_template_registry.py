@@ -68,3 +68,23 @@ def test_inspect_docx_collects_placeholders_from_nested_tables() -> None:
     result = inspect_docx_template(output.getvalue())
     variables = {item["name"] for item in result["variables"]}
     assert "nested_value" in variables
+
+def test_variable_suggestions_use_canonical_codes_and_configured_name_columns() -> None:
+    result = suggest_variable_mappings(
+        ["impairment_rate", "FIELD_IMPAIRMENT_RATE"],
+        [
+            {
+                "review_state": "confirmed",
+                "canonical_field_code": "FIELD_IMPAIRMENT_RATE",
+                "payload": {"机构自定义英文别名": "impairment_rate"},
+            }
+        ],
+        field_code_columns=("机构字段编码",),
+        field_name_columns=("机构自定义英文别名",),
+    )
+
+    assert result == {
+        "impairment_rate": ["FIELD_IMPAIRMENT_RATE"],
+        "FIELD_IMPAIRMENT_RATE": ["FIELD_IMPAIRMENT_RATE"],
+    }
+
