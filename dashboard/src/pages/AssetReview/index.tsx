@@ -28,6 +28,7 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useLocation, useNavigate } from "react-router-dom";
+import TemplateManagement from "./TemplateManagement";
 import {
   assetReviewApi,
   type AssetReviewProject,
@@ -363,6 +364,8 @@ export default function AssetReviewPage() {
             <Input.TextArea value={previewText} readOnly autoSize={{ minRows: 12, maxRows: 24 }} />
           </Modal>
         </>
+      ) : active === "templates" ? (
+        <TemplateManagement />
       ) : (
         <Card>
           <Title level={4}>{current?.label}</Title>
