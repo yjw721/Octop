@@ -54,6 +54,12 @@
       "系统变量名",
       "English Name"
     ],
+    "chapter_field_code_columns": [
+      "所需统一字段编码",
+      "字段编码",
+      "field_codes",
+      "required_field_codes"
+    ],
     "status_column_priority": [
       "专业确认状态",
       "确认状态",
@@ -85,6 +91,7 @@
 | `field_code_columns` | 数据字典中规范字段编码列的候选别名 |
 | `mapping_target_columns` | 字段映射中目标规范字段编码列的候选别名 |
 | `field_name_columns` | 字典中用于生成 Word 模板变量精确匹配建议的系统字段名/英文别名列；建议只提示，不自动确认 |
+| `chapter_field_code_columns` | 报告章节映射中引用的规范字段编码列；导入时逐项校验是否存在于字典角色 |
 | `status_column_priority` | 导入时保留源状态所采用的优先级；不代表自动审核通过 |
 | `key_column_tokens` | 用于识别稳定行标识列的名称片段 |
 | `header_scan_rows` | 表头扫描范围 |
