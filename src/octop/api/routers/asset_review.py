@@ -1130,7 +1130,14 @@ async def generate_report_section(
             or str(item.get("period_key") or "") == str(report.get("period_key"))
         )
     ]
-    prompt_profile = resolve_prompt_profile(guidance)\n    prompt = build_chapter_prompt(\n        report=report,\n        section=section,\n        facts=facts,\n        guidance=guidance,\n        prompt_profile=prompt_profile,\n    )
+    prompt_profile = resolve_prompt_profile(guidance)
+    prompt = build_chapter_prompt(
+        report=report,
+        section=section,
+        facts=facts,
+        guidance=guidance,
+        prompt_profile=prompt_profile,
+    )
     model, model_ref = _choose_chapter_model(server, user, project, body)
     try:
         response = await asyncio.wait_for(
@@ -1179,6 +1186,7 @@ async def generate_report_section(
             },
             "fact_version_ids": sorted(allowed_ids),
             "guidance": guidance,
+            "prompt_profile": prompt_profile,
         },
         created_by=user.id,
     )
