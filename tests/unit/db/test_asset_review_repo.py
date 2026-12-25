@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -508,3 +509,33 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
         )
     with pytest.raises(ValueError, match="referenced by a report template"):
         repo.delete_document(document["document_id"])
+
+
+
+def test_standard_package_lifecycle_events_prevent_package_deletion(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    package = repo.create_standard_package(
+        package_id="01ARZ3NDEKTSV4RRFFQ69G5FAW",
+        owner_user_id=owner_id,
+        name="Institution standards",
+        source_filename="standards.xlsx",
+        source_sha256="a" * 64,
+        source_storage_key="standards/source.xlsx",
+        summary={},
+        items=[],
+        created_by=owner_id,
+    )
+
+    with pytest.raises(sqlite3.IntegrityError):
+        with db.connect() as conn:
+            conn.execute(
+                "DELETE FROM asset_review_standard_packages WHERE package_id = ?",
+                (package["package_id"],),
+            )
+
+    assert repo.get_standard_package(package["package_id"]) is not None
+    assert [event["event_type"] for event in repo.list_standard_package_events(
+        package["package_id"]
+    )] == ["imported"]
