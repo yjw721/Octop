@@ -69,6 +69,7 @@ bash deploy/docker/docker_build.sh
 | `OCTOP_ADMIN_USERNAME` | `admin` | 首次管理员用户名 |
 | `OCTOP_DATABASE_URL` | — | PostgreSQL DSN（或其他 `OCTOP_DATABASE_*`，见 [configuration.md](../docs/configuration.md)） |
 | `OCTOP_DATABASE_DRIVER` | — | 通过环境变量覆盖时：`sqlite` \| `postgresql` |
+| `OCTOP_ASSET_REVIEW_STORAGE_DIR` | `$HOME/.octop/asset-review/documents` | 资产评估项目资料和解析文本的存储目录；自定义目录必须挂载持久化卷 |
 | `OPENAI_API_KEY` | — | OpenAI 兼容 API Key |
 | `DASHSCOPE_API_KEY` | — | 阿里云通义千问 API Key |
 
@@ -100,6 +101,7 @@ Compose 可在 `deploy/docker/.env` 中配置上述变量。注意：`.env` 只�
 - compose 文件写的是 `${HOME}/.octop`（`HOME` 未设置时为 `/root/.octop`）。字面 `~` 在 `HOME` 缺失时不会被 Compose 展开，会挂到 compose 文件旁一个空的 `~` 目录
 - `docker run` 示例使用命名卷 `octop-data`
 - 首次启动：`OCTOP_DEFAULT_PASSWORD` 合格则执行 `octop init` 并写入 `credential.txt`；未设置或不合格则不建管理员，向导口令写入 `/data/.octop/octop-login.txt`，打开页面完成设置（容器不会因弱密码退出）。
+- 资产评估项目资料默认存储在 `/data/.octop/asset-review/documents`，随默认 `/data/.octop` 数据卷持久化。设置 `OCTOP_ASSET_REVIEW_STORAGE_DIR` 后，必须把自定义目录单独映射为持久化卷并纳入备份恢复。
 
 ### Kubernetes
 
