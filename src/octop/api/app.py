@@ -335,6 +335,7 @@ def build_app(server: OctopServer) -> FastAPI:
     from octop.api.routers import (
         acp,
         admin,
+        asset_review,
         agent_files,
         agent_mcp,
         agent_tools,
@@ -441,6 +442,7 @@ def build_app(server: OctopServer) -> FastAPI:
             _RouterMount(connectors.router, "/api", ["connectors"]),
             _RouterMount(bridge.router, "/api", ["bridge"]),
             _RouterMount(knowledge_bases.router, "/api", ["knowledge"]),
+            _RouterMount(asset_review.router, "/api", ["asset-review"]),
             _RouterMount(internal_mcp.router, "/api", ["internal-mcp"]),
             _RouterMount(channels.router, "/api", ["channels"]),
             _RouterMount(cloud.router, "/api/cloud", ["cloud"]),

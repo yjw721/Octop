@@ -1,0 +1,144 @@
+"""Persistent project and versioned fact repository for asset review."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos._base import now_ts
+from octop.infra.utils.ulid import new_ulid
+
+
+class AssetReviewRepo:
+    """Stores project-scoped appraisal facts and append-only review decisions."""
+
+    def __init__(self, db: DatabasePool) -> None:
+        self._db = db
+
+    @staticmethod
+    def _dict(row: Any) -> dict[str, Any] | None:
+        return dict(row) if row is not None else None
+
+    def create_project(
+        self, *, owner_user_id: int, name: str, project_type: str,
+        valuation_subject: str = "", metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        project_id = new_ulid()
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO asset_review_projects "
+                "(project_id, owner_user_id, name, project_type, valuation_subject, "
+                "status, metadata_json, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?)",
+                (project_id, owner_user_id, name, project_type, valuation_subject,
+                 json.dumps(metadata or {}, ensure_ascii=False), ts, ts),
+            )
+        row = self.get_project(project_id)
+        if row is None:
+            raise RuntimeError("asset review project insert failed")
+        return row
+
+    def list_projects(self, *, user_id: int, is_admin: bool = False) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM asset_review_projects"
+        params: tuple[Any, ...] = ()
+        if not is_admin:
+            sql += " WHERE owner_user_id = ?"
+            params = (user_id,)
+        sql += " ORDER BY updated_at DESC, project_id"
+        with self._db.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_project(self, project_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_projects WHERE project_id = ?", (project_id,)
+            ).fetchone()
+        return self._dict(row)
+
+    def create_fact_version(
+        self, *, project_id: str, field_code: str, subject_key: str,
+        period_key: str, value: Any, unit: str, source_document_id: str | None,
+        source_locator: dict[str, Any] | None, created_by: int,
+    ) -> dict[str, Any]:
+        fact_key = new_ulid()
+        version_id = new_ulid()
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(version), 0) AS latest FROM asset_review_fact_versions "
+                "WHERE project_id = ? AND fact_key = ?",
+                (project_id, fact_key),
+            ).fetchone()
+            version = int(row["latest"]) + 1
+            conn.execute(
+                "INSERT INTO asset_review_fact_versions "
+                "(fact_version_id, project_id, fact_key, version, field_code, subject_key, "
+                "period_key, value_json, unit, source_document_id, source_locator_json, "
+                "created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (version_id, project_id, fact_key, version, field_code, subject_key,
+                 period_key, json.dumps(value, ensure_ascii=False), unit,
+                 source_document_id, json.dumps(source_locator or {}, ensure_ascii=False),
+                 created_by, ts),
+            )
+        return self.get_fact_version(version_id) or {}
+
+    def get_fact_version(self, fact_version_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT v.*, r.decision AS review_decision, r.comment AS review_comment, "
+                "r.reviewed_by, r.reviewed_at FROM asset_review_fact_versions v "
+                "LEFT JOIN asset_review_fact_reviews r ON r.id = ("
+                "SELECT MAX(r2.id) FROM asset_review_fact_reviews r2 "
+                "WHERE r2.fact_version_id = v.fact_version_id) "
+                "WHERE v.fact_version_id = ?",
+                (fact_version_id,),
+            ).fetchone()
+        return self._decode_fact(row)
+
+    @staticmethod
+    def _decode_fact(row: Any) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        result = dict(row)
+        result["value"] = json.loads(result.pop("value_json"))
+        result["source_locator"] = json.loads(result.pop("source_locator_json") or "{}")
+        result["status"] = result.pop("review_decision") or "pending"
+        return result
+
+    def list_current_facts(self, project_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT v.*, r.decision AS review_decision, r.comment AS review_comment, "
+                "r.reviewed_by, r.reviewed_at FROM asset_review_fact_versions v "
+                "LEFT JOIN asset_review_fact_reviews r ON r.id = ("
+                "SELECT MAX(r2.id) FROM asset_review_fact_reviews r2 "
+                "WHERE r2.fact_version_id = v.fact_version_id) "
+                "WHERE v.project_id = ? AND v.version = ("
+                "SELECT MAX(v2.version) FROM asset_review_fact_versions v2 "
+                "WHERE v2.project_id = v.project_id AND v2.fact_key = v.fact_key) "
+                "ORDER BY v.field_code, v.subject_key, v.period_key",
+                (project_id,),
+            ).fetchall()
+        return [self._decode_fact(row) or {} for row in rows]
+
+    def review_fact(
+        self, *, fact_version_id: str, decision: str, comment: str, reviewed_by: int
+    ) -> dict[str, Any] | None:
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM asset_review_fact_versions WHERE fact_version_id = ?",
+                (fact_version_id,),
+            ).fetchone()
+            if exists is None:
+                return None
+            conn.execute(
+                "INSERT INTO asset_review_fact_reviews "
+                "(review_id, fact_version_id, decision, comment, reviewed_by, reviewed_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (new_ulid(), fact_version_id, decision, comment, reviewed_by, ts),
+            )
+        return self.get_fact_version(fact_version_id)
