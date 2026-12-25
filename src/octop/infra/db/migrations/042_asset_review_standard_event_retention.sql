@@ -1,4 +1,5 @@
 -- Preserve item-level review history even if a standard item is targeted for deletion.
+BEGIN IMMEDIATE;
 CREATE TABLE asset_review_standard_events_retained (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   event_id TEXT NOT NULL UNIQUE,
@@ -21,3 +22,4 @@ CREATE INDEX idx_asset_review_standard_events_item
   ON asset_review_standard_events(item_id, created_at, id);
 
 UPDATE _schema_version SET version = 42;
+COMMIT;
