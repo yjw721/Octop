@@ -231,15 +231,36 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
         if not items:
             raise ValueError("工作簿中没有发现可导入的数据行")
 
+        dictionary_code_columns = (
+            "标准字段编码（Field Code）",
+            "标准字段编码",
+            "字段编码",
+            "Field Code",
+        )
         dictionary = {
-            str(item["item_key"]).split("=", 1)[-1]
+            _text(next(
+                (item["payload"].get(column) for column in dictionary_code_columns
+                 if _text(item["payload"].get(column))),
+                "",
+            ))
             for item in items
             if item["sheet_name"] == "02_数据字典"
         }
+        dictionary.discard("")
+        mapping_target_columns = (
+            "目标标准字段编码（Field Code）",
+            "目标标准字段编码",
+            "目标字段编码",
+            "Target Field Code",
+        )
         for item in items:
             if item["sheet_name"] != "03_字段映射":
                 continue
-            target = _text(item["payload"].get("目标标准字段编码（Field Code）"))
+            target = _text(next(
+                (item["payload"].get(column) for column in mapping_target_columns
+                 if _text(item["payload"].get(column))),
+                "",
+            ))
             if target and target not in dictionary:
                 warnings.append(
                     {
