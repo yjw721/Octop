@@ -936,8 +936,7 @@ async def generate_report_draft(
 
 def _is_local_model_endpoint(provider: Any) -> bool:
     """Recognize local Ollama or loopback/private-network model endpoints."""
-    if str(getattr(provider, "kind", "")).lower() == "ollama":
-        return True
+    is_ollama = str(getattr(provider, "kind", "")).lower() == "ollama"
     base_url = str(getattr(provider, "base_url", "") or "").strip()
     if not base_url:
         return False
@@ -945,7 +944,11 @@ def _is_local_model_endpoint(provider: Any) -> bool:
         host = (urlsplit(base_url).hostname or "").lower()
     except ValueError:
         return False
-    if host in {"localhost", "host.docker.internal"} or host.endswith((".local", ".internal")):
+    if (
+        host in {"localhost", "host.docker.internal"}
+        or host.endswith((".local", ".internal"))
+        or (is_ollama and "." not in host)
+    ):
         return True
     try:
         address = ipaddress.ip_address(host)
