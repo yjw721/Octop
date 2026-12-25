@@ -19,6 +19,7 @@ import type { ColumnsType } from "antd/es/table";
 import { Download, Eye, FileUp, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
 import type {
+  AssetReviewChapterDraft,
   AssetReviewDocument,
   AssetReviewFact,
   AssetReviewProject,
@@ -65,6 +66,7 @@ export default function AssetReviewPage() {
   const [reviewInboxComments, setReviewInboxComments] = useState<Record<string, string>>({});
   const [reviewDetails, setReviewDetails] = useState<AssetReviewReport | null>(null);
   const [reviewDetailIssues, setReviewDetailIssues] = useState<AssetReviewReportIssue[]>([]);
+  const [reviewDetailChapters, setReviewDetailChapters] = useState<Record<string, AssetReviewChapterDraft[]>>({});
   const [reviewDetailOpen, setReviewDetailOpen] = useState(false);
   const [reviewIssueModalOpen, setReviewIssueModalOpen] = useState(false);
   const [reviewIssueTitle, setReviewIssueTitle] = useState("");
@@ -107,8 +109,18 @@ export default function AssetReviewPage() {
         assetReviewApi.getReport(report.report_id),
         assetReviewApi.listReportIssues(report.report_id),
       ]);
+      const chapterResults = await Promise.all(
+        (detail.report.sections ?? []).map(async (section) => {
+          const drafts = await assetReviewApi.listChapterDrafts(
+            report.report_id,
+            section.section_code,
+          );
+          return [section.section_code, drafts.items] as const;
+        }),
+      );
       setReviewDetails(detail.report);
       setReviewDetailIssues(issues.items);
+      setReviewDetailChapters(Object.fromEntries(chapterResults));
       setReviewDetailOpen(true);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "报告审核详情加载失败");
@@ -718,6 +730,30 @@ export default function AssetReviewPage() {
                 {section.missing_field_codes.length ? (
                   <Alert type="warning" showIcon message={"缺失字段：" + section.missing_field_codes.join("、")} style={{ marginTop: 8 }} />
                 ) : null}
+                {(reviewDetailChapters[section.section_code] ?? []).map((draft) => (
+                  <Card key={draft.draft_id} size="small" style={{ marginTop: 8 }}>
+                    <Space wrap>
+                      <Tag color={draft.status === "accepted" ? "success" : draft.status === "rejected" ? "error" : "processing"}>
+                        章节版本 v{draft.version} · {draft.status}
+                      </Tag>
+                      <Typography.Text type="secondary">{draft.model_ref}</Typography.Text>
+                    </Space>
+                    <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginTop: 8 }}>
+                      {draft.content_markdown}
+                    </Typography.Paragraph>
+                    {draft.citations.length ? (
+                      <Typography.Text type="secondary">
+                        事实引用：{draft.citations.map((item) => item.fact_version_id).join("、")}
+                      </Typography.Text>
+                    ) : null}
+                    {draft.missing_data.length ? (
+                      <Alert type="warning" showIcon message={"缺失资料：" + draft.missing_data.join("、")} style={{ marginTop: 8 }} />
+                    ) : null}
+                    {draft.warnings.length ? (
+                      <Alert type="warning" showIcon message={draft.warnings.join("；")} style={{ marginTop: 8 }} />
+                    ) : null}
+                  </Card>
+                ))}
               </Card>
             ))}
             <Space style={{ width: "100%", justifyContent: "space-between" }}>
