@@ -70,3 +70,25 @@
 - Word 模板中存在固定叙述、示例金额、历史日期和行业分析文字。模板解析器不会擅自将这些文本变成变量；需逐章识别哪些是固定规范文本、哪些是项目事实、哪些是需要按基准日更新的外部资料。
 - 当前导入 API 已保存变量映射和待补字段状态；下一步继续开发字段映射维护界面、章节映射编辑、模板校验、模板发布及 Word 变量渲染。
 - 评估结论、商誉减值判断、预测现金流、折现率及重大专业判断必须以已确认资料和评估师判断为依据，不允许模型根据模板上下文补造数值或专业结论。
+
+## 7. 后续开发进展：字段与模板配置闭环
+
+在模板导入基础上，系统已进一步增加以下可配置能力：
+
+- 项目字段字典查询和新增；相同字段编码按版本保存，读取时选择最新版本。
+- 对相同内容的字段字典重复导入进行去重，避免同一工作簿被报告模板和评估说明模板分别导入时产生无意义版本。
+- 模板变量可关联当前项目已定义的统一字段编码；更新映射时校验字段是否存在并记录审计事件。
+- 报告章节映射可以按模板维护，章节编码必须唯一；章节引用的字段编码必须存在于当前项目字段字典。
+- 字段定义和变量映射分别保留专业确认状态；确认动作创建新字段版本，不覆盖历史记录。
+- 模板校验检查变量映射覆盖、字段字典确认状态和章节配置；只有无阻断错误、无待确认警告时才能发布。
+- 发布动作在数据库事务内重新执行关键校验，避免校验后配置变化造成未校验版本被发布。
+
+新增接口：
+- `GET /api/asset-review/v1/projects/{project_id}/dictionary-fields`
+- `POST /api/asset-review/v1/projects/{project_id}/dictionary-fields`
+- `PATCH /api/asset-review/v1/projects/{project_id}/templates/{template_id}/mappings/{placeholder_key}`
+- `PUT /api/asset-review/v1/projects/{project_id}/templates/{template_id}/chapters`
+- `GET /api/asset-review/v1/projects/{project_id}/templates/{template_id}/validation`
+- `POST /api/asset-review/v1/projects/{project_id}/templates/{template_id}/publish`
+
+以上能力均以项目字典、模板版本和章节映射数据为驱动，不为商誉减值测试增加专用代码分支。
