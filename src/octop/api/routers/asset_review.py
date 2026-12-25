@@ -110,6 +110,16 @@ class ChapterGenerate(BaseModel):
     allow_remote_model: bool = False
 
 
+class ChapterDraftRevision(BaseModel):
+    content_markdown: str = Field(min_length=1, max_length=100000)
+    reason: str = Field(default="", max_length=4000)
+
+
+class ChapterDraftReview(BaseModel):
+    decision: str = Field(pattern="^(accepted|rejected)$")
+    comment: str = Field(default="", max_length=4000)
+
+
 def _repo(server: OctopServer) -> AssetReviewRepo:
     if server.services is None:
         raise HTTPException(status_code=503, detail="database services unavailable")
@@ -1181,6 +1191,98 @@ async def list_report_section_drafts(
     if not any(item.get("section_code") == section_code for item in report.get("sections", [])):
         raise HTTPException(status_code=404, detail="report section not found")
     return {"items": repo.list_chapter_drafts(report_id, section_code)}
+
+
+@router.post("/chapter-drafts/{draft_id}/revise", status_code=201)
+async def revise_chapter_draft(
+    draft_id: str,
+    body: ChapterDraftRevision,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    original = repo.get_chapter_draft(draft_id)
+    if original is None:
+        raise HTTPException(status_code=404, detail="chapter draft not found")
+    report = repo.get_report(str(original["report_id"]))
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _project_or_404(repo, str(report["project_id"]), user)
+    if report.get("status") != "draft":
+        raise HTTPException(status_code=409, detail="only draft reports can be edited")
+    if original.get("status") == "accepted":
+        raise HTTPException(status_code=409, detail="accepted chapter drafts are immutable")
+    snapshot = dict(original.get("input_snapshot") or {})
+    snapshot["revision_of"] = draft_id
+    snapshot["revision_reason"] = body.reason
+    draft = repo.create_chapter_draft(
+        report_id=str(original["report_id"]),
+        section_code=str(original["section_code"]),
+        content_markdown=body.content_markdown.strip(),
+        citations=list(original.get("citations") or []),
+        missing_data=list(original.get("missing_data") or []),
+        warnings=list(original.get("warnings") or []),
+        model_ref="human/edited",
+        prompt_version=str(original.get("prompt_version") or "manual-edit"),
+        input_snapshot=snapshot,
+        created_by=user.id,
+    )
+    return {"draft": draft}
+
+
+@router.post("/chapter-drafts/{draft_id}/review")
+async def review_chapter_draft(
+    draft_id: str,
+    body: ChapterDraftReview,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    draft = repo.get_chapter_draft(draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="chapter draft not found")
+    report = repo.get_report(str(draft["report_id"]))
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _project_or_404(repo, str(report["project_id"]), user)
+    if report.get("status") != "draft":
+        raise HTTPException(status_code=409, detail="only draft reports can be reviewed")
+    if body.decision == "accepted" and (
+        draft.get("missing_data") or draft.get("warnings")
+    ) and not body.comment.strip():
+        raise HTTPException(
+            status_code=422,
+            detail="accepting a chapter with missing data or warnings requires a review comment",
+        )
+    try:
+        reviewed = repo.review_chapter_draft(
+            draft_id=draft_id,
+            decision=body.decision,
+            comment=body.comment,
+            reviewed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if reviewed is None:
+        raise HTTPException(status_code=404, detail="chapter draft not found")
+    return {"draft": reviewed, "events": repo.list_chapter_draft_events(draft_id)}
+
+
+@router.get("/chapter-drafts/{draft_id}/events")
+async def list_chapter_draft_events(
+    draft_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    draft = repo.get_chapter_draft(draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="chapter draft not found")
+    report = repo.get_report(str(draft["report_id"]))
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _project_or_404(repo, str(report["project_id"]), user)
+    return {"items": repo.list_chapter_draft_events(draft_id)}
 
 
 @router.get("/reports/{report_id}")

@@ -176,6 +176,24 @@ export const assetReviewApi = {
     request<{ items: AssetReviewChapterDraft[] }>(
       `/asset-review/reports/${encodeURIComponent(reportId)}/sections/${encodeURIComponent(sectionCode)}/drafts`,
     ),
+  reviseChapterDraft: (draftId: string, body: { content_markdown: string; reason?: string }) =>
+    request<{ draft: AssetReviewChapterDraft }>(
+      `/asset-review/chapter-drafts/${encodeURIComponent(draftId)}/revise`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  reviewChapterDraft: (
+    draftId: string,
+    decision: "accepted" | "rejected",
+    comment = "",
+  ) =>
+    request<{ draft: AssetReviewChapterDraft; events: Array<Record<string, unknown>> }>(
+      `/asset-review/chapter-drafts/${encodeURIComponent(draftId)}/review`,
+      { method: "POST", body: JSON.stringify({ decision, comment }) },
+    ),
+  listChapterDraftEvents: (draftId: string) =>
+    request<{ items: Array<Record<string, unknown>> }>(
+      `/asset-review/chapter-drafts/${encodeURIComponent(draftId)}/events`,
+    ),
   downloadReport: (reportId: string) =>
     requestBlob(`/asset-review/reports/${encodeURIComponent(reportId)}/download`),
   getReport: (reportId: string) =>

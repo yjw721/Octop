@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Button, Card, Input, Select, Space, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Download, FileOutput, RefreshCw } from "lucide-react";
 import {
@@ -24,6 +24,10 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
   const [reportDetails, setReportDetails] = useState<Record<string, AssetReviewReport>>({});
   const [chapterDrafts, setChapterDrafts] = useState<Record<string, AssetReviewChapterDraft[]>>({});
   const [generatingChapter, setGeneratingChapter] = useState<string>();
+  const [editingDraft, setEditingDraft] = useState<AssetReviewChapterDraft>();
+  const [editContent, setEditContent] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [reviewingDraft, setReviewingDraft] = useState<string>();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -98,6 +102,57 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
       message.error(error instanceof Error ? error.message : "AI章节生成失败");
     } finally {
       setGeneratingChapter(undefined);
+    }
+  };
+
+  const openEditor = (draft: AssetReviewChapterDraft) => {
+    setEditingDraft(draft);
+    setEditContent(draft.content_markdown);
+  };
+
+  const saveRevision = async () => {
+    if (!editingDraft || !editContent.trim()) return;
+    setSavingEdit(true);
+    try {
+      const result = await assetReviewApi.reviseChapterDraft(editingDraft.draft_id, {
+        content_markdown: editContent,
+        reason: "评估人员人工完善章节内容",
+      });
+      const key = chapterKey(editingDraft.report_id, editingDraft.section_code);
+      setChapterDrafts((current) => ({
+        ...current,
+        [key]: [result.draft, ...(current[key] ?? [])],
+      }));
+      setEditingDraft(undefined);
+      message.success("人工修改已保存为新版本，原版本保留");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "章节修改保存失败");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const reviewDraft = async (draft: AssetReviewChapterDraft, decision: "accepted" | "rejected") => {
+    setReviewingDraft(draft.draft_id);
+    try {
+      const comment = decision === "accepted" && (draft.missing_data.length || draft.warnings.length)
+        ? "已逐项核查缺失资料及提示，人工确认接受。"
+        : decision === "accepted" ? "章节内容及事实引用已核验。" : "退回评估人员补充或修改。";
+      const result = await assetReviewApi.reviewChapterDraft(draft.draft_id, decision, comment);
+      const key = chapterKey(draft.report_id, draft.section_code);
+      setChapterDrafts((current) => ({
+        ...current,
+        [key]: (current[key] ?? []).map((item) =>
+          item.draft_id === result.draft.draft_id ? result.draft : item,
+        ),
+      }));
+      message.success(decision === "accepted" ? "章节已审核确认" : "章节已退回");
+      const report = reports.find((item) => item.report_id === draft.report_id);
+      if (report) await loadReportDetails(report);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "章节审核操作失败");
+    } finally {
+      setReviewingDraft(undefined);
     }
   };
 
@@ -216,6 +271,31 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                         <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginTop: 10 }}>
                           {draft.content_markdown}
                         </Typography.Paragraph>
+                        <Space wrap style={{ marginTop: 8 }}>
+                          {draft.status === "draft" && drafts[0]?.draft_id === draft.draft_id ? (
+                            <>
+                              <Button size="small" onClick={() => openEditor(draft)}>人工修改</Button>
+                              <Popconfirm
+                                title="确认接受本章节？"
+                                description="接受后将记录审核事件，原始草稿仍保留。"
+                                onConfirm={() => void reviewDraft(draft, "accepted")}
+                              >
+                                <Button size="small" type="primary" loading={reviewingDraft === draft.draft_id}>审核通过</Button>
+                              </Popconfirm>
+                              <Popconfirm
+                                title="确认退回本章节？"
+                                description="退回后可通过人工修改生成新版本。"
+                                onConfirm={() => void reviewDraft(draft, "rejected")}
+                              >
+                                <Button size="small" danger loading={reviewingDraft === draft.draft_id}>退回修改</Button>
+                              </Popconfirm>
+                            </>
+                          ) : (
+                            <Tag color={draft.status === "accepted" ? "success" : draft.status === "rejected" ? "error" : "default"}>
+                              {draft.status === "accepted" ? "已确认" : draft.status === "rejected" ? "已退回" : "历史版本"}
+                            </Tag>
+                          )}
+                        </Space>
                         {draft.citations.length ? (
                           <Typography.Text type="secondary">
                             事实引用：{draft.citations.map((item) => item.fact_version_id).join("、")}
@@ -236,6 +316,30 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
           );
         }}
       />
+      <Modal
+        title="人工完善章节"
+        open={Boolean(editingDraft)}
+        onCancel={() => setEditingDraft(undefined)}
+        onOk={() => void saveRevision()}
+        confirmLoading={savingEdit}
+        okText="保存为新版本"
+        cancelText="取消"
+        width={860}
+      >
+        <Alert
+          type="info"
+          showIcon
+          message="本次修改会创建新的章节版本，原 AI 草稿及其事实引用记录不会被覆盖。"
+          style={{ marginBottom: 12 }}
+        />
+        <Input.TextArea
+          value={editContent}
+          onChange={(event) => setEditContent(event.target.value)}
+          autoSize={{ minRows: 12, maxRows: 24 }}
+          maxLength={100000}
+          showCount
+        />
+      </Modal>
       {reports[0]?.generation_summary.unresolved_variables.length ? (
         <Typography.Text type="secondary">最近一次初稿尚有变量待补充：{reports[0].generation_summary.unresolved_variables.join("、")}</Typography.Text>
       ) : null}

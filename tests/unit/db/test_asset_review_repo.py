@@ -43,8 +43,10 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_template_events",
         "asset_review_reports",
         "asset_review_report_sections",
+        "asset_review_chapter_drafts",
+        "asset_review_chapter_draft_events",
     }.issubset(tables)
-    assert version == 37
+    assert version == 39
 
 
 def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: int) -> None:
@@ -425,5 +427,59 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
     assert report["version"] == 1
     assert report["sections"][0]["section_name"] == "基本事项"
     assert len(repo.list_reports(project["project_id"])) == 1
+    chapter = repo.create_chapter_draft(
+        report_id=report["report_id"],
+        section_code="C1",
+        content_markdown="评估对象为测试资产组。",
+        citations=[{"fact_version_id": "FACT-1", "field_code": "VALUATION_DATE"}],
+        missing_data=["尚缺少权属资料"],
+        warnings=["价值结论待评估人员确认"],
+        model_ref="local/model",
+        prompt_version="chapter-v1",
+        input_snapshot={"fact_version_ids": ["FACT-1"]},
+        created_by=owner_id,
+    )
+    assert chapter["version"] == 1
+    assert repo.list_chapter_draft_events(chapter["draft_id"])[0]["event_type"] == "generated"
+    with pytest.raises(ValueError, match="only the latest chapter draft"):
+        repo.review_chapter_draft(
+            draft_id=chapter["draft_id"],
+            decision="accepted",
+            comment="",
+            reviewed_by=owner_id,
+        )
+    revised = repo.create_chapter_draft(
+        report_id=report["report_id"],
+        section_code="C1",
+        content_markdown="评估对象为经核实的测试资产组。",
+        citations=chapter["citations"],
+        missing_data=[],
+        warnings=[],
+        model_ref="human/edited",
+        prompt_version="chapter-v1",
+        input_snapshot={"revision_of": chapter["draft_id"], "revision_reason": "补充核实"},
+        created_by=owner_id,
+    )
+    assert revised["version"] == 2
+    assert repo.list_chapter_draft_events(revised["draft_id"])[0]["event_type"] == "revised"
+    accepted = repo.review_chapter_draft(
+        draft_id=revised["draft_id"],
+        decision="accepted",
+        comment="已核对引用事实及原始资料",
+        reviewed_by=owner_id,
+    )
+    assert accepted is not None and accepted["status"] == "accepted"
+    assert repo.get_report(report["report_id"])["sections"][0]["status"] == "reviewed"
+    assert [event["event_type"] for event in repo.list_chapter_draft_events(revised["draft_id"])] == [
+        "revised",
+        "accepted",
+    ]
+    with pytest.raises(ValueError, match="only pending chapter drafts"):
+        repo.review_chapter_draft(
+            draft_id=revised["draft_id"],
+            decision="rejected",
+            comment="不能二次审核",
+            reviewed_by=owner_id,
+        )
     with pytest.raises(ValueError, match="referenced by a report template"):
         repo.delete_document(document["document_id"])

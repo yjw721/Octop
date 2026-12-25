@@ -1035,6 +1035,19 @@ class AssetReviewRepo:
                 ),
             )
             conn.execute(
+                "INSERT INTO asset_review_chapter_draft_events "
+                "(event_id, draft_id, event_type, previous_status, new_status, comment, actor_user_id, created_at) "
+                "VALUES (?, ?, ?, NULL, 'draft', ?, ?, ?)",
+                (
+                    new_ulid(),
+                    draft_id,
+                    "revised" if input_snapshot.get("revision_of") else "generated",
+                    str(input_snapshot.get("revision_reason") or ""),
+                    created_by,
+                    ts,
+                ),
+            )
+            conn.execute(
                 "UPDATE asset_review_report_sections SET content_text = ?, status = 'drafted' "
                 "WHERE report_id = ? AND section_code = ?",
                 (content_markdown, report_id, section_code),
@@ -1060,6 +1073,82 @@ class AssetReviewRepo:
                 (draft_id,),
             ).fetchone()
         return self._decode_chapter_draft(row) or {}
+
+    def get_chapter_draft(self, draft_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_chapter_drafts WHERE draft_id = ?",
+                (draft_id,),
+            ).fetchone()
+        return self._decode_chapter_draft(row)
+
+    def review_chapter_draft(
+        self, *, draft_id: str, decision: str, comment: str, reviewed_by: int
+    ) -> dict[str, Any] | None:
+        if decision not in {"accepted", "rejected"}:
+            raise ValueError("invalid chapter draft decision")
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_chapter_drafts WHERE draft_id = ?",
+                (draft_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            draft = self._decode_chapter_draft(row) or {}
+            if draft["status"] != "draft":
+                raise ValueError("only pending chapter drafts can be reviewed")
+            latest = conn.execute(
+                "SELECT MAX(version) AS latest_version FROM asset_review_chapter_drafts "
+                "WHERE report_id = ? AND section_code = ?",
+                (draft["report_id"], draft["section_code"]),
+            ).fetchone()
+            if int(latest["latest_version"] or 0) != int(draft["version"]):
+                raise ValueError("only the latest chapter draft can be reviewed")
+            report = conn.execute(
+                "SELECT status FROM asset_review_reports WHERE report_id = ?",
+                (draft["report_id"],),
+            ).fetchone()
+            if report is None or report["status"] != "draft":
+                raise ValueError("only drafts belonging to an editable report can be reviewed")
+            ts = now_ts()
+            conn.execute(
+                "UPDATE asset_review_chapter_drafts SET status = ? WHERE draft_id = ?",
+                (decision, draft_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_chapter_draft_events "
+                "(event_id, draft_id, event_type, previous_status, new_status, comment, actor_user_id, created_at) "
+                "VALUES (?, ?, ?, 'draft', ?, ?, ?, ?)",
+                (
+                    new_ulid(),
+                    draft_id,
+                    decision,
+                    decision,
+                    comment,
+                    reviewed_by,
+                    ts,
+                ),
+            )
+            if decision == "accepted":
+                conn.execute(
+                    "UPDATE asset_review_report_sections SET status = 'reviewed' "
+                    "WHERE report_id = ? AND section_code = ?",
+                    (draft["report_id"], draft["section_code"]),
+                )
+            updated = conn.execute(
+                "SELECT * FROM asset_review_chapter_drafts WHERE draft_id = ?",
+                (draft_id,),
+            ).fetchone()
+        return self._decode_chapter_draft(updated)
+
+    def list_chapter_draft_events(self, draft_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_chapter_draft_events "
+                "WHERE draft_id = ? ORDER BY created_at, event_id",
+                (draft_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def list_chapter_drafts(self, report_id: str, section_code: str) -> list[dict[str, Any]]:
         with self._db.connect() as conn:
