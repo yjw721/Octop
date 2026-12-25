@@ -317,3 +317,5 @@ class AssetReviewRepo:
                 (new_ulid(), fact_version_id, decision, comment, reviewed_by, ts),
             )
         return self.get_fact_version(fact_version_id)
+
+// END_STANDARD_PACKAGE_METHODS

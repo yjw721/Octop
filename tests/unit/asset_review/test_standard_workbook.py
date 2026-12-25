@@ -1,0 +1,58 @@
+"""Tests for the institution workbook parser."""
+
+from __future__ import annotations
+
+from io import BytesIO
+
+import pytest
+from openpyxl import Workbook
+
+from octop.infra.asset_review.standard_workbook import parse_standard_workbook
+
+
+def _workbook_bytes() -> bytes:
+    workbook = Workbook()
+    overview = workbook.active
+    overview.title = "00_总览"
+    overview.append(["总览说明"])
+    sheet = workbook.create_sheet("02_数据字典")
+    sheet.append(["标题"])
+    sheet.append(["说明"])
+    sheet.append(["填写提示"])
+    sheet.append(["填写责任", "评估机构填写", "双方协同", "评估机构填写"])
+    sheet.append(["标准字段编码（Field Code）", "字段中文名称", "数据类型", "确认状态"])
+    sheet.append(["EXAMPLE", "示例字段", "文本", "已确认"])
+    sheet.append(["FIELD_A", "评估基准日", "日期", "待机构确认"])
+    sheet.append(["FIELD_B", "评估结论", "Decimal", "待机构确认"])
+    sample = workbook.create_sheet("18_填写样例")
+    sample.append(["示例内容"])
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def test_parser_skips_metadata_and_example_rows_and_keeps_source_status() -> None:
+    result = parse_standard_workbook(_workbook_bytes(), "institution.xlsx")
+    assert result["summary"]["sheet_count"] == 1
+    assert result["summary"]["item_count"] == 2
+    assert result["summary"]["excluded_sheets"] == ["00_总览", "18_填写样例"]
+    first = result["items"][0]
+    assert first["row_number"] == 7
+    assert first["item_key"] == "标准字段编码（Field Code）=FIELD_A"
+    assert first["source_status"] == "待机构确认"
+    assert first["review_state"] == "pending"
+    assert first["responsibility"][1] == "评估机构填写"
+
+
+def test_parser_rejects_missing_required_dictionary_sheet() -> None:
+    workbook = Workbook()
+    workbook.active.title = "01_项目范围"
+    output = BytesIO()
+    workbook.save(output)
+    with pytest.raises(ValueError, match="缺少必要工作表"):
+        parse_standard_workbook(output.getvalue(), "institution.xlsx")
+
+
+def test_parser_rejects_unsupported_extension() -> None:
+    with pytest.raises(ValueError, match="仅支持 .xlsx"):
+        parse_standard_workbook(_workbook_bytes(), "institution.xls")

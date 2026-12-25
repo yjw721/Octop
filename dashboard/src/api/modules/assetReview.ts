@@ -90,6 +90,35 @@ export const assetReviewApi = {
     request<void>(`/asset-review/documents/${encodeURIComponent(documentId)}`, {
       method: "DELETE",
     }),
+  importStandardWorkbook: (file: File) =>
+    request<{ package: AssetReviewStandardPackage }>("/asset-review/standards/packages/import", {
+      method: "POST",
+      body: file,
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Asset-Review-Filename": encodeURIComponent(file.name),
+      },
+    }),
+  listStandardPackages: () =>
+    request<{ items: AssetReviewStandardPackage[] }>("/asset-review/standards/packages"),
+  getStandardPackage: (packageId: string) =>
+    request<{ package: AssetReviewStandardPackage; items: AssetReviewStandardItem[] }>(
+      `/asset-review/standards/packages/${encodeURIComponent(packageId)}`,
+    ),
+  reviewStandardItem: (
+    itemId: string,
+    decision: "confirmed" | "rejected",
+    comment = "",
+  ) =>
+    request<{ item: AssetReviewStandardItem }>(
+      `/asset-review/standards/items/${encodeURIComponent(itemId)}/review`,
+      { method: "POST", body: JSON.stringify({ decision, comment }) },
+    ),
+  activateStandardPackage: (packageId: string) =>
+    request<{ package: AssetReviewStandardPackage }>(
+      `/asset-review/standards/packages/${encodeURIComponent(packageId)}/activate`,
+      { method: "POST" },
+    ),
   reviewFact: (
     factVersionId: string,
     decision: "confirmed" | "rejected",
@@ -120,3 +149,32 @@ export interface AssetReviewSourceBlock {
   block_type: string;
 }
 
+
+export interface AssetReviewStandardPackage {
+  package_id: string;
+  owner_user_id: number;
+  name: string;
+  source_filename: string;
+  source_sha256: string;
+  source_storage_key: string;
+  status: "draft" | "active" | "archived";
+  summary: Record<string, unknown>;
+  item_count: number;
+  confirmed_count: number;
+  pending_count: number;
+  created_at: number;
+  activated_at?: number | null;
+}
+
+export interface AssetReviewStandardItem {
+  item_id: string;
+  package_id: string;
+  sheet_name: string;
+  row_number: number;
+  item_key: string;
+  payload: Record<string, unknown>;
+  responsibility: string[];
+  source_status: string;
+  review_state: "pending" | "confirmed" | "rejected";
+  review_comment: string;
+}

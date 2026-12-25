@@ -370,3 +370,25 @@ async def review_fact(
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"fact": reviewed}
+
+
+@router.get("/standards/packages/{package_id}/source")
+async def download_standard_workbook(
+    package_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> FileResponse:
+    package = _standard_package_or_404(_repo(server), package_id, user)
+    try:
+        path = source_path(package_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="source workbook not found") from exc
+    with path.open("rb") as source:
+        actual_hash = hashlib.file_digest(source, "sha256").hexdigest()
+    if actual_hash != package["source_sha256"]:
+        raise HTTPException(status_code=500, detail="source workbook integrity check failed")
+    return FileResponse(
+        path,
+        filename=package["source_filename"],
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )

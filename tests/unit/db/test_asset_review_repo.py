@@ -36,7 +36,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_fact_reviews",
         "asset_review_documents",
     }.issubset(tables)
-    assert version == 34
+    assert version == 35
 
 
 def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: int) -> None:
@@ -191,3 +191,71 @@ def test_referenced_project_document_cannot_be_deleted(db: SqlitePool, owner_id:
     )
     with pytest.raises(ValueError, match="referenced by project facts"):
         repo.delete_document(document["document_id"])
+
+
+def test_standard_workbook_package_review_and_activation(db: SqlitePool, owner_id: int) -> None:
+    repo = AssetReviewRepo(db)
+    package = repo.create_standard_package(
+        package_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        owner_user_id=owner_id,
+        name="机构标准 V2.2",
+        source_filename="institution.xlsx",
+        source_sha256="c" * 64,
+        source_storage_key="01ARZ3NDEKTSV4RRFFQ69G5FAV/source.bin",
+        summary={"item_count": 2},
+        items=[
+            {
+                "sheet_name": "02_数据字典",
+                "row_number": 7,
+                "item_key": "字段编码=VALUATION_DATE",
+                "payload": {"字段编码": "VALUATION_DATE"},
+                "responsibility": ["评估机构填写"],
+                "source_status": "待机构确认",
+            },
+            {
+                "sheet_name": "05_CEL审核规则",
+                "row_number": 7,
+                "item_key": "规则ID=RULE-001",
+                "payload": {"规则ID": "RULE-001"},
+                "responsibility": ["评估机构填写"],
+                "source_status": "草拟",
+            },
+        ],
+        created_by=owner_id,
+    )
+    assert package["status"] == "draft"
+    assert package["item_count"] == 2
+    assert package["pending_count"] == 2
+
+    items = repo.list_standard_package_items(package["package_id"])
+    assert len(items) == 2
+    assert items[0]["review_state"] == "pending"
+    with pytest.raises(ValueError, match="at least one dictionary field"):
+        repo.activate_standard_package(package["package_id"])
+
+    confirmed = repo.review_standard_item(
+        item_id=items[0]["item_id"],
+        decision="confirmed",
+        comment="专业负责人确认字段口径",
+        reviewed_by=owner_id,
+    )
+    assert confirmed is not None
+    assert confirmed["review_state"] == "confirmed"
+    active = repo.activate_standard_package(package["package_id"])
+    assert active is not None
+    assert active["status"] == "active"
+    assert active["confirmed_count"] == 1
+    with pytest.raises(ValueError, match="only draft standard packages"):
+        repo.review_standard_item(
+            item_id=items[1]["item_id"],
+            decision="confirmed",
+            comment="must not mutate a published package",
+            reviewed_by=owner_id,
+        )
+
+    with db.connect() as conn:
+        event_count = conn.execute(
+            "SELECT COUNT(*) FROM asset_review_standard_events WHERE item_id = ?",
+            (items[0]["item_id"],),
+        ).fetchone()[0]
+    assert event_count == 1

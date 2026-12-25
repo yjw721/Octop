@@ -26,6 +26,7 @@ import type {
 } from "../../api/modules/assetReview";
 import PageShell from "../../layouts/PageShell";
 import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
+import StandardPackagesPanel from "./StandardPackagesPanel";
 
 type ProjectForm = {
   name: string;
@@ -363,6 +364,7 @@ export default function AssetReviewPage() {
         </Space>
       }
     >
+      <StandardPackagesPanel />
       <div
         style={{
           display: "grid",
