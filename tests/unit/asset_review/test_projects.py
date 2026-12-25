@@ -97,3 +97,28 @@ def test_project_updates_require_editor_membership(tmp_path: Path) -> None:
             )
     finally:
         db.close()
+
+
+def test_owner_can_manage_project_members_and_member_can_read(tmp_path: Path) -> None:
+    db = _database(tmp_path)
+    try:
+        repo = AssetReviewProjectRepository(db)
+        project = repo.create(owner_user_id=1, values={"name": "协作项目"})
+        repo.upsert_member_for_owner(
+            project["project_id"], 1, 2, "reviewer"
+        )
+
+        member_project = repo.get_for_user(project["project_id"], 2)
+        assert member_project is not None
+        assert member_project["member_role"] == "reviewer"
+        members = repo.list_members_for_user(project["project_id"], 1)
+        assert members is not None
+        assert {member["user_id"] for member in members} == {1, 2}
+
+        with pytest.raises(PermissionError):
+            repo.upsert_member_for_owner(project["project_id"], 2, 1, "viewer")
+
+        repo.remove_member_for_owner(project["project_id"], 1, 2)
+        assert repo.get_for_user(project["project_id"], 2) is None
+    finally:
+        db.close()

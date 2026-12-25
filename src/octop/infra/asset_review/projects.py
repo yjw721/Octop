@@ -177,7 +177,7 @@ class AssetReviewProjectRepository:
                 ORDER BY CASE m.member_role
                     WHEN 'owner' THEN 0 WHEN 'editor' THEN 1
                     WHEN 'reviewer' THEN 2 ELSE 3 END,
-                    u.username COLLATE NOCASE
+                    u.username
                 """,
                 (project_id,),
             ).fetchall()
