@@ -85,7 +85,13 @@ def _response_text(content: Any) -> str:
     return str(content or "").strip()
 
 
-def parse_chapter_response(content: Any, *, allowed_fact_ids: set[str]) -> dict[str, Any]:
+def parse_chapter_response(
+    content: Any,
+    *,
+    allowed_fact_ids: set[str],
+    allowed_fact_fields: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Validate model citations against the exact evidence snapshot supplied to the model."""
     raw = _response_text(content)
     cleaned = raw
     fence = chr(96) * 3
@@ -103,25 +109,43 @@ def parse_chapter_response(content: Any, *, allowed_fact_ids: set[str]) -> dict[
     body = payload.get("content_markdown")
     if not isinstance(body, str) or not body.strip():
         raise ValueError("chapter response has no content_markdown")
-    citations, invalid = [], 0
-    for item in payload.get("citations") or []:
+
+    citations: list[dict[str, str]] = []
+    seen: set[str] = set()
+    invalid = 0
+    raw_citations = payload.get("citations") or []
+    if not isinstance(raw_citations, list):
+        raw_citations = []
+        invalid += 1
+    for item in raw_citations:
         if not isinstance(item, Mapping):
             invalid += 1
             continue
         fact_id = str(item.get("fact_version_id") or "")
-        if fact_id not in allowed_fact_ids:
+        field_code = str(item.get("field_code") or "")
+        expected_field = (allowed_fact_fields or {}).get(fact_id)
+        if (
+            fact_id not in allowed_fact_ids
+            or (expected_field is not None and field_code != expected_field)
+            or fact_id in seen
+        ):
             invalid += 1
             continue
-        citations.append(
-            {"fact_version_id": fact_id, "field_code": str(item.get("field_code") or "")}
-        )
+        seen.add(fact_id)
+        citations.append({"fact_version_id": fact_id, "field_code": field_code or expected_field or ""})
     if invalid:
-        warnings.append(f"模型返回了{invalid}条无法验证的事实引用，已剔除。")
+        warnings.append(f"模型返回了{invalid}条无法验证或重复的事实引用，已剔除。")
     if allowed_fact_ids and not citations:
         warnings.append("正文没有可验证的事实引用，必须由评估人员核查事实依据。")
+
+    def _string_items(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [str(item).strip() for item in value if isinstance(item, (str, int, float)) and str(item).strip()]
+
     return {
         "content_markdown": body.strip(),
         "citations": citations,
-        "missing_data": [str(x) for x in (payload.get("missing_data") or []) if str(x).strip()],
-        "warnings": warnings + [str(x) for x in (payload.get("warnings") or []) if str(x).strip()],
+        "missing_data": _string_items(payload.get("missing_data")),
+        "warnings": warnings + _string_items(payload.get("warnings")),
     }
