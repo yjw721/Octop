@@ -347,7 +347,7 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
             <Input maxLength={200} />
           </Form.Item>
           <Form.Item name="business_type" label="业务类型" rules={[{ required: true, whitespace: true }]}>
-            <Input maxLength={100} />
+            <Input maxLength={100} disabled />
           </Form.Item>
           <Form.Item name="report_type" label="文档类型" rules={[{ required: true, whitespace: true }]}>
             <Select options={[
