@@ -754,6 +754,17 @@ async def get_report_template(
     return {"template": template, "mapping_suggestions": suggestions}
 
 
+@router.get("/templates/{template_id}/events")
+async def list_report_template_events(
+    template_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _report_template_or_404(repo, template_id, user)
+    return {"items": repo.list_report_template_events(template_id)}
+
+
 @router.post("/templates/{template_id}/variables/{variable_name}/mapping")
 async def map_report_template_variable(
     template_id: str,
