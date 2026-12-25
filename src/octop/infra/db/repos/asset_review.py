@@ -499,7 +499,8 @@ class AssetReviewRepo:
     ) -> dict[str, Any] | None:
         if mapping_status not in {"mapped", "ignored"}:
             raise ValueError("mapping status must be mapped or ignored")
-        if mapping_status == "mapped" and not field_code:
+        normalized_field_code = str(field_code or "").strip()
+        if mapping_status == "mapped" and not normalized_field_code:
             raise ValueError("mapped variables require a field code")
         ts = now_ts()
         with self._db.transaction() as conn:
@@ -516,6 +517,11 @@ class AssetReviewRepo:
                 return None
             if template["status"] != "draft":
                 raise ValueError("only draft templates can change variable mappings")
+            if self._db.dialect == "postgresql":
+                conn.execute(
+                    "SELECT id FROM users WHERE id = ? FOR UPDATE",
+                    (template["owner_user_id"],),
+                ).fetchone()
             variable = conn.execute(
                 "SELECT variable_id, mapping_status, field_code "
                 "FROM asset_review_template_variables WHERE template_id = ? AND variable_name = ?",
@@ -524,7 +530,7 @@ class AssetReviewRepo:
             if variable is None:
                 return None
             if mapping_status == "mapped" and not self._has_confirmed_dictionary_field(
-                conn, int(template["owner_user_id"]), str(field_code)
+                conn, int(template["owner_user_id"]), normalized_field_code
             ):
                 raise ValueError(
                     "field code must exist in the active professionally confirmed dictionary"
@@ -535,7 +541,7 @@ class AssetReviewRepo:
                 "mapping_comment = ?, reviewed_by = ?, reviewed_at = ? WHERE variable_id = ?",
                 (
                     mapping_status,
-                    field_code if mapping_status == "mapped" else None,
+                    normalized_field_code if mapping_status == "mapped" else None,
                     comment,
                     reviewed_by,
                     ts,
@@ -554,7 +560,7 @@ class AssetReviewRepo:
                         {
                             "from_status": previous,
                             "to_status": mapping_status,
-                            "field_code": field_code,
+                            "field_code": normalized_field_code if mapping_status == "mapped" else None,
                             "comment": comment,
                         },
                         ensure_ascii=False,
@@ -588,6 +594,11 @@ class AssetReviewRepo:
                 return None
             if template["status"] != "draft":
                 raise ValueError("only draft templates can be published")
+            if self._db.dialect == "postgresql":
+                conn.execute(
+                    "SELECT id FROM users WHERE id = ? FOR UPDATE",
+                    (template["owner_user_id"],),
+                ).fetchone()
             variables = conn.execute(
                 "SELECT mapping_status, field_code FROM asset_review_template_variables WHERE template_id = ?",
                 (template_id,),
