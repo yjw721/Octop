@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -10,8 +11,12 @@ from fastapi import HTTPException
 from octop.api.routers.asset_review import (
     _standard_item_or_404,
     _standard_package_or_404,
+    list_standard_item_events,
 )
+from octop.infra.db.migrate import run_migrations
+from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.asset_review import AssetReviewRepo
+from octop.infra.db.repos.users import UserRepo
 from octop.infra.users.identity import User
 
 
@@ -70,3 +75,65 @@ def test_admin_can_access_another_owners_standard_item() -> None:
     item = _standard_item_or_404(repo, "item-owner-8", _user(99, role="admin"))
 
     assert item["package_id"] == "pkg-owner-8"
+
+@pytest.mark.asyncio
+async def test_item_event_api_returns_history_and_enforces_owner_scope(tmp_path) -> None:
+    pool = SqlitePool(tmp_path / "standard-item-events.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="standard-event-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        package = repo.create_standard_package(
+            package_id="01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            owner_user_id=owner_id,
+            name="Event API standards",
+            source_filename="standards.xlsx",
+            source_sha256="f" * 64,
+            source_storage_key="events/source.xlsx",
+            summary={},
+            items=[
+                {
+                    "sheet_name": "Institution Rules",
+                    "sheet_role": "professional_rule",
+                    "row_number": 3,
+                    "item_key": "RULE-API",
+                    "payload": {"rule_code": "RULE-API"},
+                    "responsibility": [],
+                    "source_status": "",
+                }
+            ],
+            created_by=owner_id,
+        )
+        item = repo.list_standard_package_items(package["package_id"])[0]
+        repo.review_standard_item(
+            item_id=item["item_id"],
+            decision="confirmed",
+            comment="API audit test",
+            reviewed_by=owner_id,
+        )
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+
+        response = await list_standard_item_events(
+            item["item_id"],
+            server=server,
+            user=_user(owner_id),
+        )
+        assert len(response["items"]) == 1
+        assert response["items"][0]["to_state"] == "confirmed"
+        assert response["items"][0]["comment"] == "API audit test"
+
+        with pytest.raises(HTTPException) as error:
+            await list_standard_item_events(
+                item["item_id"],
+                server=server,
+                user=_user(owner_id + 100),
+            )
+        assert error.value.status_code == 404
+        assert error.value.detail == "standard item not found"
+    finally:
+        pool.close()
+
