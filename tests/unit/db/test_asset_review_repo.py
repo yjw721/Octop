@@ -759,8 +759,8 @@ def test_report_review_workflow_requires_distinct_reviewer_and_resolved_issues(
         title="补充权属资料",
         description="当前章节缺少权属证明材料。",
         severity="critical",
-        created_by=reviewer_id,
-        assigned_to=owner_id,
+        created_by=owner_id,
+        assigned_to=None,
     )
     with pytest.raises(ValueError, match="issues must be resolved"):
         repo.submit_report_for_review(
@@ -782,7 +782,7 @@ def test_report_review_workflow_requires_distinct_reviewer_and_resolved_issues(
         decision="resolve",
         response_text="",
         comment="复核补充材料后问题已解决。",
-        actor_user_id=reviewer_id,
+        actor_user_id=owner_id,
     )
     assert resolved is not None and resolved["status"] == "resolved"
 
