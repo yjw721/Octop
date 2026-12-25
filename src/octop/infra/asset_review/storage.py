@@ -1,0 +1,87 @@
+"""Private local storage for asset-review source documents."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from octop.infra.utils.ulid import new_ulid
+
+_DOCUMENT_ID_RE = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
+
+
+def storage_root() -> Path:
+    configured = os.environ.get("OCTOP_ASSET_REVIEW_STORAGE_DIR", "").strip()
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return (Path.home() / ".octop" / "asset-review" / "documents").resolve()
+
+
+def _document_dir(document_id: str) -> Path:
+    if not _DOCUMENT_ID_RE.fullmatch(document_id):
+        raise ValueError("invalid asset-review document id")
+    root = storage_root()
+    path = (root / document_id).resolve()
+    if path.parent != root:
+        raise ValueError("invalid document storage path")
+    return path
+
+
+def allocate_document_id() -> str:
+    return new_ulid()
+
+
+def write_source(document_id: str, content: bytes) -> str:
+    directory = _document_dir(document_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / "source.bin"
+    temporary = directory / "source.tmp"
+    with temporary.open("xb") as stream:
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(target)
+    return f"{document_id}/source.bin"
+
+
+def read_source(document_id: str) -> bytes:
+    return (_document_dir(document_id) / "source.bin").read_bytes()
+
+
+def write_extracted(document_id: str, blocks: list[dict[str, Any]]) -> str:
+    directory = _document_dir(document_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / "extracted.json"
+    temporary = directory / "extracted.tmp"
+    payload = json.dumps(blocks, ensure_ascii=False, separators=(",", ":"))
+    with temporary.open("x", encoding="utf-8") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(target)
+    return f"{document_id}/extracted.json"
+
+
+def read_extracted(document_id: str) -> list[dict[str, Any]]:
+    path = _document_dir(document_id) / "extracted.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    return payload if isinstance(payload, list) else []
+
+
+def source_path(document_id: str) -> Path:
+    path = _document_dir(document_id) / "source.bin"
+    if not path.is_file():
+        raise FileNotFoundError(document_id)
+    return path
+
+
+def delete_document_files(document_id: str) -> None:
+    directory = _document_dir(document_id)
+    if directory.exists():
+        for entry in directory.iterdir():
+            if entry.is_file():
+                entry.unlink()
+        directory.rmdir()

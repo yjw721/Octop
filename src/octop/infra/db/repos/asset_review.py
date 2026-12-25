@@ -131,6 +131,68 @@ class AssetReviewRepo:
             ).fetchall()
         return [self._decode_fact(row) or {} for row in rows]
 
+
+    def create_document(
+        self, *, project_id: str, filename: str, media_type: str,
+        byte_size: int, sha256: str, storage_key: str, created_by: int,
+    ) -> dict[str, Any]:
+        document_id = new_ulid()
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO asset_review_documents "
+                "(document_id, project_id, filename, media_type, byte_size, sha256, "
+                "storage_key, parse_status, parse_error, block_count, extracted_key, "
+                "created_by, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', '', 0, NULL, ?, ?, ?)",
+                (document_id, project_id, filename, media_type, byte_size, sha256,
+                 storage_key, created_by, ts, ts),
+            )
+        return self.get_document(document_id) or {}
+
+    def get_document(self, document_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_documents WHERE document_id = ?",
+                (document_id,),
+            ).fetchone()
+        return self._dict(row)
+
+    def list_documents(self, project_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_documents WHERE project_id = ? "
+                "ORDER BY created_at DESC, document_id",
+                (project_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def update_document_parse(
+        self, *, document_id: str, status: str, error: str = "",
+        block_count: int = 0, extracted_key: str | None = None,
+    ) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "UPDATE asset_review_documents SET parse_status = ?, parse_error = ?, "
+                "block_count = ?, extracted_key = ?, updated_at = ? WHERE document_id = ?",
+                (status, error, block_count, extracted_key, now_ts(), document_id),
+            )
+
+    def delete_document(self, document_id: str) -> dict[str, Any] | None:
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_documents WHERE document_id = ?",
+                (document_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            payload = dict(row)
+            conn.execute(
+                "DELETE FROM asset_review_documents WHERE document_id = ?",
+                (document_id,),
+            )
+        return payload
+
     def review_fact(
         self, *, fact_version_id: str, decision: str, comment: str, reviewed_by: int
     ) -> dict[str, Any] | None:

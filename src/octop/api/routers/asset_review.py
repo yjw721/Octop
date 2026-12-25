@@ -2,12 +2,30 @@
 
 from __future__ import annotations
 
+import hashlib
+import mimetypes
+import zipfile
+from io import BytesIO
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from octop.api.common.upload_limit import read_upload_capped
 from octop.api.deps import current_user, get_server
+from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
+from octop.infra.asset_review.storage import (
+    allocate_document_id,
+    delete_document_files,
+    read_extracted,
+    read_source,
+    source_path,
+    write_extracted,
+    write_source,
+)
+from octop.infra.asset_review.report_pipeline import extract_source_blocks
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.server import OctopServer
 from octop.infra.users.identity import User
@@ -49,6 +67,167 @@ def _project_or_404(repo: AssetReviewRepo, project_id: str, user: User) -> dict[
     if project is None or (not user.is_admin and int(project["owner_user_id"]) != user.id):
         raise HTTPException(status_code=404, detail="project not found")
     return project
+
+
+
+_ALLOWED_DOCUMENT_SUFFIXES = {".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md"}
+
+
+def _validate_document(filename: str, content: bytes) -> None:
+    suffix = Path(filename).suffix.lower()
+    if suffix not in _ALLOWED_DOCUMENT_SUFFIXES:
+        raise HTTPException(status_code=415, detail="unsupported document type")
+    if suffix == ".pdf" and not content.startswith(b"%PDF-"):
+        raise HTTPException(status_code=415, detail="invalid PDF signature")
+    if suffix in {".docx", ".xlsx", ".xlsm"}:
+        if not zipfile.is_zipfile(BytesIO(content)):
+            raise HTTPException(status_code=415, detail="invalid Office document container")
+        try:
+            with zipfile.ZipFile(BytesIO(content)) as archive:
+                entries = archive.infolist()
+                if len(entries) > 1000 or sum(item.file_size for item in entries) > 200 * 1024 * 1024:
+                    raise HTTPException(status_code=413, detail="Office document expands beyond the safety limit")
+                names = set(archive.namelist())
+                required = (
+                    {"[Content_Types].xml", "word/document.xml"}
+                    if suffix == ".docx"
+                    else {"[Content_Types].xml", "xl/workbook.xml"}
+                )
+                if not required.issubset(names):
+                    raise HTTPException(status_code=415, detail="invalid Office document structure")
+        except zipfile.BadZipFile as exc:
+            raise HTTPException(status_code=415, detail="invalid Office document container") from exc
+
+
+def _document_or_404(repo: AssetReviewRepo, document_id: str, user: User) -> dict[str, Any]:
+    document = repo.get_document(document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    _project_or_404(repo, str(document["project_id"]), user)
+    return document
+
+
+@router.post("/projects/{project_id}/documents", status_code=201)
+async def upload_project_document(
+    project_id: str,
+    file: UploadFile = File(...),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    config = getattr(server.services, "config", None)
+    max_upload = getattr(config, "max_upload_bytes", None)
+    max_bytes = max_upload if isinstance(max_upload, int) and max_upload > 0 else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+    content = await read_upload_capped(file, max_bytes=max_bytes)
+    filename = Path(file.filename or "upload").name
+    _validate_document(filename, content)
+    document_id = allocate_document_id()
+    storage_key = write_source(document_id, content)
+    media_type = file.content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    try:
+        document = repo.create_document(
+            project_id=project_id,
+            filename=filename,
+            media_type=media_type,
+            byte_size=len(content),
+            sha256=hashlib.sha256(content).hexdigest(),
+            storage_key=storage_key,
+            created_by=user.id,
+        )
+        # The repository owns the public id; use the preallocated id in the storage path.
+        if document["document_id"] != document_id:
+            raise RuntimeError("document id allocation mismatch")
+    except Exception:
+        delete_document_files(document_id)
+        raise
+    return {"document": document}
+
+
+@router.get("/projects/{project_id}/documents")
+async def list_project_documents(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {"items": repo.list_documents(project_id)}
+
+
+@router.get("/documents/{document_id}/download")
+async def download_project_document(
+    document_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> FileResponse:
+    document = _document_or_404(_repo(server), document_id, user)
+    try:
+        path = source_path(document_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="document file not found") from exc
+    return FileResponse(path, filename=document["filename"], media_type=document["media_type"])
+
+
+@router.post("/documents/{document_id}/parse")
+async def parse_project_document(
+    document_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    document = _document_or_404(repo, document_id, user)
+    try:
+        content = read_source(document_id)
+        blocks = extract_source_blocks(document["filename"], content)
+        serialized = [
+            {"text": block.text, "locator": block.locator, "block_type": block.block_type}
+            for block in blocks
+        ]
+        extracted_key = write_extracted(document_id, serialized)
+        repo.update_document_parse(
+            document_id=document_id,
+            status="parsed",
+            block_count=len(serialized),
+            extracted_key=extracted_key,
+        )
+        return {"document_id": document_id, "parse_status": "parsed", "block_count": len(serialized)}
+    except Exception as exc:
+        repo.update_document_parse(
+            document_id=document_id,
+            status="failed",
+            error=str(exc)[:1000],
+        )
+        raise HTTPException(status_code=422, detail="document parsing failed") from exc
+
+
+@router.get("/documents/{document_id}/text")
+async def get_project_document_text(
+    document_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    document = _document_or_404(_repo(server), document_id, user)
+    if document["parse_status"] != "parsed":
+        raise HTTPException(status_code=409, detail="document has not been parsed")
+    try:
+        blocks = read_extracted(document_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="extracted text not found") from exc
+    return {"document_id": document_id, "items": blocks}
+
+
+@router.delete("/documents/{document_id}", status_code=204)
+async def delete_project_document(
+    document_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> None:
+    repo = _repo(server)
+    _document_or_404(repo, document_id, user)
+    deleted = repo.delete_document(document_id)
+    if deleted is not None:
+        delete_document_files(document_id)
 
 
 @router.get("/projects")
