@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -10,7 +11,7 @@ from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 
 
-def _repo(tmp_path):
+def _repo(tmp_path: Path) -> tuple[SqlitePool, AssetReviewRepo]:
     pool = SqlitePool(tmp_path / "asset-review.sqlite3")
     with pool.connect() as conn:
         conn.executescript(
@@ -48,7 +49,7 @@ def _repo(tmp_path):
     return pool, AssetReviewRepo(pool)
 
 
-def _package(pool, package_id: str, status: str = "draft") -> None:
+def _package(pool: SqlitePool, package_id: str, status: str = "draft") -> None:
     with pool.connect() as conn:
         conn.execute(
             "INSERT INTO asset_review_standard_packages "
@@ -60,7 +61,7 @@ def _package(pool, package_id: str, status: str = "draft") -> None:
 
 
 def _dictionary_item(
-    pool, package_id: str, item_id: str, row_number: int, field_code: str | None
+    pool: SqlitePool, package_id: str, item_id: str, row_number: int, field_code: str | None
 ) -> None:
     payload = (
         {"标准字段编码（Field Code）": field_code}
@@ -82,7 +83,7 @@ def _dictionary_item(
         )
 
 
-def test_activation_rejects_confirmed_dictionary_row_without_canonical_code(tmp_path) -> None:
+def test_activation_rejects_confirmed_dictionary_row_without_canonical_code(tmp_path: Path) -> None:
     pool, repo = _repo(tmp_path)
     try:
         _package(pool, "pkg-missing-code")
