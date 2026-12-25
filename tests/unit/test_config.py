@@ -531,3 +531,31 @@ def test_inject_current_time_file_and_env(tmp_path: Path, monkeypatch: pytest.Mo
     assert load_config(path).inject_current_time is True
     with pytest.raises(ValueError, match="inject_current_time"):
         validate_persisted_config({"inject_current_time": "false"})
+
+
+def test_asset_review_workbook_profile_is_loaded_from_config(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.json"
+    profile = {
+        "sheet_roles": {
+            "dictionary": ["Institution Field Catalog"],
+            "field_mapping": ["Mapping Register"],
+        },
+        "required_sheet_roles": ["dictionary"],
+        "field_code_columns": ["Canonical Code"],
+        "mapping_target_columns": ["Target Code"],
+    }
+    cfg_path.write_text(json.dumps({"asset_review_workbook": profile}), encoding="utf-8")
+
+    cfg = load_config(cfg_path)
+
+    assert cfg.asset_review_workbook == profile
+
+
+def test_asset_review_workbook_profile_must_be_an_object(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(
+        json.dumps({"asset_review_workbook": ["invalid"]}), encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="asset_review_workbook must be an object"):
+        load_config(cfg_path)
