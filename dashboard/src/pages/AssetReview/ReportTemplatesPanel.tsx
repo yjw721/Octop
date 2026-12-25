@@ -48,6 +48,16 @@ type MappingForm = {
   comment?: string;
 };
 
+function templateEventLabel(value: string): string {
+  const labels: Record<string, string> = {
+    created: "模板登记",
+    variable_mapping_reviewed: "变量映射审核",
+    published: "模板发布",
+    retired_by_new_version: "旧版本退役",
+  };
+  return labels[value] ?? value;
+}
+
 function formatVariableLocation(location: Record<string, unknown>): string {
   const parts = [
     location.part ? String(location.part) : "",
@@ -280,12 +290,7 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
       title: "事件",
       dataIndex: "event_type",
       width: 170,
-      render: (value: string) => ({
-        created: "模板登记",
-        variable_mapping_reviewed: "变量映射审核",
-        published: "模板发布",
-        retired_by_new_version: "旧版本退役",
-      }[value] ?? value),
+      render: (value: string) => templateEventLabel(value),
     },
     {
       title: "时间",
