@@ -1133,6 +1133,14 @@ class AssetReviewRepo:
         draft_id = new_ulid()
         ts = now_ts()
         with self._db.transaction() as conn:
+            report_query = "SELECT workflow_status FROM asset_review_reports WHERE report_id = ?"
+            if self._db.dialect == "postgresql":
+                report_query += " FOR UPDATE"
+            report_row = conn.execute(report_query, (report_id,)).fetchone()
+            if report_row is None:
+                raise ValueError("report not found")
+            if str(report_row["workflow_status"]) not in {"drafting", "rectification"}:
+                raise ValueError("chapter drafts cannot change after report submission")
             section_query = (
                 "SELECT section_id FROM asset_review_report_sections "
                 "WHERE report_id = ? AND section_code = ?"
@@ -1230,6 +1238,14 @@ class AssetReviewRepo:
             ).fetchone()
             if draft_hint is None:
                 return None
+            report_query = "SELECT workflow_status FROM asset_review_reports WHERE report_id = ?"
+            if self._db.dialect == "postgresql":
+                report_query += " FOR UPDATE"
+            report_row = conn.execute(report_query, (draft_hint["report_id"],)).fetchone()
+            if report_row is None:
+                return None
+            if str(report_row["workflow_status"]) not in {"drafting", "rectification"}:
+                raise ValueError("chapter drafts cannot be reviewed after report submission")
             section_query = (
                 "SELECT section_id FROM asset_review_report_sections "
                 "WHERE report_id = ? AND section_code = ?"
