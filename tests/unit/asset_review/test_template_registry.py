@@ -87,4 +87,3 @@ def test_variable_suggestions_use_canonical_codes_and_configured_name_columns() 
         "impairment_rate": ["FIELD_IMPAIRMENT_RATE"],
         "FIELD_IMPAIRMENT_RATE": ["FIELD_IMPAIRMENT_RATE"],
     }
-
