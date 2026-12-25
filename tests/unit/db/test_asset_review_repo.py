@@ -47,6 +47,9 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_report_sections",
         "asset_review_chapter_drafts",
         "asset_review_chapter_draft_events",
+        "asset_review_report_workflow_events",
+        "asset_review_report_issues",
+        "asset_review_report_issue_events",
     }.issubset(tables)
     assert version == 43
     with db.connect() as conn:
@@ -58,7 +61,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     # Re-running startup migrations must be idempotent.
     run_migrations(db)
     with db.connect() as conn:
-        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 42
+        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 43
 
     # Simulate a database restored at v39 and verify both later upgrades.
     with db.connect() as conn:
@@ -644,7 +647,7 @@ def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
         ).fetchone()
         version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
 
-    assert version == 42
+    assert version == 43
     assert row["sheet_role"] == "dictionary"
     assert row["canonical_field_code"] == "LEGACY_FIELD"
 
