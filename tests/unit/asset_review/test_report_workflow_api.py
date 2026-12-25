@@ -17,6 +17,7 @@ from octop.api.routers.asset_review import (
     create_report_issue,
     finalize_project_report,
     get_project_report,
+    list_assigned_report_review_inbox,
     review_report_submission,
     submit_report_for_review,
     update_report_issue,
@@ -130,6 +131,8 @@ async def test_report_workflow_api_enforces_reviewer_and_owner_boundaries(
             user=_user(owner_id),
         )
         assert submitted["report"]["workflow_status"] == "submitted"
+        inbox = await list_assigned_report_review_inbox(server=server, user=_user(reviewer_id))
+        assert [item["report_id"] for item in inbox["items"]] == [report_id]
 
         reviewer_view = await get_project_report(
             report_id,
@@ -158,6 +161,10 @@ async def test_report_workflow_api_enforces_reviewer_and_owner_boundaries(
             user=_user(reviewer_id),
         )
         assert approved["report"]["workflow_status"] == "approved"
+        empty_inbox = await list_assigned_report_review_inbox(
+            server=server, user=_user(reviewer_id)
+        )
+        assert empty_inbox["items"] == []
 
         finalized = await finalize_project_report(
             report_id,
