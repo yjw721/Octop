@@ -181,6 +181,7 @@ export interface NavSection {
 /** Every nav item key the sidebar can show. Keep in sync with `SIDEBAR_NAV_KEYS` in `octop.infra.users.preferences`. */
 export const SIDEBAR_NAV_KEYS = [
   "chat",
+  "asset-review",
   "experts",
   "tasks",
   "token-usage",
@@ -306,6 +307,15 @@ export function buildNavSections(
       path: "/token-usage",
       icon: <Activity size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.tokenUsage",
+    });
+  }
+  if (navAllowed(user, "asset-review")) {
+    topItems.push({
+      key: "asset-review",
+      path: "/asset-review",
+      icon: <ClipboardList size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.assetReview",
+      label: "资产评估审核",
     });
   }
   const sections: NavSection[] = [{ items: topItems }];

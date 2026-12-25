@@ -109,6 +109,7 @@ export const PLUGIN_TAB_PERMISSIONS = {
 } as const;
 
 export const NAV_PERMISSIONS = {
+  "asset-review": ["asset_review"],
   experts: PERM.experts,
   tasks: PERM.tasks,
   "token-usage": PERM.tokenUsage,
@@ -213,6 +214,9 @@ export function userCanKey(
  * ``null`` means no special gate.
  */
 export function pathPermissionKeys(pathname: string): PermissionKeys | null {
+  if (pathname === "/asset-review" || pathname.startsWith("/asset-review/")) {
+    return ["asset_review"];
+  }
   if (pathname.startsWith("/admin/users") || pathname === "/admin/sso") {
     return PERM.usersPage;
   }
