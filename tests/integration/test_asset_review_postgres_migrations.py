@@ -1,0 +1,82 @@
+"""Live PostgreSQL migration coverage for the Asset Review schema."""
+
+from __future__ import annotations
+
+import os
+from uuid import uuid4
+
+import psycopg
+import pytest
+
+from octop.infra.db.migrate import _apply_postgresql_migration, _discover
+
+
+def test_asset_review_postgres_migrations_033_through_042() -> None:
+    dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
+
+    schema = f"asset_review_migration_{uuid4().hex}"
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        try:
+            conn.execute(f'CREATE SCHEMA "{schema}"')
+            conn.execute(f'SET search_path TO "{schema}"')
+            conn.execute("CREATE TABLE users (id BIGINT PRIMARY KEY)")
+            conn.execute("CREATE TABLE _schema_version (version INTEGER NOT NULL)")
+            conn.execute("INSERT INTO _schema_version (version) VALUES (32)")
+            conn.execute("INSERT INTO users (id) VALUES (1)")
+
+            migrations = [
+                (version, path)
+                for version, path in _discover("postgresql")
+                if 33 <= version <= 42
+            ]
+            assert [version for version, _ in migrations] == list(range(33, 43))
+
+            for _, path in migrations:
+                with conn.transaction():
+                    _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
+
+            version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
+            assert version == 42
+
+            delete_rule = conn.execute(
+                "SELECT confdeltype FROM pg_constraint "
+                "WHERE conrelid = 'asset_review_standard_events'::regclass "
+                "AND conname = 'asset_review_standard_events_item_id_fkey'"
+            ).fetchone()
+            assert delete_rule is not None
+            assert delete_rule[0] == "r"
+
+            conn.execute(
+                "INSERT INTO asset_review_standard_packages "
+                "(package_id, owner_user_id, name, source_filename, source_sha256, "
+                "source_storage_key, created_by, created_at) "
+                "VALUES ('package-a', 1, 'standards', 'standards.xlsx', %s, 'source', 1, 1)",
+                ("a" * 64,),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_standard_items "
+                "(item_id, package_id, sheet_name, sheet_role, canonical_field_code, "
+                "row_number, item_key, payload_json, review_state, created_at) "
+                "VALUES ('item-a', 'package-a', 'Rules', 'professional_rule', '', "
+                "1, 'RULE-1', '{}', 'confirmed', 1)"
+            )
+            conn.execute(
+                "INSERT INTO asset_review_standard_events "
+                "(event_id, item_id, from_state, to_state, comment, actor_user_id, created_at) "
+                "VALUES ('event-a', 'item-a', 'pending', 'confirmed', 'reviewed', 1, 2)"
+            )
+
+            with pytest.raises(psycopg.errors.ForeignKeyViolation):
+                with conn.transaction():
+                    conn.execute(
+                        "DELETE FROM asset_review_standard_items WHERE item_id = 'item-a'"
+                    )
+
+            event_count = conn.execute(
+                "SELECT COUNT(*) FROM asset_review_standard_events WHERE item_id = 'item-a'"
+            ).fetchone()[0]
+            assert event_count == 1
+        finally:
+            conn.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
