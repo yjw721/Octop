@@ -686,3 +686,150 @@ def test_standard_item_review_history_prevents_item_deletion(db: SqlitePool, own
     events = repo.list_standard_item_events(item["item_id"])
     assert len(events) == 1
     assert events[0]["to_state"] == "confirmed"
+
+def test_report_review_workflow_requires_distinct_reviewer_and_resolved_issues(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    reviewer_id = UserRepo(db).create(
+        username="asset-review-independent-reviewer",
+        password_hash="hash",
+        role="user",
+    )
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Report workflow project",
+        project_type="goodwill_impairment",
+    )
+    document = repo.create_document(
+        project_id=project["project_id"],
+        filename="workflow-template.docx",
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        byte_size=100,
+        sha256="f" * 64,
+        storage_key="workflow/template.docx",
+        created_by=owner_id,
+        document_id="01ARZ3NDEKTSV4RRFFQ69G5FAY",
+    )
+    template = repo.create_report_template(
+        project_id=project["project_id"],
+        source_document_id=document["document_id"],
+        template_code="WORKFLOW",
+        name="Workflow template",
+        business_type="goodwill_impairment",
+        report_type="valuation_report",
+        source_sha256=document["sha256"],
+        structure={},
+        variables=[],
+        created_by=owner_id,
+    )
+    report = repo.create_report_draft(
+        report_id="01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+        project_id=project["project_id"],
+        template_id=template["template_id"],
+        template_version=template["version"],
+        standard_package_id=None,
+        subject_key=None,
+        period_key=None,
+        file_storage_key="workflow/report.docx",
+        file_sha256="a" * 64,
+        byte_size=128,
+        facts_snapshot=[],
+        generation_summary={"report_state": "draft"},
+        sections=[
+            {
+                "section_code": "C1",
+                "section_name": "基本事项",
+                "ordinal": 1,
+                "generation_mode": "manual",
+                "required_field_codes": [],
+                "available_field_codes": [],
+                "missing_field_codes": [],
+                "content": "已完成人工审核",
+                "status": "reviewed",
+            }
+        ],
+        created_by=owner_id,
+    )
+
+    issue = repo.create_report_issue(
+        report_id=report["report_id"],
+        section_code="C1",
+        title="补充权属资料",
+        description="当前章节缺少权属证明材料。",
+        severity="critical",
+        created_by=reviewer_id,
+        assigned_to=owner_id,
+    )
+    with pytest.raises(ValueError, match="issues must be resolved"):
+        repo.submit_report_for_review(
+            report_id=report["report_id"],
+            reviewer_user_id=reviewer_id,
+            submitted_by=owner_id,
+        )
+
+    responded = repo.update_report_issue(
+        issue_id=issue["issue_id"],
+        decision="respond",
+        response_text="已补充并核对权属证明材料。",
+        comment="",
+        actor_user_id=owner_id,
+    )
+    assert responded is not None and responded["status"] == "responded"
+    resolved = repo.update_report_issue(
+        issue_id=issue["issue_id"],
+        decision="resolve",
+        response_text="",
+        comment="复核补充材料后问题已解决。",
+        actor_user_id=reviewer_id,
+    )
+    assert resolved is not None and resolved["status"] == "resolved"
+
+    with pytest.raises(ValueError, match="different users"):
+        repo.submit_report_for_review(
+            report_id=report["report_id"],
+            reviewer_user_id=owner_id,
+            submitted_by=owner_id,
+        )
+    submitted = repo.submit_report_for_review(
+        report_id=report["report_id"],
+        reviewer_user_id=reviewer_id,
+        submitted_by=owner_id,
+        comment="报告初稿已完成，申请独立审核。",
+    )
+    assert submitted is not None and submitted["workflow_status"] == "submitted"
+
+    with pytest.raises(ValueError, match="assigned reviewer"):
+        repo.review_report_submission(
+            report_id=report["report_id"],
+            decision="approve",
+            comment="",
+            reviewed_by=owner_id,
+        )
+    approved = repo.review_report_submission(
+        report_id=report["report_id"],
+        decision="approve",
+        comment="章节内容、证据及问题整改均已复核。",
+        reviewed_by=reviewer_id,
+    )
+    assert approved is not None and approved["workflow_status"] == "approved"
+
+    finalized = repo.finalize_report(
+        report_id=report["report_id"],
+        finalized_by=owner_id,
+        comment="批准出具。",
+    )
+    assert finalized is not None
+    assert finalized["workflow_status"] == "finalized"
+    assert finalized["status"] == "finalized"
+    assert [event["event_type"] for event in repo.list_report_workflow_events(report["report_id"])] == [
+        "finalized",
+        "approve",
+        "submitted",
+    ]
+    assert [event["event_type"] for event in repo.list_report_issue_events(issue["issue_id"])] == [
+        "resolve",
+        "respond",
+        "created",
+    ]
+
