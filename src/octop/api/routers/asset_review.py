@@ -8,10 +8,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from octop.api.deps import current_user, get_server, require_permission
 from octop.infra.asset_review.projects import AssetReviewProjectRepository
+from octop.api.routers.asset_review_documents import router as documents_router
 from octop.infra.server import OctopServer
 from octop.infra.users.identity import User
 
 router = APIRouter(prefix="/asset-review/v1")
+router.include_router(documents_router)
 
 
 class ProjectCreateBody(BaseModel):
