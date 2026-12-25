@@ -1019,12 +1019,19 @@ class AssetReviewRepo:
                 "input_snapshot_json, created_by, created_at) "
                 "VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    draft_id, report_id, section_code, version, content_markdown,
+                    draft_id,
+                    report_id,
+                    section_code,
+                    version,
+                    content_markdown,
                     json.dumps(citations, ensure_ascii=False),
                     json.dumps(missing_data, ensure_ascii=False),
                     json.dumps(warnings, ensure_ascii=False),
-                    model_ref, prompt_version,
-                    json.dumps(input_snapshot, ensure_ascii=False), created_by, ts,
+                    model_ref,
+                    prompt_version,
+                    json.dumps(input_snapshot, ensure_ascii=False),
+                    created_by,
+                    ts,
                 ),
             )
             conn.execute(
@@ -1054,9 +1061,7 @@ class AssetReviewRepo:
             ).fetchone()
         return self._decode_chapter_draft(row) or {}
 
-    def list_chapter_drafts(
-        self, report_id: str, section_code: str
-    ) -> list[dict[str, Any]]:
+    def list_chapter_drafts(self, report_id: str, section_code: str) -> list[dict[str, Any]]:
         with self._db.connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM asset_review_chapter_drafts "

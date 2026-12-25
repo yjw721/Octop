@@ -37,9 +37,7 @@ def test_chapter_response_discards_unrecognized_fact_citations() -> None:
         allowed_fact_ids={"FACT-V1"},
     )
     assert result["content_markdown"] == "评估对象为测试资产组。"
-    assert result["citations"] == [
-        {"fact_version_id": "FACT-V1", "field_code": "SUBJECT_NAME"}
-    ]
+    assert result["citations"] == [{"fact_version_id": "FACT-V1", "field_code": "SUBJECT_NAME"}]
     assert result["missing_data"] == ["尚缺少权属资料"]
     assert any("无法验证" in warning for warning in result["warnings"])
 

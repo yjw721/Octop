@@ -1,4 +1,5 @@
 """Evidence-bounded chapter writing prompts and response validation."""
+
 from __future__ import annotations
 
 import json
@@ -8,16 +9,26 @@ from typing import Any
 PROMPT_VERSION = "asset-review-chapter-writer-v1"
 
 
-def build_chapter_prompt(*, report: Mapping[str, Any], section: Mapping[str, Any],
-                         facts: Sequence[Mapping[str, Any]],
-                         guidance: Mapping[str, Any] | None = None) -> dict[str, str]:
-    evidence = [{
-        "fact_version_id": f.get("fact_version_id") or f.get("fact_id"),
-        "field_code": f.get("field_code"), "value": f.get("value"), "unit": f.get("unit"),
-        "subject_key": f.get("subject_key"), "period_key": f.get("period_key"),
-        "source_document_id": f.get("source_document_id"),
-        "source_locator": f.get("source_locator") or {},
-    } for f in facts]
+def build_chapter_prompt(
+    *,
+    report: Mapping[str, Any],
+    section: Mapping[str, Any],
+    facts: Sequence[Mapping[str, Any]],
+    guidance: Mapping[str, Any] | None = None,
+) -> dict[str, str]:
+    evidence = [
+        {
+            "fact_version_id": f.get("fact_version_id") or f.get("fact_id"),
+            "field_code": f.get("field_code"),
+            "value": f.get("value"),
+            "unit": f.get("unit"),
+            "subject_key": f.get("subject_key"),
+            "period_key": f.get("period_key"),
+            "source_document_id": f.get("source_document_id"),
+            "source_locator": f.get("source_locator") or {},
+        }
+        for f in facts
+    ]
     system = (
         "你是资产评估报告章节写作助手，只能依据输入的已确认事实和机构写作指引撰写。"
         "不得补造数据、日期、主体信息、评估过程、专业判断、评估结论、法规条文或来源。"
@@ -30,9 +41,16 @@ def build_chapter_prompt(*, report: Mapping[str, Any], section: Mapping[str, Any
         '"missing_data":["缺失资料"],"warnings":["待专业人员确认事项"]}。'
     )
     payload = {
-        "report": {k: report.get(k) for k in (
-            "template_code", "template_name", "template_version", "subject_key", "period_key"
-        )},
+        "report": {
+            k: report.get(k)
+            for k in (
+                "template_code",
+                "template_name",
+                "template_version",
+                "subject_key",
+                "period_key",
+            )
+        },
         "chapter": {
             "section_code": section.get("section_code"),
             "section_name": section.get("section_name"),
@@ -48,8 +66,11 @@ def build_chapter_prompt(*, report: Mapping[str, Any], section: Mapping[str, Any
             "仅引用输入证据，引用标识使用fact_version_id。",
         ],
     }
-    return {"prompt_version": PROMPT_VERSION, "system": system,
-            "user": json.dumps(payload, ensure_ascii=False, default=str)}
+    return {
+        "prompt_version": PROMPT_VERSION,
+        "system": system,
+        "user": json.dumps(payload, ensure_ascii=False, default=str),
+    }
 
 
 def _response_text(content: Any) -> str:
@@ -58,7 +79,8 @@ def _response_text(content: Any) -> str:
     if isinstance(content, list):
         return "\n".join(
             item if isinstance(item, str) else item.get("text", "")
-            for item in content if isinstance(item, (str, Mapping))
+            for item in content
+            if isinstance(item, (str, Mapping))
         ).strip()
     return str(content or "").strip()
 
@@ -90,7 +112,9 @@ def parse_chapter_response(content: Any, *, allowed_fact_ids: set[str]) -> dict[
         if fact_id not in allowed_fact_ids:
             invalid += 1
             continue
-        citations.append({"fact_version_id": fact_id, "field_code": str(item.get("field_code") or "")})
+        citations.append(
+            {"fact_version_id": fact_id, "field_code": str(item.get("field_code") or "")}
+        )
     if invalid:
         warnings.append(f"模型返回了{invalid}条无法验证的事实引用，已剔除。")
     if allowed_fact_ids and not citations:

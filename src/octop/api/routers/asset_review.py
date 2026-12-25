@@ -934,7 +934,6 @@ async def generate_report_draft(
     return {"report": report}
 
 
-
 def _is_local_model_endpoint(provider: Any) -> bool:
     """Recognize local Ollama or loopback/private-network model endpoints."""
     if str(getattr(provider, "kind", "")).lower() == "ollama":
@@ -955,8 +954,9 @@ def _is_local_model_endpoint(provider: Any) -> bool:
         return False
 
 
-def _choose_chapter_model(server: OctopServer, user: User, project: dict[str, Any],
-                          request: ChapterGenerate) -> tuple[Any, str]:
+def _choose_chapter_model(
+    server: OctopServer, user: User, project: dict[str, Any], request: ChapterGenerate
+) -> tuple[Any, str]:
     providers = server.services.provider_repo.list_all()
     chosen_provider = None
     chosen_model_id = ""
@@ -979,7 +979,10 @@ def _choose_chapter_model(server: OctopServer, user: User, project: dict[str, An
                     metadata = {}
             classification = (
                 str(metadata.get("data_classification") or metadata.get("sensitivity") or "")
-                .strip().lower() if isinstance(metadata, dict) else ""
+                .strip()
+                .lower()
+                if isinstance(metadata, dict)
+                else ""
             )
             if not request.allow_remote_model or classification not in {"public", "non_sensitive"}:
                 raise HTTPException(
@@ -988,13 +991,22 @@ def _choose_chapter_model(server: OctopServer, user: User, project: dict[str, An
                 )
     else:
         for provider in providers:
-            if not provider.enabled or not provider.api_key or not _is_local_model_endpoint(provider):
+            if (
+                not provider.enabled
+                or not provider.api_key
+                or not _is_local_model_endpoint(provider)
+            ):
                 continue
             candidate = next(
-                (item for item in provider.get_models()
-                 if isinstance(item, dict) and is_chat_eligible_model(
-                     item, provider_name=provider.name, provider_api_key=provider.api_key
-                 )), None
+                (
+                    item
+                    for item in provider.get_models()
+                    if isinstance(item, dict)
+                    and is_chat_eligible_model(
+                        item, provider_name=provider.name, provider_api_key=provider.api_key
+                    )
+                ),
+                None,
             )
             if candidate is not None:
                 chosen_provider, chosen_model_id = provider, str(candidate["id"])
@@ -1006,21 +1018,28 @@ def _choose_chapter_model(server: OctopServer, user: User, project: dict[str, An
             )
 
     model_entry = next(
-        (item for item in chosen_provider.get_models()
-         if isinstance(item, dict) and str(item.get("id") or "") == chosen_model_id), None
+        (
+            item
+            for item in chosen_provider.get_models()
+            if isinstance(item, dict) and str(item.get("id") or "") == chosen_model_id
+        ),
+        None,
     )
     if model_entry is None or not is_chat_eligible_model(
         model_entry, provider_name=chosen_provider.name, provider_api_key=chosen_provider.api_key
     ):
         raise HTTPException(status_code=404, detail="chat model is unavailable or disabled")
     model_ref = f"{chosen_provider.name}/{chosen_model_id}"
-    if not model_ref_allowed(server.services.repos, user_id=user.id,
-                             is_admin=user.is_admin, model_ref=model_ref):
+    if not model_ref_allowed(
+        server.services.repos, user_id=user.id, is_admin=user.is_admin, model_ref=model_ref
+    ):
         raise HTTPException(status_code=403, detail="user is not allowed to use this model")
     try:
         model = build_probe_chat_model(chosen_provider, model_id=chosen_model_id)
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="configured model could not be initialized") from exc
+        raise HTTPException(
+            status_code=503, detail="configured model could not be initialized"
+        ) from exc
     return model, model_ref
 
 
@@ -1038,9 +1057,12 @@ async def generate_report_section(
         raise HTTPException(status_code=404, detail="report not found")
     project = _project_or_404(repo, str(report["project_id"]), user)
     if report.get("status") != "draft":
-        raise HTTPException(status_code=409, detail="only draft reports can generate chapter content")
+        raise HTTPException(
+            status_code=409, detail="only draft reports can generate chapter content"
+        )
     section = next(
-        (item for item in report.get("sections", []) if item.get("section_code") == section_code), None
+        (item for item in report.get("sections", []) if item.get("section_code") == section_code),
+        None,
     )
     if section is None:
         raise HTTPException(status_code=404, detail="report section not found")
@@ -1049,9 +1071,11 @@ async def generate_report_section(
         raise HTTPException(status_code=409, detail="report template is unavailable")
 
     standard_items = (
-        repo.list_standard_package_items(str(report["standard_package_id"]),
-                                         sheet_name="09_报告章节映射")
-        if report.get("standard_package_id") else []
+        repo.list_standard_package_items(
+            str(report["standard_package_id"]), sheet_name="09_报告章节映射"
+        )
+        if report.get("standard_package_id")
+        else []
     )
     guidance: dict[str, Any] = {}
     for item in standard_items:
@@ -1061,7 +1085,8 @@ async def generate_report_section(
         if not isinstance(payload, dict):
             continue
         if (
-            str(payload.get("模板ID") or payload.get("模板编码") or "") == str(report.get("template_code") or "")
+            str(payload.get("模板ID") or payload.get("模板编码") or "")
+            == str(report.get("template_code") or "")
             and str(payload.get("业务类型") or "") == str(template.get("business_type") or "")
             and str(payload.get("章节编码") or "") == section_code
         ):
@@ -1070,45 +1095,65 @@ async def generate_report_section(
 
     required_codes = set(section.get("required_field_codes") or [])
     facts = [
-        item for item in (report.get("facts_snapshot") or [])
-        if isinstance(item, dict) and item.get("status") == "confirmed"
+        item
+        for item in (report.get("facts_snapshot") or [])
+        if isinstance(item, dict)
+        and item.get("status") == "confirmed"
         and bool(required_codes)
         and str(item.get("field_code") or "") in required_codes
-        and (report.get("subject_key") is None
-             or str(item.get("subject_key") or "") == str(report.get("subject_key")))
-        and (report.get("period_key") is None
-             or str(item.get("period_key") or "") == str(report.get("period_key")))
+        and (
+            report.get("subject_key") is None
+            or str(item.get("subject_key") or "") == str(report.get("subject_key"))
+        )
+        and (
+            report.get("period_key") is None
+            or str(item.get("period_key") or "") == str(report.get("period_key"))
+        )
     ]
     prompt = build_chapter_prompt(report=report, section=section, facts=facts, guidance=guidance)
     model, model_ref = _choose_chapter_model(server, user, project, body)
     try:
         response = await asyncio.wait_for(
-            model.ainvoke([SystemMessage(content=prompt["system"]),
-                           HumanMessage(content=prompt["user"])]),
+            model.ainvoke(
+                [SystemMessage(content=prompt["system"]), HumanMessage(content=prompt["user"])]
+            ),
             timeout=150,
         )
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="chapter generation timed out") from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail="chapter generation failed at model provider") from exc
+        raise HTTPException(
+            status_code=502, detail="chapter generation failed at model provider"
+        ) from exc
 
     allowed_ids = {
         str(item.get("fact_version_id") or item.get("fact_id"))
-        for item in facts if item.get("fact_version_id") or item.get("fact_id")
+        for item in facts
+        if item.get("fact_version_id") or item.get("fact_id")
     }
     try:
         parsed = parse_chapter_response(response.content, allowed_fact_ids=allowed_ids)
     except ValueError as exc:
-        raise HTTPException(status_code=502, detail="model returned an invalid chapter response") from exc
+        raise HTTPException(
+            status_code=502, detail="model returned an invalid chapter response"
+        ) from exc
     draft = repo.create_chapter_draft(
-        report_id=report_id, section_code=section_code,
-        content_markdown=parsed["content_markdown"], citations=parsed["citations"],
-        missing_data=parsed["missing_data"], warnings=parsed["warnings"],
-        model_ref=model_ref, prompt_version=prompt["prompt_version"],
+        report_id=report_id,
+        section_code=section_code,
+        content_markdown=parsed["content_markdown"],
+        citations=parsed["citations"],
+        missing_data=parsed["missing_data"],
+        warnings=parsed["warnings"],
+        model_ref=model_ref,
+        prompt_version=prompt["prompt_version"],
         input_snapshot={
-            "section": {"section_code": section_code, "section_name": section.get("section_name"),
-                        "required_field_codes": section.get("required_field_codes") or []},
-            "fact_version_ids": sorted(allowed_ids), "guidance": guidance,
+            "section": {
+                "section_code": section_code,
+                "section_name": section.get("section_name"),
+                "required_field_codes": section.get("required_field_codes") or [],
+            },
+            "fact_version_ids": sorted(allowed_ids),
+            "guidance": guidance,
         },
         created_by=user.id,
     )
