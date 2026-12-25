@@ -338,8 +338,12 @@ export default function StandardPackagesPanel() {
                     },
                     expandedRowRender: (item) => {
                       const history = itemEvents[item.item_id];
-                      if (!history) return <Typography.Text type="secondary">正在加载审核记录…</Typography.Text>;
-                      if (history.length === 0) return <Typography.Text type="secondary">暂无审核事件</Typography.Text>;
+                      if (!history) {
+                        return <Typography.Text type="secondary">正在加载审核记录…</Typography.Text>;
+                      }
+                      if (history.length === 0) {
+                        return <Typography.Text type="secondary">暂无审核事件</Typography.Text>;
+                      }
                       return (
                         <Space direction="vertical" size={4}>
                           {history.map((event) => (
