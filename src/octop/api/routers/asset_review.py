@@ -167,6 +167,10 @@ async def download_project_document(
         path = source_path(document_id)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="document file not found") from exc
+    with path.open("rb") as source:
+        actual_hash = hashlib.file_digest(source, "sha256").hexdigest()
+    if actual_hash != document["sha256"]:
+        raise HTTPException(status_code=500, detail="document integrity check failed")
     return FileResponse(path, filename=document["filename"], media_type=document["media_type"])
 
 

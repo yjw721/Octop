@@ -35,15 +35,21 @@ def allocate_document_id() -> str:
 
 
 def write_source(document_id: str, content: bytes) -> str:
+    root = storage_root()
+    root.mkdir(parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
     directory = _document_dir(document_id)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(directory, 0o700)
     target = directory / "source.bin"
     temporary = directory / "source.tmp"
     with temporary.open("xb") as stream:
         stream.write(content)
         stream.flush()
         os.fsync(stream.fileno())
+    os.chmod(temporary, 0o600)
     temporary.replace(target)
+    os.chmod(target, 0o600)
     return f"{document_id}/source.bin"
 
 
@@ -52,8 +58,12 @@ def read_source(document_id: str) -> bytes:
 
 
 def write_extracted(document_id: str, blocks: list[dict[str, Any]]) -> str:
+    root = storage_root()
+    root.mkdir(parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
     directory = _document_dir(document_id)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(directory, 0o700)
     target = directory / "extracted.json"
     temporary = directory / "extracted.tmp"
     payload = json.dumps(blocks, ensure_ascii=False, separators=(",", ":"))
@@ -61,7 +71,9 @@ def write_extracted(document_id: str, blocks: list[dict[str, Any]]) -> str:
         stream.write(payload)
         stream.flush()
         os.fsync(stream.fileno())
+    os.chmod(temporary, 0o600)
     temporary.replace(target)
+    os.chmod(target, 0o600)
     return f"{document_id}/extracted.json"
 
 
