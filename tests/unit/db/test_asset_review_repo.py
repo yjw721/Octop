@@ -13,18 +13,15 @@ from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.db.repos.users import UserRepo
 
-
 @pytest.fixture
 def db(tmp_path: Path) -> SqlitePool:
     pool = SqlitePool(tmp_path / "asset-review.db")
     run_migrations(pool)
     return pool
 
-
 @pytest.fixture
 def owner_id(db: SqlitePool) -> int:
     return UserRepo(db).create(username="asset-review-owner", password_hash="hash", role="user")
-
 
 def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     with db.connect() as conn:
@@ -77,7 +74,6 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         ).fetchone()
     assert upgraded_version == 42
     assert upgraded_table is not None
-
 
 def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: int) -> None:
     repo = AssetReviewRepo(db)
@@ -153,7 +149,6 @@ def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: in
     assert current[0]["value"] == "1250000"
     assert current[0]["status"] == "confirmed"
 
-
 def test_project_document_metadata_and_fact_source_scope(db: SqlitePool, owner_id: int) -> None:
     repo = AssetReviewRepo(db)
     project = repo.create_project(
@@ -200,7 +195,6 @@ def test_project_document_metadata_and_fact_source_scope(db: SqlitePool, owner_i
             created_by=owner_id,
         )
 
-
 def test_referenced_project_document_cannot_be_deleted(db: SqlitePool, owner_id: int) -> None:
     repo = AssetReviewRepo(db)
     project = repo.create_project(
@@ -231,7 +225,6 @@ def test_referenced_project_document_cannot_be_deleted(db: SqlitePool, owner_id:
     )
     with pytest.raises(ValueError, match="referenced by project facts"):
         repo.delete_document(document["document_id"])
-
 
 def test_standard_workbook_package_review_and_activation(db: SqlitePool, owner_id: int) -> None:
     repo = AssetReviewRepo(db)
@@ -307,6 +300,48 @@ def test_standard_workbook_package_review_and_activation(db: SqlitePool, owner_i
         ).fetchone()[0]
     assert event_count == 1
 
+def test_template_publication_requires_active_standard_package(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Template without standard package",
+        project_type="goodwill_impairment",
+    )
+    document = repo.create_document(
+        project_id=project["project_id"],
+        filename="template.docx",
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        byte_size=100,
+        sha256="c" * 64,
+        storage_key="template/no-package.docx",
+        created_by=owner_id,
+        document_id="01ARZ3NDEKTSV4RRFFQ69G5FAY",
+    )
+    template = repo.create_report_template(
+        project_id=project["project_id"],
+        source_document_id=document["document_id"],
+        template_code="NO-PACKAGE",
+        name="未绑定标准包模板",
+        business_type="goodwill_impairment",
+        report_type="valuation_report",
+        source_sha256=document["sha256"],
+        structure={},
+        variables=[],
+        created_by=owner_id,
+    )
+
+    with pytest.raises(ValueError, match="active institution standard package"):
+        repo.publish_report_template(
+            template_id=template["template_id"],
+            published_by=owner_id,
+        )
+
+    unchanged = repo.get_report_template(template["template_id"])
+    assert unchanged is not None
+    assert unchanged["status"] == "draft"
+    assert unchanged["standard_package_id"] is None
 
 def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_id: int) -> None:
     repo = AssetReviewRepo(db)
@@ -526,7 +561,6 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
     with pytest.raises(ValueError, match="referenced by a report template"):
         repo.delete_document(document["document_id"])
 
-
 def test_standard_package_lifecycle_events_prevent_package_deletion(
     db: SqlitePool, owner_id: int
 ) -> None:
@@ -552,7 +586,6 @@ def test_standard_package_lifecycle_events_prevent_package_deletion(
     assert repo.get_standard_package(package["package_id"]) is not None
     events = repo.list_standard_package_events(package["package_id"])
     assert [event["event_type"] for event in events] == ["imported"]
-
 
 def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
     db: SqlitePool, owner_id: int
@@ -606,7 +639,6 @@ def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
     assert version == 42
     assert row["sheet_role"] == "dictionary"
     assert row["canonical_field_code"] == "LEGACY_FIELD"
-
 
 def test_standard_item_review_history_prevents_item_deletion(db: SqlitePool, owner_id: int) -> None:
     repo = AssetReviewRepo(db)
