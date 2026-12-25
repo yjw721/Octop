@@ -5,7 +5,6 @@ import asyncio
 import hashlib
 import io
 import mimetypes
-import os
 import re
 import zipfile
 from pathlib import Path
@@ -94,7 +93,7 @@ async def list_documents(
 async def upload_document(
     project_id: str,
     request: Request,
-    document_type: str = Query(default="source", max_length=40),
+    document_type: str = Query(default="source", pattern=r"^(source|legal|financial|asset_inventory|valuation_basis|report|working_paper|other)$"),
     user: User = Depends(current_user),
     _permission: User = Depends(require_permission("asset_review")),
     server: OctopServer = Depends(get_server),
@@ -124,6 +123,12 @@ async def upload_document(
             document_type=document_type, storage_key=storage_key,
             mime_type=mime, file_size=size, checksum=digest,
         )
+    except PermissionError as exc:
+        storage.delete(storage_key)
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        storage.delete(storage_key)
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception:
         storage.delete(storage_key)
         raise
@@ -171,6 +176,10 @@ async def parse_project_document(
         raise HTTPException(status_code=404, detail="document not found")
     if record["parse_status"] == "processing":
         raise HTTPException(status_code=409, detail="document is already being parsed")
+    try:
+        repo.require_write_access(project_id, user.id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     repo.set_parse_result(
         project_id, document_id, user.id, status="processing",
         extracted_text_key=None, page_count=None, extracted_char_count=0,
