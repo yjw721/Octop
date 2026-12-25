@@ -406,7 +406,13 @@ class AssetReviewRepo:
                 (
                     new_ulid(),
                     template_id,
-                    json.dumps({"source_document_id": source_document_id, "variable_count": len(variables)}, ensure_ascii=False),
+                    json.dumps(
+                        {
+                            "source_document_id": source_document_id,
+                            "variable_count": len(variables),
+                        },
+                        ensure_ascii=False,
+                    ),
                     created_by,
                     ts,
                 ),
@@ -518,7 +524,9 @@ class AssetReviewRepo:
             if mapping_status == "mapped" and not self._has_confirmed_dictionary_field(
                 conn, int(template["owner_user_id"]), str(field_code)
             ):
-                raise ValueError("field code must exist in the active professionally confirmed dictionary")
+                raise ValueError(
+                    "field code must exist in the active professionally confirmed dictionary"
+                )
             previous = str(variable["mapping_status"])
             conn.execute(
                 "UPDATE asset_review_template_variables SET mapping_status = ?, field_code = ?, "
@@ -540,12 +548,15 @@ class AssetReviewRepo:
                     new_ulid(),
                     template_id,
                     variable["variable_id"],
-                    json.dumps({
-                        "from_status": previous,
-                        "to_status": mapping_status,
-                        "field_code": field_code,
-                        "comment": comment,
-                    }, ensure_ascii=False),
+                    json.dumps(
+                        {
+                            "from_status": previous,
+                            "to_status": mapping_status,
+                            "field_code": field_code,
+                            "comment": comment,
+                        },
+                        ensure_ascii=False,
+                    ),
                     reviewed_by,
                     ts,
                 ),
@@ -553,7 +564,9 @@ class AssetReviewRepo:
         template = self.get_report_template(template_id)
         if template is None:
             return None
-        return next((item for item in template["variables"] if item["variable_name"] == variable_name), None)
+        return next(
+            (item for item in template["variables"] if item["variable_name"] == variable_name), None
+        )
 
     def publish_report_template(
         self, *, template_id: str, published_by: int
@@ -580,10 +593,14 @@ class AssetReviewRepo:
             if pending:
                 raise ValueError("all template variables must be mapped or explicitly ignored")
             for variable in variables:
-                if variable["mapping_status"] == "mapped" and not self._has_confirmed_dictionary_field(
+                if variable[
+                    "mapping_status"
+                ] == "mapped" and not self._has_confirmed_dictionary_field(
                     conn, int(template["owner_user_id"]), str(variable["field_code"] or "")
                 ):
-                    raise ValueError("mapped field code is no longer in the active confirmed dictionary")
+                    raise ValueError(
+                        "mapped field code is no longer in the active confirmed dictionary"
+                    )
             conn.execute(
                 "UPDATE asset_review_report_templates SET status = 'published', "
                 "published_by = ?, published_at = ? WHERE template_id = ?",

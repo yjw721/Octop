@@ -35,20 +35,24 @@ def inspect_docx_template(content: bytes) -> dict[str, Any]:
             text = paragraph.text or ""
             style_name = getattr(getattr(paragraph, "style", None), "name", "") or ""
             if style_name.casefold().startswith(("heading", "标题")) and text.strip():
-                headings.append({
-                    "text": text.strip()[:500],
-                    "style": style_name[:100],
-                    "locator": {**location, "paragraph": index},
-                })
+                headings.append(
+                    {
+                        "text": text.strip()[:500],
+                        "style": style_name[:100],
+                        "locator": {**location, "paragraph": index},
+                    }
+                )
             for match in _VARIABLE_RE.finditer(text):
                 name = match.group(1).strip()
                 if not name:
                     continue
-                occurrences.setdefault(name, []).append({
-                    **location,
-                    "paragraph": index,
-                    "style": style_name[:100],
-                })
+                occurrences.setdefault(name, []).append(
+                    {
+                        **location,
+                        "paragraph": index,
+                        "style": style_name[:100],
+                    }
+                )
         for table_index, table in enumerate(container.tables, 1):
             table_count += 1
             for row_index, row in enumerate(table.rows, 1):
@@ -60,13 +64,15 @@ def inspect_docx_template(content: bytes) -> dict[str, Any]:
                         for match in _VARIABLE_RE.finditer(paragraph.text or ""):
                             name = match.group(1).strip()
                             if name:
-                                occurrences.setdefault(name, []).append({
-                                    **location,
-                                    "table": table_index,
-                                    "row": row_index,
-                                    "cell": cell_index,
-                                    "paragraph": paragraph_index,
-                                })
+                                occurrences.setdefault(name, []).append(
+                                    {
+                                        **location,
+                                        "table": table_index,
+                                        "row": row_index,
+                                        "cell": cell_index,
+                                        "paragraph": paragraph_index,
+                                    }
+                                )
 
     scan_container(document, {"part": "body"})
     for section_index, section in enumerate(document.sections, 1):

@@ -562,9 +562,7 @@ async def activate_standard_package(
     return {"package": package}
 
 
-def _report_template_or_404(
-    repo: AssetReviewRepo, template_id: str, user: User
-) -> dict[str, Any]:
+def _report_template_or_404(repo: AssetReviewRepo, template_id: str, user: User) -> dict[str, Any]:
     template = repo.get_report_template(template_id)
     if template is None:
         raise HTTPException(status_code=404, detail="report template not found")
@@ -659,7 +657,9 @@ async def map_report_template_variable(
     repo = _repo(server)
     _report_template_or_404(repo, template_id, user)
     if body.mapping_status == "ignored" and not body.comment.strip():
-        raise HTTPException(status_code=422, detail="ignoring a template variable requires a reason")
+        raise HTTPException(
+            status_code=422, detail="ignoring a template variable requires a reason"
+        )
     try:
         variable = repo.map_report_template_variable(
             template_id=template_id,
@@ -737,7 +737,10 @@ async def test_report_template_render(
     if pending:
         raise HTTPException(
             status_code=409,
-            detail={"message": "all variables must be mapped or explicitly ignored before testing", "pending_variables": pending},
+            detail={
+                "message": "all variables must be mapped or explicitly ignored before testing",
+                "pending_variables": pending,
+            },
         )
     document = repo.get_document(str(template["source_document_id"]))
     if document is None:

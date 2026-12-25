@@ -285,16 +285,18 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
         source_sha256="d" * 64,
         source_storage_key=f"{package_id}/source.bin",
         summary={"item_count": 1},
-        items=[{
-            "sheet_name": "02_数据字典",
-            "row_number": 7,
-            "item_key": "字段编码=VALUATION_DATE",
-            "payload": {
-                "标准字段编码（Field Code）": "VALUATION_DATE",
-                "字段中文名称": "评估基准日",
-            },
-            "responsibility": ["评估机构填写"],
-        }],
+        items=[
+            {
+                "sheet_name": "02_数据字典",
+                "row_number": 7,
+                "item_key": "字段编码=VALUATION_DATE",
+                "payload": {
+                    "标准字段编码（Field Code）": "VALUATION_DATE",
+                    "字段中文名称": "评估基准日",
+                },
+                "responsibility": ["评估机构填写"],
+            }
+        ],
         created_by=owner_id,
     )
     dictionary_item = repo.list_standard_package_items(package_id)[0]
