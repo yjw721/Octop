@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from octop.infra.asset_review.projects import AssetReviewProjectRepository
+from octop.infra.asset_review.templates import AssetReviewTemplateRepository
+from octop.infra.db.pool import SqlitePool
+
+
+def _database(tmp_path: Path) -> SqlitePool:
+    db = SqlitePool(tmp_path / "asset-review-templates.db")
+    migrations = Path(__file__).resolve().parents[3] / "src/octop/infra/db/migrations"
+    with db.connect() as conn:
+        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY)")
+        conn.execute("CREATE TABLE _schema_version (version INTEGER NOT NULL)")
+        conn.execute("INSERT INTO _schema_version(version) VALUES (32)")
+        conn.execute("INSERT INTO users(id) VALUES (1), (2)")
+        conn.executescript((migrations / "033_asset_review.sql").read_text(encoding="utf-8"))
+        conn.executescript((migrations / "035_asset_review_template_fields.sql").read_text(encoding="utf-8"))
+    return db
+
+
+def test_dictionary_fields_are_project_scoped_and_versioned(tmp_path: Path) -> None:
+    db = _database(tmp_path)
+    try:
+        projects = AssetReviewProjectRepository(db)
+        project_a = projects.create(owner_user_id=1, values={"name": "商誉减值测试项目"})
+        project_b = projects.create(owner_user_id=2, values={"name": "另一项目"})
+        repo = AssetReviewTemplateRepository(db)
+
+        first = repo.create_dictionary_field(
+            project_id=project_a["project_id"], user_id=1,
+            values={"field_code": "GOODWILL_BOOK_BALANCE", "field_name": "商誉账面余额",
+                    "data_type": "Decimal", "unit": "元", "nullable": False},
+        )
+        second = repo.create_dictionary_field(
+            project_id=project_a["project_id"], user_id=1,
+            values={"field_code": "GOODWILL_BOOK_BALANCE", "field_name": "商誉账面余额（修订）",
+                    "data_type": "Decimal", "unit": "万元", "nullable": False},
+        )
+        other = repo.create_dictionary_field(
+            project_id=project_b["project_id"], user_id=2,
+            values={"field_code": "GOODWILL_BOOK_BALANCE", "field_name": "其他项目商誉余额"},
+        )
+
+        assert first["version_no"] == 1
+        assert second["version_no"] == 2
+        assert second["unit"] == "万元"
+        assert other["version_no"] == 1
+        assert [item["field_name"] for item in repo.list_dictionary_fields(project_a["project_id"], 1)] == [
+            "商誉账面余额（修订）"
+        ]
+        assert repo.list_dictionary_fields(project_a["project_id"], 2) is None
+    finally:
+        db.close()
+
+
+def test_template_mapping_update_requires_project_field_and_writes_audit(tmp_path: Path) -> None:
+    db = _database(tmp_path)
+    try:
+        projects = AssetReviewProjectRepository(db)
+        project = projects.create(owner_user_id=1, values={"name": "商誉减值测试项目"})
+        repo = AssetReviewTemplateRepository(db)
+        repo.create_dictionary_field(
+            project_id=project["project_id"], user_id=1,
+            values={"field_code": "VALUATION_DATE", "field_name": "评估基准日", "data_type": "Date"},
+        )
+        with db.transaction() as conn:
+            conn.execute(
+                """INSERT INTO ar_report_templates
+                   (template_id, project_id, template_name, asset_category, status,
+                    created_by_user_id, created_at, updated_at)
+                   VALUES ('tpl-1', ?, '商誉减值报告', '商誉减值测试', 'draft', 1, 1, 1)""",
+                (project["project_id"],),
+            )
+            conn.execute(
+                """INSERT INTO ar_report_template_versions
+                   (template_version_id, template_id, version_no, structure_json,
+                    field_mapping_json, validation_rules_json, created_by_user_id, created_at)
+                   VALUES ('tplv-1', 'tpl-1', 1, '{}', '{}', '[]', 1, 1)"""
+            )
+            conn.execute(
+                """INSERT INTO ar_template_field_mappings
+                   (mapping_record_id, template_version_id, field_code, placeholder_key,
+                    source_location_json, extraction_strategy, required,
+                    human_review_required, confirmation_status, created_at)
+                   VALUES ('map-1', 'tplv-1', 'SUGGESTED_VALUATION_DATE',
+                           'valuation_date', '{}', 'manual_or_ai', 1, 1, 'pending', 1)"""
+            )
+
+        result = repo.update_mapping(
+            project_id=project["project_id"], template_id="tpl-1", user_id=1,
+            placeholder_key="valuation_date", field_code="VALUATION_DATE",
+            confirmation_status="confirmed",
+        )
+        assert result["confirmation_status"] == "confirmed"
+        template = repo.get_for_user(project["project_id"], "tpl-1", 1)
+        assert template is not None
+        assert template["field_mapping"]["mappings"][0]["field_code"] == "VALUATION_DATE"
+        assert template["field_mapping"]["mapped_count"] == 1
+
+        with db.connect() as conn:
+            audit = conn.execute(
+                """SELECT action FROM ar_audit_logs
+                   WHERE project_id = ? ORDER BY created_at DESC LIMIT 1""",
+                (project["project_id"],),
+            ).fetchone()
+        assert audit["action"] == "template.mapping_updated"
+
+        with pytest.raises(LookupError):
+            repo.update_mapping(
+                project_id=project["project_id"], template_id="tpl-1", user_id=1,
+                placeholder_key="valuation_date", field_code="NOT_IN_DICTIONARY",
+            )
+    finally:
+        db.close()
+
+
+def test_dictionary_creation_rejects_read_only_project_member(tmp_path: Path) -> None:
+    db = _database(tmp_path)
+    try:
+        projects = AssetReviewProjectRepository(db)
+        project = projects.create(owner_user_id=1, values={"name": "协作项目"})
+        projects.upsert_member_for_owner(project["project_id"], 1, 2, "viewer")
+        repo = AssetReviewTemplateRepository(db)
+        with pytest.raises(PermissionError):
+            repo.create_dictionary_field(
+                project_id=project["project_id"], user_id=2,
+                values={"field_code": "FIELD_01", "field_name": "只读用户不应新增"},
+            )
+    finally:
+        db.close()
