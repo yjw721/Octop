@@ -1,4 +1,4 @@
-import { request } from "../request";
+import { request, requestBlob, requestUpload } from "../request";
 
 export interface AssetReviewProject {
   project_id: string;
@@ -57,6 +57,33 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/facts`,
       { method: "POST", body: JSON.stringify(body) },
     ),
+  listDocuments: (projectId: string) =>
+    request<{ items: AssetReviewDocument[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/documents`,
+    ),
+  uploadDocument: (projectId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return requestUpload<{ document: AssetReviewDocument }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/documents`,
+      form,
+    );
+  },
+  parseDocument: (documentId: string) =>
+    request<{ document_id: string; parse_status: string; block_count: number }>(
+      `/asset-review/documents/${encodeURIComponent(documentId)}/parse`,
+      { method: "POST" },
+    ),
+  getDocumentText: (documentId: string) =>
+    request<{ document_id: string; items: AssetReviewSourceBlock[] }>(
+      `/asset-review/documents/${encodeURIComponent(documentId)}/text`,
+    ),
+  downloadDocument: (documentId: string) =>
+    requestBlob(`/asset-review/documents/${encodeURIComponent(documentId)}/download`),
+  deleteDocument: (documentId: string) =>
+    request<void>(`/asset-review/documents/${encodeURIComponent(documentId)}`, {
+      method: "DELETE",
+    }),
   reviewFact: (
     factVersionId: string,
     decision: "confirmed" | "rejected",
@@ -67,3 +94,23 @@ export const assetReviewApi = {
       { method: "POST", body: JSON.stringify({ decision, comment }) },
     ),
 };
+
+export interface AssetReviewDocument {
+  document_id: string;
+  project_id: string;
+  filename: string;
+  media_type: string;
+  byte_size: number;
+  sha256: string;
+  parse_status: "pending" | "parsed" | "failed";
+  parse_error: string;
+  block_count: number;
+  created_at: number;
+}
+
+export interface AssetReviewSourceBlock {
+  text: string;
+  locator: Record<string, unknown>;
+  block_type: string;
+}
+
