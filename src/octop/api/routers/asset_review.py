@@ -957,7 +957,10 @@ def _is_local_model_endpoint(provider: Any) -> bool:
 def _choose_chapter_model(
     server: OctopServer, user: User, project: dict[str, Any], request: ChapterGenerate
 ) -> tuple[Any, str]:
-    providers = server.services.provider_repo.list_all()
+    services = server.services
+    if services is None:
+        raise HTTPException(status_code=503, detail="database services unavailable")
+    providers = services.provider_repo.list_all()
     chosen_provider = None
     chosen_model_id = ""
     if request.model_ref:
@@ -1031,7 +1034,7 @@ def _choose_chapter_model(
         raise HTTPException(status_code=404, detail="chat model is unavailable or disabled")
     model_ref = f"{chosen_provider.name}/{chosen_model_id}"
     if not model_ref_allowed(
-        server.services.repos, user_id=user.id, is_admin=user.is_admin, model_ref=model_ref
+        services.repos, user_id=user.id, is_admin=user.is_admin, model_ref=model_ref
     ):
         raise HTTPException(status_code=403, detail="user is not allowed to use this model")
     try:
