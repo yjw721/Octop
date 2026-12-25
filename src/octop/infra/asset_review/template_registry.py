@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
 from io import BytesIO
-from typing import Any, Mapping
+from typing import Any
 
 _VARIABLE_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 _MAX_VARIABLES = 5000

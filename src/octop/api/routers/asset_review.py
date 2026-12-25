@@ -18,10 +18,6 @@ from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 from octop.infra.asset_review.report_pipeline import extract_source_blocks
 from octop.infra.asset_review.standard_workbook import parse_standard_workbook
-from octop.infra.asset_review.template_registry import (
-    inspect_docx_template,
-    suggest_variable_mappings,
-)
 from octop.infra.asset_review.storage import (
     allocate_document_id,
     delete_document_files,
@@ -30,6 +26,10 @@ from octop.infra.asset_review.storage import (
     source_path,
     write_extracted,
     write_source,
+)
+from octop.infra.asset_review.template_registry import (
+    inspect_docx_template,
+    suggest_variable_mappings,
 )
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.server import OctopServer

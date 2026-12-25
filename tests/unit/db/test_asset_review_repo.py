@@ -201,7 +201,7 @@ def test_referenced_project_document_cannot_be_deleted(db: SqlitePool, owner_id:
 
 def test_standard_workbook_package_review_and_activation(db: SqlitePool, owner_id: int) -> None:
     repo = AssetReviewRepo(db)
-    package = repo.create_standard_package(
+    repo.create_standard_package(
         package_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
         owner_user_id=owner_id,
         name="机构标准 V2.2",
