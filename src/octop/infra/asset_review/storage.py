@@ -101,6 +101,7 @@ def delete_document_files(document_id: str) -> None:
 
 _REPORT_ID_RE = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
 
+
 def _report_path(project_id: str, report_id: str) -> Path:
     if not _DOCUMENT_ID_RE.fullmatch(project_id) or not _REPORT_ID_RE.fullmatch(report_id):
         raise ValueError("invalid report storage identifier")
@@ -112,6 +113,7 @@ def _report_path(project_id: str, report_id: str) -> Path:
     if path.parent != directory:
         raise ValueError("invalid report storage path")
     return path
+
 
 def write_report(project_id: str, report_id: str, content: bytes) -> str:
     path = _report_path(project_id, report_id)
@@ -127,8 +129,10 @@ def write_report(project_id: str, report_id: str, content: bytes) -> str:
     os.chmod(path, 0o600)
     return f"reports/{project_id}/{report_id}.docx"
 
+
 def read_report(project_id: str, report_id: str) -> bytes:
     return _report_path(project_id, report_id).read_bytes()
+
 
 def delete_report(project_id: str, report_id: str) -> None:
     _report_path(project_id, report_id).unlink(missing_ok=True)

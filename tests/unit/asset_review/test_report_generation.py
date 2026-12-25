@@ -10,15 +10,35 @@ def test_template_values_require_unique_confirmed_fact_match() -> None:
         {"variable_name": "note", "mapping_status": "ignored"},
     ]
     facts = [
-        {"field_code": "REV", "value": 100, "status": "confirmed", "subject_key": "A", "period_key": "2025"},
-        {"field_code": "REV", "value": 200, "status": "confirmed", "subject_key": "B", "period_key": "2025"},
-        {"field_code": "REV", "value": 300, "status": "pending", "subject_key": "A", "period_key": "2025"},
+        {
+            "field_code": "REV",
+            "value": 100,
+            "status": "confirmed",
+            "subject_key": "A",
+            "period_key": "2025",
+        },
+        {
+            "field_code": "REV",
+            "value": 200,
+            "status": "confirmed",
+            "subject_key": "B",
+            "period_key": "2025",
+        },
+        {
+            "field_code": "REV",
+            "value": 300,
+            "status": "pending",
+            "subject_key": "A",
+            "period_key": "2025",
+        },
     ]
     mapping, values, ambiguous = resolve_template_values(variables, facts)
     assert "revenue" not in mapping
     assert values["__ASSET_REVIEW_IGNORED__"] == ""
     assert ambiguous[0]["field_code"] == "REV"
-    mapping, values, ambiguous = resolve_template_values(variables, facts, subject_key="A", period_key="2025")
+    mapping, values, ambiguous = resolve_template_values(
+        variables, facts, subject_key="A", period_key="2025"
+    )
     assert mapping == {"revenue": "REV", "note": "__ASSET_REVIEW_IGNORED__"}
     assert values["REV"] == 100
     assert ambiguous == []
@@ -31,14 +51,25 @@ def test_chapter_config_is_scoped_to_exact_template_and_business_type() -> None:
         "structure": {"headings": [{"text": "Fallback heading"}]},
     }
     items = [
-        {"review_state": "confirmed", "payload": {
-            "模板ID": "GOODWILL-01", "业务类型": "goodwill_impairment",
-            "章节编码": "C1", "章节名称": "基本事项",
-            "所需统一字段编码": "VALUATION_DATE，REPORT_DATE", "生成方式": "template",
-        }},
-        {"review_state": "confirmed", "payload": {
-            "模板ID": "TPL-EV-01", "业务类型": "enterprise_value", "章节名称": "企业价值章节",
-        }},
+        {
+            "review_state": "confirmed",
+            "payload": {
+                "模板ID": "GOODWILL-01",
+                "业务类型": "goodwill_impairment",
+                "章节编码": "C1",
+                "章节名称": "基本事项",
+                "所需统一字段编码": "VALUATION_DATE，REPORT_DATE",
+                "生成方式": "template",
+            },
+        },
+        {
+            "review_state": "confirmed",
+            "payload": {
+                "模板ID": "TPL-EV-01",
+                "业务类型": "enterprise_value",
+                "章节名称": "企业价值章节",
+            },
+        },
     ]
     sections = build_chapter_context(template=template, standard_items=items, facts=[
         {"field_code": "VALUATION_DATE", "status": "confirmed"},

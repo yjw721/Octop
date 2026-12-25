@@ -407,12 +407,19 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
         byte_size=128,
         facts_snapshot=[{"field_code": "VALUATION_DATE", "value": "2025-12-31"}],
         generation_summary={"report_state": "draft"},
-        sections=[{
-            "section_code": "C1", "section_name": "基本事项", "ordinal": 1,
-            "generation_mode": "manual", "required_field_codes": ["VALUATION_DATE"],
-            "available_field_codes": ["VALUATION_DATE"], "missing_field_codes": [],
-            "content": "", "status": "pending_content",
-        }],
+        sections=[
+            {
+                "section_code": "C1",
+                "section_name": "基本事项",
+                "ordinal": 1,
+                "generation_mode": "manual",
+                "required_field_codes": ["VALUATION_DATE"],
+                "available_field_codes": ["VALUATION_DATE"],
+                "missing_field_codes": [],
+                "content": "",
+                "status": "pending_content",
+            }
+        ],
         created_by=owner_id,
     )
     assert report["version"] == 1

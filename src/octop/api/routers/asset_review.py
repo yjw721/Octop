@@ -800,28 +800,41 @@ async def test_report_template_render(
 
 
 @router.get("/projects/{project_id}/reports")
-async def list_project_reports(project_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)) -> dict[str, Any]:
+async def list_project_reports(
+    project_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)
+) -> dict[str, Any]:
     repo = _repo(server)
     _project_or_404(repo, project_id, user)
     return {"items": repo.list_reports(project_id)}
 
 
 @router.post("/projects/{project_id}/reports/generate", status_code=201)
-async def generate_report_draft(project_id: str, body: ReportGenerate, server: OctopServer = Depends(get_server), user: User = Depends(current_user)) -> dict[str, Any]:
+async def generate_report_draft(
+    project_id: str,
+    body: ReportGenerate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
     repo = _repo(server)
     project = _project_or_404(repo, project_id, user)
     template = repo.get_report_template(body.template_id)
     if template is None or str(template["project_id"]) != project_id:
         raise HTTPException(status_code=404, detail="report template not found")
     if template["status"] != "published":
-        raise HTTPException(status_code=409, detail="only a published template can generate a report")
+        raise HTTPException(
+            status_code=409, detail="only a published template can generate a report"
+        )
     if str(template["business_type"]) != str(project["project_type"]):
-        raise HTTPException(status_code=409, detail="template business type does not match project type")
+        raise HTTPException(
+            status_code=409, detail="template business type does not match project type"
+        )
     if int(template.get("pending_count") or 0):
         raise HTTPException(status_code=409, detail="template contains pending variable mappings")
     package_id = template.get("standard_package_id")
     if not package_id or repo.get_standard_package(str(package_id)) is None:
-        raise HTTPException(status_code=409, detail="pinned institution standard package is unavailable")
+        raise HTTPException(
+            status_code=409, detail="pinned institution standard package is unavailable"
+        )
     document = repo.get_document(str(template["source_document_id"]))
     if document is None or str(document["project_id"]) != project_id:
         raise HTTPException(status_code=404, detail="template source document not found")
@@ -833,43 +846,74 @@ async def generate_report_draft(project_id: str, body: ReportGenerate, server: O
         raise HTTPException(status_code=500, detail="template source integrity check failed")
     all_facts = repo.list_current_facts(project_id)
     facts = [
-        item for item in all_facts
+        item
+        for item in all_facts
         if item.get("status") == "confirmed"
         and (body.subject_key is None or str(item.get("subject_key") or "") == body.subject_key)
         and (body.period_key is None or str(item.get("period_key") or "") == body.period_key)
     ]
     variable_mapping, field_values, ambiguous = resolve_template_values(
-        template["variables"], facts, subject_key=body.subject_key, period_key=body.period_key
+        template["variables"],
+        facts,
+        subject_key=body.subject_key,
+        period_key=body.period_key,
     )
     unresolved = [
-        str(item["variable_name"]) for item in template["variables"]
+        str(item["variable_name"])
+        for item in template["variables"]
         if item["mapping_status"] == "pending"
-        or (item["mapping_status"] == "mapped" and str(item["variable_name"]) not in variable_mapping)
+        or (
+            item["mapping_status"] == "mapped"
+            and str(item["variable_name"]) not in variable_mapping
+        )
     ]
     sections = build_chapter_context(
         template=template,
-        standard_items=repo.list_standard_package_items(str(package_id), sheet_name="09_报告章节映射"),
-        facts=facts, subject_key=body.subject_key, period_key=body.period_key,
+        standard_items=repo.list_standard_package_items(
+            str(package_id), sheet_name="09_报告章节映射"
+        ),
+        facts=facts,
+        subject_key=body.subject_key,
+        period_key=body.period_key,
     )
     try:
-        unresolved = sorted(set(unresolved + unresolved_docx_variables(template_bytes, variable_mapping, field_values)))
+        unresolved = sorted(
+            set(
+                unresolved
+                + unresolved_docx_variables(template_bytes, variable_mapping, field_values)
+            )
+        )
         rendered = render_docx_template(template_bytes, field_values, variable_mapping)
     except Exception as exc:
         raise HTTPException(status_code=422, detail="report DOCX rendering failed") from exc
     summary = build_generation_summary(
-        variables=template["variables"], unresolved_variables=unresolved,
-        ambiguous_fields=ambiguous, sections=sections, confirmed_fact_count=len(facts),
-        excluded_unconfirmed_count=sum(1 for item in all_facts if item.get("status") != "confirmed"),
+        variables=template["variables"],
+        unresolved_variables=unresolved,
+        ambiguous_fields=ambiguous,
+        sections=sections,
+        confirmed_fact_count=len(facts),
+        excluded_unconfirmed_count=sum(
+            1 for item in all_facts if item.get("status") != "confirmed"
+        ),
     )
     report_id = allocate_document_id()
     storage_key = write_report(project_id, report_id, rendered)
     try:
         report = repo.create_report_draft(
-            report_id=report_id, project_id=project_id, template_id=str(template["template_id"]),
-            template_version=int(template["version"]), standard_package_id=str(package_id),
-            subject_key=body.subject_key, period_key=body.period_key, file_storage_key=storage_key,
-            file_sha256=hashlib.sha256(rendered).hexdigest(), byte_size=len(rendered),
-            facts_snapshot=facts, generation_summary=summary, sections=sections, created_by=user.id,
+            report_id=report_id,
+            project_id=project_id,
+            template_id=str(template["template_id"]),
+            template_version=int(template["version"]),
+            standard_package_id=str(package_id),
+            subject_key=body.subject_key,
+            period_key=body.period_key,
+            file_storage_key=storage_key,
+            file_sha256=hashlib.sha256(rendered).hexdigest(),
+            byte_size=len(rendered),
+            facts_snapshot=facts,
+            generation_summary=summary,
+            sections=sections,
+            created_by=user.id,
         )
     except Exception:
         delete_report(project_id, report_id)
@@ -878,7 +922,9 @@ async def generate_report_draft(project_id: str, body: ReportGenerate, server: O
 
 
 @router.get("/reports/{report_id}")
-async def get_project_report(report_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)) -> dict[str, Any]:
+async def get_project_report(
+    report_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)
+) -> dict[str, Any]:
     repo = _repo(server)
     report = repo.get_report(report_id)
     if report is None:
@@ -888,7 +934,9 @@ async def get_project_report(report_id: str, server: OctopServer = Depends(get_s
 
 
 @router.get("/reports/{report_id}/download")
-async def download_project_report(report_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)) -> Any:
+async def download_project_report(
+    report_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)
+) -> Any:
     repo = _repo(server)
     report = repo.get_report(report_id)
     if report is None:
@@ -901,4 +949,8 @@ async def download_project_report(report_id: str, server: OctopServer = Depends(
     if hashlib.sha256(content).hexdigest() != report["file_sha256"]:
         raise HTTPException(status_code=500, detail="generated report integrity check failed")
     filename = f"asset-review-report-{report_id}-draft-v{report['version']}.docx"
-    return StreamingResponse(BytesIO(content), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    return StreamingResponse(
+        BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

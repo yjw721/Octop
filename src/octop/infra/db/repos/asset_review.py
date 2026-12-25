@@ -891,14 +891,23 @@ class AssetReviewRepo:
             )
         return self.get_standard_package(package_id)
 
-
     def create_report_draft(
-        self, *, report_id: str, project_id: str, template_id: str,
-        template_version: int, standard_package_id: str | None,
-        subject_key: str | None, period_key: str | None,
-        file_storage_key: str, file_sha256: str, byte_size: int,
-        facts_snapshot: list[dict[str, Any]], generation_summary: dict[str, Any],
-        sections: list[dict[str, Any]], created_by: int,
+        self,
+        *,
+        report_id: str,
+        project_id: str,
+        template_id: str,
+        template_version: int,
+        standard_package_id: str | None,
+        subject_key: str | None,
+        period_key: str | None,
+        file_storage_key: str,
+        file_sha256: str,
+        byte_size: int,
+        facts_snapshot: list[dict[str, Any]],
+        generation_summary: dict[str, Any],
+        sections: list[dict[str, Any]],
+        created_by: int,
     ) -> dict[str, Any]:
         ts = now_ts()
         with self._db.transaction() as conn:
@@ -915,12 +924,40 @@ class AssetReviewRepo:
             version = int(current["current_version"]) + 1
             conn.execute(
                 "INSERT INTO asset_review_reports (report_id, project_id, template_id, template_version, standard_package_id, version, status, subject_key, period_key, file_storage_key, file_sha256, byte_size, facts_snapshot_json, generation_summary_json, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (report_id, project_id, template_id, template_version, standard_package_id, version, subject_key, period_key, file_storage_key, file_sha256, byte_size, json.dumps(facts_snapshot, ensure_ascii=False), json.dumps(generation_summary, ensure_ascii=False), created_by, ts),
+                (
+                    report_id,
+                    project_id,
+                    template_id,
+                    template_version,
+                    standard_package_id,
+                    version,
+                    subject_key,
+                    period_key,
+                    file_storage_key,
+                    file_sha256,
+                    byte_size,
+                    json.dumps(facts_snapshot, ensure_ascii=False),
+                    json.dumps(generation_summary, ensure_ascii=False),
+                    created_by,
+                    ts,
+                ),
             )
             for section in sections:
                 conn.execute(
                     "INSERT INTO asset_review_report_sections (section_id, report_id, section_code, section_name, ordinal, generation_mode, required_field_codes_json, available_field_codes_json, missing_field_codes_json, content_text, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (new_ulid(), report_id, section["section_code"], section["section_name"], section["ordinal"], section["generation_mode"], json.dumps(section["required_field_codes"], ensure_ascii=False), json.dumps(section["available_field_codes"], ensure_ascii=False), json.dumps(section["missing_field_codes"], ensure_ascii=False), section.get("content", ""), section.get("status", "pending_content")),
+                    (
+                        new_ulid(),
+                        report_id,
+                        section["section_code"],
+                        section["section_name"],
+                        section["ordinal"],
+                        section["generation_mode"],
+                        json.dumps(section["required_field_codes"], ensure_ascii=False),
+                        json.dumps(section["available_field_codes"], ensure_ascii=False),
+                        json.dumps(section["missing_field_codes"], ensure_ascii=False),
+                        section.get("content", ""),
+                        section.get("status", "pending_content"),
+                    ),
                 )
         return self.get_report(report_id) or {}
 
@@ -958,7 +995,9 @@ class AssetReviewRepo:
         for section in sections:
             item = dict(section)
             item["required_field_codes"] = json.loads(item.pop("required_field_codes_json") or "[]")
-            item["available_field_codes"] = json.loads(item.pop("available_field_codes_json") or "[]")
+            item["available_field_codes"] = json.loads(
+                item.pop("available_field_codes_json") or "[]"
+            )
             item["missing_field_codes"] = json.loads(item.pop("missing_field_codes_json") or "[]")
             result["sections"].append(item)
         return result

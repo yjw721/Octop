@@ -13,18 +13,11 @@ def _split_codes(value: Any) -> list[str]:
         return []
     if isinstance(value, (list, tuple)):
         return [str(item).strip() for item in value if str(item).strip()]
-    return [
-        part.strip()
-        for part in re.split(r"[,，;；、\n]+", str(value))
-        if part.strip()
-    ]
+    return [part.strip() for part in re.split(r"[,，;；、\n]+", str(value)) if part.strip()]
 
 
 def _column(payload: Mapping[str, Any], *names: str) -> Any:
-    normalized = {
-        re.sub(r"\s+", "", str(key)).casefold(): value
-        for key, value in payload.items()
-    }
+    normalized = {re.sub(r"\s+", "", str(key)).casefold(): value for key, value in payload.items()}
     for name in names:
         key = re.sub(r"\s+", "", name).casefold()
         if key in normalized:
@@ -50,9 +43,7 @@ def build_chapter_context(
         payload = item.get("payload") or {}
         if not isinstance(payload, Mapping):
             continue
-        mapped_template = _column(
-            payload, "模板ID", "模板编码", "template_id", "template_code"
-        )
+        mapped_template = _column(payload, "模板ID", "模板编码", "template_id", "template_code")
         mapped_business = _column(payload, "业务类型", "business_type")
         if str(mapped_template or "").strip() != template_code:
             continue
@@ -64,13 +55,10 @@ def build_chapter_context(
         configured.append(
             {
                 "chapter_code": str(
-                    _column(payload, "章节编码", "chapter_code")
-                    or f"CH-{len(configured) + 1:03d}"
+                    _column(payload, "章节编码", "chapter_code") or f"CH-{len(configured) + 1:03d}"
                 ),
                 "chapter_name": str(chapter_name),
-                "generation_mode": str(
-                    _column(payload, "生成方式", "generation_mode") or "manual"
-                ),
+                "generation_mode": str(_column(payload, "生成方式", "generation_mode") or "manual"),
                 "field_codes": _split_codes(
                     _column(
                         payload,
@@ -100,20 +88,10 @@ def build_chapter_context(
         fact
         for fact in facts
         if fact.get("status") == "confirmed"
-        and (
-            subject_key is None
-            or str(fact.get("subject_key") or "") == subject_key
-        )
-        and (
-            period_key is None
-            or str(fact.get("period_key") or "") == period_key
-        )
+        and (subject_key is None or str(fact.get("subject_key") or "") == subject_key)
+        and (period_key is None or str(fact.get("period_key") or "") == period_key)
     ]
-    available = {
-        str(fact.get("field_code"))
-        for fact in usable
-        if fact.get("field_code")
-    }
+    available = {str(fact.get("field_code")) for fact in usable if fact.get("field_code")}
     return [
         {
             "section_code": chapter["chapter_code"],
@@ -121,9 +99,7 @@ def build_chapter_context(
             "ordinal": index,
             "generation_mode": chapter["generation_mode"],
             "required_field_codes": chapter["field_codes"],
-            "available_field_codes": [
-                code for code in chapter["field_codes"] if code in available
-            ],
+            "available_field_codes": [code for code in chapter["field_codes"] if code in available],
             "missing_field_codes": [
                 code for code in chapter["field_codes"] if code not in available
             ],
@@ -146,15 +122,9 @@ def resolve_template_values(
     for fact in facts:
         if fact.get("status") != "confirmed":
             continue
-        if (
-            subject_key is not None
-            and str(fact.get("subject_key") or "") != subject_key
-        ):
+        if subject_key is not None and str(fact.get("subject_key") or "") != subject_key:
             continue
-        if (
-            period_key is not None
-            and str(fact.get("period_key") or "") != period_key
-        ):
+        if period_key is not None and str(fact.get("period_key") or "") != period_key:
             continue
         code = str(fact.get("field_code") or "")
         if code:
