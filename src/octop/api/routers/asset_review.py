@@ -18,6 +18,10 @@ from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 from octop.infra.asset_review.report_pipeline import extract_source_blocks
 from octop.infra.asset_review.standard_workbook import parse_standard_workbook
+from octop.infra.asset_review.template_registry import (
+    inspect_docx_template,
+    suggest_variable_mappings,
+)
 from octop.infra.asset_review.storage import (
     allocate_document_id,
     delete_document_files,
@@ -54,6 +58,20 @@ class FactCreate(BaseModel):
 
 class FactReview(BaseModel):
     decision: str = Field(pattern="^(confirmed|rejected)$")
+    comment: str = Field(default="", max_length=4000)
+
+
+class ReportTemplateCreate(BaseModel):
+    source_document_id: str = Field(min_length=26, max_length=26)
+    template_code: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=200)
+    business_type: str = Field(min_length=1, max_length=100)
+    report_type: str = Field(min_length=1, max_length=100)
+
+
+class TemplateVariableMapping(BaseModel):
+    mapping_status: str = Field(pattern="^(mapped|ignored)$")
+    field_code: str | None = Field(default=None, max_length=128)
     comment: str = Field(default="", max_length=4000)
 
 
@@ -534,3 +552,158 @@ async def activate_standard_package(
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"package": package}
+
+
+def _report_template_or_404(
+    repo: AssetReviewRepo, template_id: str, user: User
+) -> dict[str, Any]:
+    template = repo.get_report_template(template_id)
+    if template is None:
+        raise HTTPException(status_code=404, detail="report template not found")
+    _project_or_404(repo, str(template["project_id"]), user)
+    return template
+
+
+@router.post("/projects/{project_id}/templates", status_code=201)
+async def register_report_template(
+    project_id: str,
+    body: ReportTemplateCreate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    document = repo.get_document(body.source_document_id)
+    if document is None or str(document["project_id"]) != project_id:
+        raise HTTPException(status_code=404, detail="template source document not found")
+    if not str(document["filename"]).casefold().endswith(".docx"):
+        raise HTTPException(status_code=415, detail="report template source must be DOCX")
+    try:
+        content = read_source(body.source_document_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="template source file not found") from exc
+    actual_hash = hashlib.sha256(content).hexdigest()
+    if actual_hash != document["sha256"]:
+        raise HTTPException(status_code=500, detail="template source integrity check failed")
+    try:
+        inspected = inspect_docx_template(content)
+        template = repo.create_report_template(
+            project_id=project_id,
+            source_document_id=body.source_document_id,
+            template_code=body.template_code.strip(),
+            name=body.name.strip(),
+            business_type=body.business_type.strip(),
+            report_type=body.report_type.strip(),
+            source_sha256=actual_hash,
+            structure=inspected["structure"],
+            variables=inspected["variables"],
+            created_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="DOCX template inspection failed") from exc
+    return {"template": template}
+
+
+@router.get("/projects/{project_id}/templates")
+async def list_report_templates(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {"items": repo.list_report_templates(project_id)}
+
+
+@router.get("/templates/{template_id}")
+async def get_report_template(
+    template_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    template = _report_template_or_404(repo, template_id, user)
+    project = _project_or_404(repo, str(template["project_id"]), user)
+    packages = repo.list_standard_packages(user_id=int(project["owner_user_id"]))
+    active = next((item for item in packages if item["status"] == "active"), None)
+    dictionary_items = (
+        repo.list_standard_package_items(str(active["package_id"]), sheet_name="02_数据字典")
+        if active
+        else []
+    )
+    suggestions = suggest_variable_mappings(
+        [item["variable_name"] for item in template["variables"]],
+        [item for item in dictionary_items if item["review_state"] == "confirmed"],
+    )
+    return {"template": template, "mapping_suggestions": suggestions}
+
+
+@router.post("/templates/{template_id}/variables/{variable_name}/mapping")
+async def map_report_template_variable(
+    template_id: str,
+    variable_name: str,
+    body: TemplateVariableMapping,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _report_template_or_404(repo, template_id, user)
+    if body.mapping_status == "ignored" and not body.comment.strip():
+        raise HTTPException(status_code=422, detail="ignoring a template variable requires a reason")
+    try:
+        variable = repo.map_report_template_variable(
+            template_id=template_id,
+            variable_name=variable_name,
+            mapping_status=body.mapping_status,
+            field_code=body.field_code,
+            comment=body.comment.strip(),
+            reviewed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if variable is None:
+        raise HTTPException(status_code=404, detail="template variable not found")
+    return {"variable": variable}
+
+
+@router.post("/templates/{template_id}/publish")
+async def publish_report_template(
+    template_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _report_template_or_404(repo, template_id, user)
+    try:
+        template = repo.publish_report_template(template_id=template_id, published_by=user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"template": template}
+
+
+@router.get("/templates/{template_id}/source")
+async def download_report_template_source(
+    template_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> FileResponse:
+    repo = _repo(server)
+    template = _report_template_or_404(repo, template_id, user)
+    document = repo.get_document(str(template["source_document_id"]))
+    if document is None:
+        raise HTTPException(status_code=404, detail="template source document not found")
+    try:
+        path = source_path(str(template["source_document_id"]))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="template source file not found") from exc
+    with path.open("rb") as source:
+        actual_hash = hashlib.file_digest(source, "sha256").hexdigest()
+    if actual_hash != template["source_sha256"]:
+        raise HTTPException(status_code=500, detail="template source integrity check failed")
+    return FileResponse(
+        path,
+        filename=document["filename"],
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
