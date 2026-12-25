@@ -41,8 +41,10 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_report_templates",
         "asset_review_template_variables",
         "asset_review_template_events",
+        "asset_review_reports",
+        "asset_review_report_sections",
     }.issubset(tables)
-    assert version == 36
+    assert version == 37
 
 
 def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: int) -> None:
@@ -392,5 +394,29 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
     retired_first = repo.get_report_template(first["template_id"])
     assert retired_first is not None
     assert retired_first["status"] == "retired"
+    report = repo.create_report_draft(
+        report_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        project_id=project["project_id"],
+        template_id=second["template_id"],
+        template_version=second["version"],
+        standard_package_id=package_id,
+        subject_key="CGU-A",
+        period_key="2025-12-31",
+        file_storage_key="reports/sample.docx",
+        file_sha256="b" * 64,
+        byte_size=128,
+        facts_snapshot=[{"field_code": "VALUATION_DATE", "value": "2025-12-31"}],
+        generation_summary={"report_state": "draft"},
+        sections=[{
+            "section_code": "C1", "section_name": "基本事项", "ordinal": 1,
+            "generation_mode": "manual", "required_field_codes": ["VALUATION_DATE"],
+            "available_field_codes": ["VALUATION_DATE"], "missing_field_codes": [],
+            "content": "", "status": "pending_content",
+        }],
+        created_by=owner_id,
+    )
+    assert report["version"] == 1
+    assert report["sections"][0]["section_name"] == "基本事项"
+    assert len(repo.list_reports(project["project_id"])) == 1
     with pytest.raises(ValueError, match="referenced by a report template"):
         repo.delete_document(document["document_id"])

@@ -155,6 +155,22 @@ export const assetReviewApi = {
       `/asset-review/standards/packages/${encodeURIComponent(packageId)}/activate`,
       { method: "POST" },
     ),
+  listReports: (projectId: string) =>
+    request<{ items: AssetReviewReport[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/reports`,
+    ),
+  generateReportDraft: (
+    projectId: string,
+    body: { template_id: string; subject_key?: string; period_key?: string },
+  ) =>
+    request<{ report: AssetReviewReport }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/reports/generate`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  downloadReport: (reportId: string) =>
+    requestBlob(`/asset-review/reports/${encodeURIComponent(reportId)}/download`),
+  getReport: (reportId: string) =>
+    request<{ report: AssetReviewReport }>(`/asset-review/reports/${encodeURIComponent(reportId)}`),
   listReportTemplates: (projectId: string) =>
     request<{ items: AssetReviewReportTemplate[] }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/templates`,
@@ -262,3 +278,46 @@ export interface AssetReviewStandardItem {
   review_state: "pending" | "confirmed" | "rejected";
   review_comment: string;
 }
+
+
+export interface AssetReviewReportSection {
+  section_id: string;
+  section_code: string;
+  section_name: string;
+  ordinal: number;
+  generation_mode: string;
+  required_field_codes: string[];
+  available_field_codes: string[];
+  missing_field_codes: string[];
+  status: "pending_content" | "drafted" | "reviewed";
+}
+
+export interface AssetReviewReport {
+  report_id: string;
+  project_id: string;
+  template_id: string;
+  template_name: string;
+  template_code: string;
+  template_version: number;
+  standard_package_id?: string | null;
+  version: number;
+  status: "draft" | "finalized" | "archived";
+  subject_key?: string | null;
+  period_key?: string | null;
+  file_sha256: string;
+  byte_size: number;
+  generation_summary: {
+    variable_count: number;
+    resolved_variable_count: number;
+    unresolved_variables: string[];
+    ambiguous_fields: Array<Record<string, unknown>>;
+    section_count: number;
+    sections_pending_content: number;
+    confirmed_fact_count: number;
+    excluded_unconfirmed_fact_count: number;
+    professional_narrative_generated: boolean;
+    report_state: string;
+  };
+  sections?: AssetReviewReportSection[];
+  created_at: number;
+};

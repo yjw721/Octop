@@ -28,6 +28,7 @@ import PageShell from "../../layouts/PageShell";
 import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
 import StandardPackagesPanel from "./StandardPackagesPanel";
 import ReportTemplatesPanel from "./ReportTemplatesPanel";
+import ReportsPanel from "./ReportsPanel";
 
 type ProjectForm = {
   name: string;
@@ -367,11 +368,14 @@ export default function AssetReviewPage() {
     >
       <StandardPackagesPanel />
       {selected ? (
-        <ReportTemplatesPanel
-          projectId={selected.project_id}
-          businessType={selected.project_type}
-          documents={documents}
-        />
+        <>
+          <ReportTemplatesPanel
+            projectId={selected.project_id}
+            businessType={selected.project_type}
+            documents={documents}
+          />
+          <ReportsPanel projectId={selected.project_id} businessType={selected.project_type} />
+        </>
       ) : null}
       <div
         style={{
