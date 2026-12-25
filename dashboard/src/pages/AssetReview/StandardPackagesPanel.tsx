@@ -111,6 +111,7 @@ export default function StandardPackagesPanel() {
         return next;
       });
       if (selected) await loadPackage(selected.package_id);
+      await loadItemEvents(item.item_id);
       await loadPackages();
       message.success(decision === "confirmed" ? "数据项已确认" : "数据项已退回");
     } catch (error) {
