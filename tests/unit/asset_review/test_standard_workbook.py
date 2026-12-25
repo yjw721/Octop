@@ -94,7 +94,7 @@ def test_parser_validates_report_section_field_references() -> None:
         ["模板编码", "业务类型", "章节编码", "章节名称", "所需统一字段编码"]
     )
     chapters.append(
-        ["GOODWILL", "goodwill_impairment", "C1", "基本事项", "FIELD_A，FIELD_MISSING"]
+        ["GOODWILL", "goodwill_impairment", "C1", "基本事项", "field_a，FIELD_MISSING"]
     )
 
     output = BytesIO()
