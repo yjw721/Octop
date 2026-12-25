@@ -111,7 +111,7 @@ def test_template_mapping_update_requires_project_field_and_writes_audit(tmp_pat
         assert result["confirmation_status"] == "confirmed"
         template = repo.get_for_user(project["project_id"], "tpl-1", 1)
         assert template is not None
-        assert template["field_mapping"]["mappings"][0]["field_code"] == "VALUATION_DATE"
+        assert next(item for item in template["field_mapping"]["mappings"] if item["placeholder_key"] == "valuation_date")["field_code"] == "VALUATION_DATE"
         assert template["field_mapping"]["mapped_count"] == 1
         assert template["field_mapping"]["unmapped_count"] == 1
 
