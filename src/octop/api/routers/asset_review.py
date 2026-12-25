@@ -269,6 +269,9 @@ class DictionaryFieldCreateBody(BaseModel):
     source_priority: str | None = Field(default=None, max_length=500)
     related_rule_ids: list[str] = Field(default_factory=list)
     confirmation_status: Literal["pending", "confirmed"] = "pending"
+    source_document_id: str | None = Field(default=None, max_length=40)
+    source_sheet: str | None = Field(default=None, max_length=120)
+    source_row: int | None = Field(default=None, ge=1)
 
 
 class TemplateMappingUpdateBody(BaseModel):
