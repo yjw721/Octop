@@ -641,12 +641,11 @@ def test_standard_item_review_history_prevents_item_deletion(
         reviewed_by=owner_id,
     )
 
-    with pytest.raises(sqlite3.IntegrityError):
-        with db.connect() as conn:
-            conn.execute(
-                "DELETE FROM asset_review_standard_items WHERE item_id = ?",
-                (item["item_id"],),
-            )
+    with pytest.raises(sqlite3.IntegrityError), db.connect() as conn:
+        conn.execute(
+            "DELETE FROM asset_review_standard_items WHERE item_id = ?",
+            (item["item_id"],),
+        )
 
     events = repo.list_standard_item_events(item["item_id"])
     assert len(events) == 1
