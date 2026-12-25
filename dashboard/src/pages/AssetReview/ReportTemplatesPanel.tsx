@@ -23,6 +23,7 @@ import {
   assetReviewApi,
   type AssetReviewDocument,
   type AssetReviewReportTemplate,
+  type AssetReviewTemplateEvent,
   type AssetReviewTemplateVariable,
 } from "../../api/modules/assetReview";
 import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
@@ -62,6 +63,7 @@ function formatVariableLocation(location: Record<string, unknown>): string {
 export default function ReportTemplatesPanel({ projectId, businessType, documents }: Props) {
   const [templates, setTemplates] = useState<AssetReviewReportTemplate[]>([]);
   const [detail, setDetail] = useState<AssetReviewReportTemplate | null>(null);
+  const [events, setEvents] = useState<AssetReviewTemplateEvent[]>([]);
   const [suggestions, setSuggestions] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -100,9 +102,13 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
 
   const openDetail = async (template: AssetReviewReportTemplate) => {
     try {
-      const result = await assetReviewApi.getReportTemplate(template.template_id);
+      const [result, eventResult] = await Promise.all([
+        assetReviewApi.getReportTemplate(template.template_id),
+        assetReviewApi.listReportTemplateEvents(template.template_id),
+      ]);
       setDetail(result.template);
       setSuggestions(result.mapping_suggestions);
+      setEvents(eventResult.items);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "模板详情加载失败");
     }
@@ -154,9 +160,13 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
         },
       );
       setMappingOpen(false);
-      const refreshed = await assetReviewApi.getReportTemplate(detail.template_id);
+      const [refreshed, eventResult] = await Promise.all([
+        assetReviewApi.getReportTemplate(detail.template_id),
+        assetReviewApi.listReportTemplateEvents(detail.template_id),
+      ]);
       setDetail(refreshed.template);
       setSuggestions(refreshed.mapping_suggestions);
+      setEvents(eventResult.items);
       await loadTemplates();
       message.success("变量处理结果已保存");
     } catch (error) {
@@ -205,8 +215,12 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
       onOk: async () => {
         try {
           await assetReviewApi.publishReportTemplate(detail.template_id);
-          const refreshed = await assetReviewApi.getReportTemplate(detail.template_id);
+          const [refreshed, eventResult] = await Promise.all([
+            assetReviewApi.getReportTemplate(detail.template_id),
+            assetReviewApi.listReportTemplateEvents(detail.template_id),
+          ]);
           setDetail(refreshed.template);
+          setEvents(eventResult.items);
           await loadTemplates();
           message.success("报告模板已发布");
         } catch (error) {
@@ -257,6 +271,38 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
         <Button size="small" disabled={detail?.status !== "draft"} onClick={() => openMapping(row)}>
           处理
         </Button>
+      ),
+    },
+  ];
+
+  const eventColumns: ColumnsType<AssetReviewTemplateEvent> = [
+    {
+      title: "事件",
+      dataIndex: "event_type",
+      width: 170,
+      render: (value: string) => ({
+        created: "模板登记",
+        variable_mapping_reviewed: "变量映射审核",
+        published: "模板发布",
+        retired_by_new_version: "旧版本退役",
+      }[value] ?? value),
+    },
+    {
+      title: "时间",
+      dataIndex: "created_at",
+      width: 170,
+      render: (value: number) => new Date(value * 1000).toLocaleString(),
+    },
+    { title: "操作人 ID", dataIndex: "actor_user_id", width: 100 },
+    {
+      title: "事件详情",
+      dataIndex: "payload",
+      render: (value: Record<string, unknown>) => (
+        <Typography.Text type="secondary">
+          {Object.entries(value).map(([key, item]) =>
+            `${key}: ${typeof item === "string" ? item : JSON.stringify(item)}`
+          ).join("；")}
+        </Typography.Text>
       ),
     },
   ];
@@ -426,6 +472,17 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
                 dataSource={detail.variables ?? []}
                 pagination={{ pageSize: 10 }}
                 scroll={{ x: 650 }}
+              />
+            </div>
+            <div>
+              <Typography.Title level={5}>模板操作历史</Typography.Title>
+              <Table
+                rowKey="event_id"
+                size="small"
+                columns={eventColumns}
+                dataSource={events}
+                pagination={{ pageSize: 5 }}
+                scroll={{ x: 760 }}
               />
             </div>
           </Space>
