@@ -21,6 +21,9 @@ class AssetReviewDocumentRepository:
             ).fetchone()
         return str(row["member_role"]) if row else None
 
+    def member_role(self, project_id: str, user_id: int) -> str | None:
+        return self._member(project_id, user_id)
+
     def require_write_access(self, project_id: str, user_id: int) -> None:
         role = self._member(project_id, user_id)
         if role is None:
