@@ -325,6 +325,7 @@
   "nav": {
     "apps": "Apps",
     "tokens": "Terminal access",
+    "assetReview": "Asset Review",
     "chat": "Conversation",
     "common": "Common",
     "control": "Environment",

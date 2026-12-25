@@ -315,7 +315,6 @@ export function buildNavSections(
       path: "/asset-review",
       icon: <ClipboardList size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.assetReview",
-      label: "资产评估审核",
     });
   }
   const sections: NavSection[] = [{ items: topItems }];
