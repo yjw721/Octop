@@ -1616,7 +1616,7 @@ async def download_project_report(
     report = repo.get_report(report_id)
     if report is None:
         raise HTTPException(status_code=404, detail="report not found")
-    _project_or_404(repo, str(report["project_id"]), user)
+    _report_or_404(repo, report_id, user)
     try:
         content = read_report(str(report["project_id"]), report_id)
     except FileNotFoundError as exc:
