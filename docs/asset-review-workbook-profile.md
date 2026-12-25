@@ -56,9 +56,9 @@
     ],
     "chapter_field_code_columns": [
       "所需统一字段编码",
-      "字段编码",
+      "required_field_codes",
       "field_codes",
-      "required_field_codes"
+      "Required Field Codes"
     ],
     "status_column_priority": [
       "专业确认状态",
