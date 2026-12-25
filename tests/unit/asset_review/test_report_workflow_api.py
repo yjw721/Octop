@@ -1,0 +1,244 @@
+"""API tests for report submission, independent review and issue rectification."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from octop.api.routers.asset_review import (
+    ReportFinalize,
+    ReportIssueCreate,
+    ReportIssueUpdate,
+    ReportReview,
+    ReportSubmit,
+    create_report_issue,
+    finalize_project_report,
+    get_project_report,
+    review_report_submission,
+    submit_report_for_review,
+    update_report_issue,
+)
+from octop.infra.db.migrate import run_migrations
+from octop.infra.db.pool import SqlitePool
+from octop.infra.db.repos.asset_review import AssetReviewRepo
+from octop.infra.db.repos.users import UserRepo
+from octop.infra.users.identity import User
+
+
+def _user(user_id: int) -> User:
+    return User(
+        id=user_id,
+        username=f"workflow-user-{user_id}",
+        role="user",
+        display_name=None,
+    )
+
+
+def _report_context(tmp_path: Path):
+    pool = SqlitePool(tmp_path / "report-workflow-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(
+        username="report-workflow-owner",
+        password_hash="hash",
+        role="user",
+    )
+    reviewer_id = users.create(
+        username="report-workflow-reviewer",
+        password_hash="hash",
+        role="user",
+    )
+    outsider_id = users.create(
+        username="report-workflow-outsider",
+        password_hash="hash",
+        role="user",
+    )
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Workflow API project",
+        project_type="goodwill_impairment",
+    )
+    document = repo.create_document(
+        project_id=project["project_id"],
+        filename="workflow-template.docx",
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        byte_size=100,
+        sha256="f" * 64,
+        storage_key="workflow/template.docx",
+        created_by=owner_id,
+        document_id="01ARZ3NDEKTSV4RRFFQ69G5FAY",
+    )
+    template = repo.create_report_template(
+        project_id=project["project_id"],
+        source_document_id=document["document_id"],
+        template_code="WORKFLOW-API",
+        name="Workflow API template",
+        business_type="goodwill_impairment",
+        report_type="valuation_report",
+        source_sha256=document["sha256"],
+        structure={},
+        variables=[],
+        created_by=owner_id,
+    )
+    report = repo.create_report_draft(
+        report_id="01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+        project_id=project["project_id"],
+        template_id=template["template_id"],
+        template_version=template["version"],
+        standard_package_id=None,
+        subject_key=None,
+        period_key=None,
+        file_storage_key="workflow/report.docx",
+        file_sha256="a" * 64,
+        byte_size=128,
+        facts_snapshot=[],
+        generation_summary={"report_state": "draft"},
+        sections=[
+            {
+                "section_code": "C1",
+                "section_name": "基本事项",
+                "ordinal": 1,
+                "generation_mode": "manual",
+                "required_field_codes": [],
+                "available_field_codes": [],
+                "missing_field_codes": [],
+                "content": "已完成人工审核",
+                "status": "reviewed",
+            }
+        ],
+        created_by=owner_id,
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    return pool, server, repo, report, owner_id, reviewer_id, outsider_id
+
+
+@pytest.mark.asyncio
+async def test_report_workflow_api_enforces_reviewer_and_owner_boundaries(
+    tmp_path: Path,
+) -> None:
+    pool, server, repo, report, owner_id, reviewer_id, outsider_id = _report_context(tmp_path)
+    report_id = report["report_id"]
+    try:
+        submitted = await submit_report_for_review(
+            report_id,
+            ReportSubmit(reviewer_user_id=reviewer_id, comment="申请独立审核"),
+            server=server,
+            user=_user(owner_id),
+        )
+        assert submitted["report"]["workflow_status"] == "submitted"
+
+        reviewer_view = await get_project_report(
+            report_id,
+            server=server,
+            user=_user(reviewer_id),
+        )
+        assert reviewer_view["report"]["reviewer_user_id"] == reviewer_id
+
+        with pytest.raises(HTTPException) as outsider_error:
+            await get_project_report(report_id, server=server, user=_user(outsider_id))
+        assert outsider_error.value.status_code == 404
+
+        with pytest.raises(HTTPException) as owner_review_error:
+            await review_report_submission(
+                report_id,
+                ReportReview(decision="approve"),
+                server=server,
+                user=_user(owner_id),
+            )
+        assert owner_review_error.value.status_code == 409
+
+        approved = await review_report_submission(
+            report_id,
+            ReportReview(decision="approve", comment="独立审核通过"),
+            server=server,
+            user=_user(reviewer_id),
+        )
+        assert approved["report"]["workflow_status"] == "approved"
+
+        finalized = await finalize_project_report(
+            report_id,
+            ReportFinalize(comment="批准定稿"),
+            server=server,
+            user=_user(owner_id),
+        )
+        assert finalized["report"]["workflow_status"] == "finalized"
+        assert finalized["report"]["status"] == "finalized"
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_report_issue_api_requires_response_and_resolution_comment(
+    tmp_path: Path,
+) -> None:
+    pool, server, repo, report, owner_id, reviewer_id, _ = _report_context(tmp_path)
+    report_id = report["report_id"]
+    try:
+        created = await create_report_issue(
+            report_id,
+            ReportIssueCreate(
+                title="补充权属证明",
+                description="请补充被评估资产权属资料。",
+                severity="critical",
+                section_code="C1",
+            ),
+            server=server,
+            user=_user(reviewer_id),
+        )
+        issue_id = created["issue"]["issue_id"]
+
+        with pytest.raises(HTTPException) as submit_error:
+            await submit_report_for_review(
+                report_id,
+                ReportSubmit(reviewer_user_id=reviewer_id),
+                server=server,
+                user=_user(owner_id),
+            )
+        assert submit_error.value.status_code == 409
+
+        with pytest.raises(HTTPException) as response_error:
+            await update_report_issue(
+                issue_id,
+                ReportIssueUpdate(decision="respond"),
+                server=server,
+                user=_user(owner_id),
+            )
+        assert response_error.value.status_code == 409
+
+        responded = await update_report_issue(
+            issue_id,
+            ReportIssueUpdate(
+                decision="respond",
+                response_text="已补充权属证明材料。",
+            ),
+            server=server,
+            user=_user(owner_id),
+        )
+        assert responded["issue"]["status"] == "responded"
+
+        with pytest.raises(HTTPException) as resolution_error:
+            await update_report_issue(
+                issue_id,
+                ReportIssueUpdate(decision="resolve"),
+                server=server,
+                user=_user(reviewer_id),
+            )
+        assert resolution_error.value.status_code == 409
+
+        resolved = await update_report_issue(
+            issue_id,
+            ReportIssueUpdate(
+                decision="resolve",
+                comment="复核材料后确认问题解决。",
+            ),
+            server=server,
+            user=_user(reviewer_id),
+        )
+        assert resolved["issue"]["status"] == "resolved"
+        assert len(repo.list_report_issue_events(issue_id)) == 3
+    finally:
+        pool.close()
