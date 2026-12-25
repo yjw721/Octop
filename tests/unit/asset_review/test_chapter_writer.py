@@ -59,7 +59,9 @@ def test_chapter_response_rejects_field_code_mismatch_and_duplicate_citations() 
         allowed_fact_ids={"FACT-V1"},
         allowed_fact_fields={"FACT-V1": "SUBJECT_NAME"},
     )
-    assert result["citations"] == []
+    assert result["citations"] == [
+        {"fact_version_id": "FACT-V1", "field_code": "SUBJECT_NAME"}
+    ]
     assert any("无法验证" in warning for warning in result["warnings"])
 
 
