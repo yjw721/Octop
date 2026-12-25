@@ -41,6 +41,16 @@ def _repo(tmp_path: Path) -> tuple[SqlitePool, AssetReviewRepo]:
                 actor_user_id INTEGER NOT NULL,
                 created_at INTEGER NOT NULL
             );
+            CREATE TABLE asset_review_standard_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL UNIQUE,
+                item_id TEXT NOT NULL,
+                from_state TEXT NOT NULL,
+                to_state TEXT NOT NULL,
+                comment TEXT NOT NULL DEFAULT '',
+                actor_user_id INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
             CREATE TABLE asset_review_standard_items (
                 item_id TEXT PRIMARY KEY,
                 package_id TEXT NOT NULL,
@@ -346,3 +356,48 @@ def test_standard_package_persists_and_filters_semantic_sheet_roles(
         assert mappings[0]["sheet_name"] == "Mapping Register"
     finally:
         pool.close()
+
+def test_item_review_events_are_queryable_in_transition_order(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-review-events")
+        with pool.connect() as conn:
+            conn.execute(
+                "INSERT INTO asset_review_standard_items "
+                "(item_id, package_id, sheet_name, sheet_role, row_number, item_key, "
+                "payload_json, review_state, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "item-review-events",
+                    "pkg-review-events",
+                    "institution_rules",
+                    "professional_rule",
+                    1,
+                    "rule:1",
+                    json.dumps({"rule_code": "RULE_A"}),
+                    "pending",
+                    1,
+                ),
+            )
+
+        repo.review_standard_item(
+            item_id="item-review-events",
+            decision="confirmed",
+            comment="已核验规则依据",
+            reviewed_by=7,
+        )
+        repo.review_standard_item(
+            item_id="item-review-events",
+            decision="rejected",
+            comment="补充适用范围后重新提交",
+            reviewed_by=8,
+        )
+
+        events = repo.list_standard_item_events("item-review-events")
+        assert [event["from_state"] for event in events] == ["pending", "confirmed"]
+        assert [event["to_state"] for event in events] == ["confirmed", "rejected"]
+        assert [event["actor_user_id"] for event in events] == [7, 8]
+        assert events[0]["comment"] == "已核验规则依据"
+    finally:
+        pool.close()
+
