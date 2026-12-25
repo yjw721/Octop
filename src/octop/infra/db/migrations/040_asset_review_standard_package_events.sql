@@ -2,7 +2,7 @@
 CREATE TABLE IF NOT EXISTS asset_review_standard_package_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   event_id TEXT NOT NULL UNIQUE,
-  package_id TEXT NOT NULL REFERENCES asset_review_standard_packages(package_id) ON DELETE CASCADE,
+  package_id TEXT NOT NULL REFERENCES asset_review_standard_packages(package_id) ON DELETE RESTRICT,
   event_type TEXT NOT NULL,
   from_status TEXT NOT NULL DEFAULT '',
   to_status TEXT NOT NULL,
