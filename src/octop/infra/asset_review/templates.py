@@ -120,12 +120,34 @@ class AssetReviewTemplateRepository:
             )
             for field in fields:
                 latest = conn.execute(
-                    """SELECT MAX(version_no) AS version_no
-                       FROM ar_data_dictionary_fields
-                       WHERE project_id = ? AND field_code = ?""",
+                    """SELECT * FROM ar_data_dictionary_fields
+                       WHERE project_id = ? AND field_code = ?
+                       ORDER BY version_no DESC LIMIT 1""",
                     (project_id, field["field_code"]),
                 ).fetchone()
-                version_no = int(latest["version_no"] or 0) + 1
+                normalization_json = json.dumps(field.get("normalization") or {}, ensure_ascii=False)
+                business_types_json = json.dumps(field.get("applicable_business_types") or [], ensure_ascii=False)
+                related_rules_json = json.dumps(field.get("related_rule_ids") or [], ensure_ascii=False)
+                expected = {
+                    "field_name": field["field_name"],
+                    "system_name": field.get("system_name"),
+                    "business_definition": field.get("business_definition"),
+                    "data_domain": field.get("data_domain"),
+                    "data_type": field.get("data_type") or "Text",
+                    "unit": field.get("unit"),
+                    "currency": field.get("currency"),
+                    "precision_scale": field.get("precision_scale"),
+                    "nullable": int(bool(field.get("nullable"))),
+                    "normalization_json": normalization_json,
+                    "sensitivity_level": field.get("sensitivity_level"),
+                    "applicable_business_types_json": business_types_json,
+                    "source_priority": field.get("source_priority"),
+                    "related_rule_ids_json": related_rules_json,
+                    "confirmation_status": field.get("confirmation_status") or "pending",
+                }
+                if latest is not None and all(latest[key] == value for key, value in expected.items()):
+                    continue
+                version_no = int(latest["version_no"] if latest else 0) + 1
                 conn.execute(
                     """INSERT INTO ar_data_dictionary_fields
                        (field_record_id, project_id, field_code, version_no, field_name, system_name,
@@ -139,11 +161,9 @@ class AssetReviewTemplateRepository:
                      field.get("system_name"), field.get("business_definition"),
                      field.get("data_domain"), field.get("data_type") or "Text",
                      field.get("unit"), field.get("currency"), field.get("precision_scale"),
-                     bool(field.get("nullable")), json.dumps(field.get("normalization") or {}, ensure_ascii=False),
-                     field.get("sensitivity_level"),
-                     json.dumps(field.get("applicable_business_types") or [], ensure_ascii=False),
-                     field.get("source_priority"),
-                     json.dumps(field.get("related_rule_ids") or [], ensure_ascii=False),
+                     bool(field.get("nullable")), normalization_json,
+                     field.get("sensitivity_level"), business_types_json,
+                     field.get("source_priority"), related_rules_json,
                      field.get("confirmation_status") or "pending", dictionary_document_id,
                      field.get("source_sheet"), field.get("source_row"), user_id, now),
                 )
