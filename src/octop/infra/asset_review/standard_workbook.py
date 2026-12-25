@@ -19,9 +19,25 @@ class WorkbookImportProfile:
 
     sheet_roles: dict[str, tuple[str, ...]] = field(
         default_factory=lambda: {
+            "project_scope": ("01_项目范围",),
             "dictionary": ("02_数据字典",),
             "field_mapping": ("03_字段映射",),
+            "field_relation": ("04_字段关系",),
+            "cel_rule": ("05_CEL审核规则",),
+            "calculation_rule": ("06_计算校验规则",),
+            "gold_standard_project": ("07_金标准项目",),
+            "review_issue_annotation": ("08_审核问题标注",),
             "report_section_mapping": ("09_报告章节映射",),
+            "knowledge_base_catalog": ("10_知识库目录",),
+            "workflow_permission": ("11_流程与权限",),
+            "issue_state_machine": ("12_审核问题状态机",),
+            "file_sample": ("13_文件样本清单",),
+            "acceptance_metric": ("14_验收指标",),
+            "exception": ("15_例外事项",),
+            "version_change": ("16_版本变更",),
+            "delivery_checklist": ("17_交付检查清单",),
+            "controlled_vocabulary": ("19_受控词表",),
+            "standard_rule": ("20_准则规则表",),
         }
     )
     required_sheet_roles: tuple[str, ...] = ("dictionary",)
