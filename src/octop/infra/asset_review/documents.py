@@ -86,6 +86,28 @@ class AssetReviewDocumentRepository:
         assert result is not None
         return result
 
+    def start_parse(self, project_id: str, document_id: str, user_id: int) -> None:
+        self.require_write_access(project_id, user_id)
+        now = int(time.time())
+        with self._db.transaction() as conn:
+            updated = conn.execute(
+                """UPDATE ar_documents
+                   SET parse_status = 'processing', extracted_text_key = NULL,
+                       parsed_at = NULL, page_count = NULL, extracted_char_count = 0,
+                       parse_error = NULL
+                   WHERE project_id = ? AND document_id = ? AND parse_status <> 'processing'""",
+                (project_id, document_id),
+            )
+            if updated.rowcount == 0:
+                raise RuntimeError("document is missing or already being parsed")
+            conn.execute(
+                """INSERT INTO ar_audit_logs
+                   (event_id, project_id, actor_user_id, action, target_type, target_id,
+                    details_json, created_at)
+                   VALUES (?, ?, ?, 'document.parse_processing', 'document', ?, '{}', ?)""",
+                (new_ulid(), project_id, user_id, document_id, now),
+            )
+
     def set_parse_result(
         self, project_id: str, document_id: str, user_id: int, *,
         status: str, extracted_text_key: str | None, page_count: int | None,
@@ -125,6 +147,8 @@ class AssetReviewDocumentRepository:
             ).fetchone()
             if row is None:
                 return None
+            if row["parse_status"] == "processing":
+                raise RuntimeError("document is being parsed and cannot be deleted")
             result = {key: row[key] for key in row.keys()}
             conn.execute("DELETE FROM ar_documents WHERE project_id = ? AND document_id = ?", (project_id, document_id))
             conn.execute(
