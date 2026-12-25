@@ -45,6 +45,8 @@ def _repo(tmp_path: Path) -> tuple[SqlitePool, AssetReviewRepo]:
                 item_id TEXT PRIMARY KEY,
                 package_id TEXT NOT NULL,
                 sheet_name TEXT NOT NULL,
+                sheet_role TEXT NOT NULL DEFAULT '',
+                canonical_field_code TEXT NOT NULL DEFAULT '',
                 row_number INTEGER NOT NULL,
                 item_key TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
@@ -85,11 +87,13 @@ def _dictionary_item(
     with pool.connect() as conn:
         conn.execute(
             "INSERT INTO asset_review_standard_items "
-            "(item_id, package_id, sheet_name, row_number, item_key, payload_json, "
-            "review_state, created_at) VALUES (?, ?, '02_数据字典', ?, ?, ?, 'confirmed', 1)",
+            "(item_id, package_id, sheet_name, sheet_role, canonical_field_code, "
+            "row_number, item_key, payload_json, review_state, created_at) "
+            "VALUES (?, ?, '02_数据字典', 'dictionary', ?, ?, ?, ?, 'confirmed', 1)",
             (
                 item_id,
                 package_id,
+                field_code or "",
                 row_number,
                 f"row:{row_number}",
                 json.dumps(payload, ensure_ascii=False),
