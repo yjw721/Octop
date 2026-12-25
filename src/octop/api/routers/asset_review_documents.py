@@ -145,6 +145,9 @@ async def download_document(
         content = storage.get(record["storage_key"])
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="document content is missing") from exc
+    expected = record.get("checksum_sha256")
+    if expected and hashlib.sha256(content).hexdigest() != expected:
+        raise HTTPException(status_code=500, detail="document integrity check failed")
     filename = str(record["document_name"]).replace('"', "")
     return Response(
         content=content,
