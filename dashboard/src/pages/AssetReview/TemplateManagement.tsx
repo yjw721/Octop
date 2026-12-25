@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, Card, Col, Empty, Input, Row, Select, Space, Table, Tag, Typography, message } from "antd";
 import { assetReviewApi, assetReviewDocumentApi, assetReviewTemplateApi } from "../../api/modules/assetReview";
-import type { AssetReviewProject, AssetReviewDocument, AssetReviewReportTemplate } from "../../api/modules/assetReview";
+import type { AssetReviewProject, AssetReviewDocument, AssetReviewReportTemplate, AssetReviewDictionaryField } from "../../api/modules/assetReview";
 
 const { Text, Paragraph } = Typography;
 
@@ -10,6 +10,11 @@ export default function TemplateManagement() {
   const [projectId, setProjectId] = useState<string>();
   const [documents, setDocuments] = useState<AssetReviewDocument[]>([]);
   const [templates, setTemplates] = useState<AssetReviewReportTemplate[]>([]);
+  const [dictionaryFields, setDictionaryFields] = useState<AssetReviewDictionaryField[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>();
+  const [newFieldCode, setNewFieldCode] = useState("");
+  const [newFieldName, setNewFieldName] = useState("");
+  const [savingField, setSavingField] = useState(false);
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [businessType, setBusinessType] = useState("");
@@ -25,14 +30,23 @@ export default function TemplateManagement() {
     if (!projectId) {
       setDocuments([]);
       setTemplates([]);
+      setDictionaryFields([]);
+      setSelectedTemplateId(undefined);
       return;
     }
     let alive = true;
-    Promise.all([assetReviewDocumentApi.list(projectId), assetReviewTemplateApi.list(projectId)])
-      .then(([docs, items]) => {
+    Promise.all([
+      assetReviewDocumentApi.list(projectId),
+      assetReviewTemplateApi.list(projectId),
+      assetReviewTemplateApi.listDictionaryFields(projectId),
+    ])
+      .then(([docs, items, fields]) => {
         if (alive) {
           setDocuments(docs);
           setTemplates(items);
+          setDictionaryFields(fields);
+          setSelectedTemplateId((current) => current && items.some((item) => item.template_id === current)
+            ? current : items[0]?.template_id);
         }
       })
       .catch(() => { if (alive) message.error("项目资料或模板加载失败"); });
@@ -64,6 +78,47 @@ export default function TemplateManagement() {
       setLoading(false);
     }
   };
+
+  const createDictionaryField = async () => {
+    if (!projectId || !newFieldCode.trim() || !newFieldName.trim()) {
+      message.warning("请填写字段编码和字段名称");
+      return;
+    }
+    setSavingField(true);
+    try {
+      await assetReviewTemplateApi.createDictionaryField(projectId, {
+        field_code: newFieldCode.trim(),
+        field_name: newFieldName.trim(),
+        data_type: "Text",
+        nullable: true,
+        confirmation_status: "pending",
+      });
+      setDictionaryFields(await assetReviewTemplateApi.listDictionaryFields(projectId));
+      setNewFieldCode("");
+      setNewFieldName("");
+      message.success("字段定义已保存为新版本");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "字段保存失败");
+    } finally {
+      setSavingField(false);
+    }
+  };
+
+  const saveMapping = async (placeholderKey: string, fieldCode: string) => {
+    if (!projectId || !selectedTemplateId || !fieldCode) return;
+    try {
+      await assetReviewTemplateApi.updateMapping(projectId, selectedTemplateId, placeholderKey, {
+        field_code: fieldCode,
+        confirmation_status: "pending",
+      });
+      setTemplates(await assetReviewTemplateApi.list(projectId));
+      message.success("变量映射已保存，等待专业确认");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "变量映射保存失败");
+    }
+  };
+
+  const selectedTemplate = templates.find((item) => item.template_id === selectedTemplateId);
 
   const docxOptions = documents.filter((item) => item.document_name.toLowerCase().endsWith(".docx"))
     .map((item) => ({ value: item.document_id, label: item.document_name }));
@@ -125,6 +180,71 @@ export default function TemplateManagement() {
             { title: "版本", dataIndex: "version_no", key: "version_no", render: (value: number) => value ? "V" + value : "—" },
             { title: "状态", dataIndex: "status", key: "status", render: (value: string) => <Tag>{value === "draft" ? "草稿" : value}</Tag> },
           ]} scroll={{ x: 900 }} />
+      </Card>
+      <Card title="字段字典维护" extra={<Tag>{dictionaryFields.length} 个字段</Tag>}>
+        <Paragraph type="secondary">
+          字段编码是机构统一数据标准的稳定标识。新增定义会生成新版本，不覆盖既有版本；字段定义未完成专业确认前保持“待确认”。
+        </Paragraph>
+        <Row gutter={[8, 8]} align="middle">
+          <Col xs={24} md={8}>
+            <Input value={newFieldCode} onChange={(event) => setNewFieldCode(event.target.value)}
+              placeholder="字段编码，例如 GOODWILL_BOOK_BALANCE" maxLength={128} />
+          </Col>
+          <Col xs={24} md={8}>
+            <Input value={newFieldName} onChange={(event) => setNewFieldName(event.target.value)}
+              placeholder="字段中文名称" maxLength={200} />
+          </Col>
+          <Col xs={24} md={8}>
+            <Button type="primary" loading={savingField} onClick={() => void createDictionaryField()}>
+              新增字段定义
+            </Button>
+          </Col>
+        </Row>
+        <Table rowKey="field_record_id" size="small" dataSource={dictionaryFields}
+          pagination={{ pageSize: 6, showSizeChanger: false }}
+          locale={{ emptyText: <Empty description="尚未导入或维护字段字典" /> }}
+          columns={[
+            { title: "字段编码", dataIndex: "field_code", key: "field_code" },
+            { title: "字段名称", dataIndex: "field_name", key: "field_name" },
+            { title: "系统字段名", dataIndex: "system_name", key: "system_name" },
+            { title: "数据类型", dataIndex: "data_type", key: "data_type" },
+            { title: "单位", dataIndex: "unit", key: "unit" },
+            { title: "版本", dataIndex: "version_no", key: "version_no", render: (value: number) => "V" + value },
+            { title: "确认状态", dataIndex: "confirmation_status", key: "confirmation_status",
+              render: (value: string) => <Tag color={value === "confirmed" ? "success" : "warning"}>{value === "confirmed" ? "已确认" : "待确认"}</Tag> },
+          ]} scroll={{ x: 800 }} />
+      </Card>
+      <Card title="模板变量映射维护">
+        <Select showSearch optionFilterProp="label" style={{ width: "100%", maxWidth: 520, marginBottom: 12 }}
+          placeholder="选择需要维护的报告模板" value={selectedTemplateId}
+          onChange={setSelectedTemplateId}
+          options={templates.map((item) => ({ value: item.template_id, label: item.template_name + (item.version_no ? " · V" + item.version_no : "") }))} />
+        {selectedTemplate ? (
+          <Table
+            rowKey="placeholder_key"
+            size="small"
+            dataSource={selectedTemplate.field_mapping?.mappings || []}
+            pagination={{ pageSize: 10, showSizeChanger: false }}
+            columns={[
+              { title: "模板变量", dataIndex: "placeholder_key", key: "placeholder_key" },
+              { title: "当前字段编码", dataIndex: "field_code", key: "field_code" },
+              { title: "映射字段", key: "mapping", render: (_, item) => (
+                <Select showSearch optionFilterProp="label" style={{ minWidth: 260, width: "100%" }}
+                  value={item.field_code}
+                  options={dictionaryFields.map((field) => ({
+                    value: field.field_code,
+                    label: field.field_code + " · " + field.field_name,
+                  }))}
+                  onChange={(value) => void saveMapping(item.placeholder_key, value)} />
+              )},
+              { title: "映射状态", dataIndex: "mapping_status", key: "mapping_status",
+                render: (value: string) => <Tag color={value === "mapped" ? "success" : "warning"}>{value === "mapped" ? "已关联" : "待关联"}</Tag> },
+              { title: "专业确认", dataIndex: "confirmation_status", key: "confirmation_status",
+                render: (value: string) => <Tag color={value === "confirmed" ? "success" : "warning"}>{value === "confirmed" ? "已确认" : "待确认"}</Tag> },
+            ]}
+            scroll={{ x: 900 }}
+          />
+        ) : <Empty description="请选择已导入的报告模板" />}
       </Card>
     </Space>
   );
