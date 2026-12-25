@@ -969,15 +969,18 @@ async def generate_report_draft(
             and str(item["variable_name"]) not in variable_mapping
         )
     ]
-    sections = build_chapter_context(
-        template=template,
-        standard_items=repo.list_standard_package_items(
-            str(package_id), sheet_role="report_section_mapping"
-        ),
-        facts=facts,
-        subject_key=body.subject_key,
-        period_key=body.period_key,
-    )
+    try:
+        sections = build_chapter_context(
+            template=template,
+            standard_items=repo.list_standard_package_items(
+                str(package_id), sheet_role="report_section_mapping"
+            ),
+            facts=facts,
+            subject_key=body.subject_key,
+            period_key=body.period_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
         unresolved = sorted(
             set(
