@@ -52,12 +52,11 @@ def build_chapter_context(
         chapter_name = _column(payload, "章节名称", "chapter_name")
         if not chapter_name:
             continue
+        chapter_code = str(_column(payload, "章节编码", "chapter_code") or "").strip()
         configured.append(
             {
-                "chapter_code": str(
-                    _column(payload, "章节编码", "chapter_code") or f"CH-{len(configured) + 1:03d}"
-                ),
-                "chapter_name": str(chapter_name),
+                "chapter_code": chapter_code or f"CH-{len(configured) + 1:03d}",
+                "chapter_name": str(chapter_name).strip(),
                 "generation_mode": str(_column(payload, "生成方式", "generation_mode") or "manual"),
                 "field_codes": _split_codes(
                     _column(
@@ -70,6 +69,13 @@ def build_chapter_context(
                 ),
             }
         )
+
+    seen_chapter_codes: set[str] = set()
+    for chapter in configured:
+        normalized_code = str(chapter["chapter_code"]).casefold()
+        if normalized_code in seen_chapter_codes:
+            raise ValueError(f"报告章节编码重复：{chapter['chapter_code']}")
+        seen_chapter_codes.add(normalized_code)
 
     if not configured:
         headings = (template.get("structure") or {}).get("headings") or []
