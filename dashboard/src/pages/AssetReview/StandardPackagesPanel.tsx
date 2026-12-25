@@ -6,6 +6,7 @@ import {
   assetReviewApi,
   type AssetReviewStandardItem,
   type AssetReviewStandardPackage,
+  type AssetReviewStandardPackageEvent,
 } from "../../api/modules/assetReview";
 
 function formatPayload(payload: Record<string, unknown>): string {
@@ -19,6 +20,7 @@ export default function StandardPackagesPanel() {
   const [packages, setPackages] = useState<AssetReviewStandardPackage[]>([]);
   const [selected, setSelected] = useState<AssetReviewStandardPackage | null>(null);
   const [items, setItems] = useState<AssetReviewStandardItem[]>([]);
+  const [events, setEvents] = useState<AssetReviewStandardPackageEvent[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -43,9 +45,13 @@ export default function StandardPackagesPanel() {
 
   const loadPackage = useCallback(async (packageId: string) => {
     try {
-      const result = await assetReviewApi.getStandardPackage(packageId);
+      const [result, history] = await Promise.all([
+        assetReviewApi.getStandardPackage(packageId),
+        assetReviewApi.listStandardPackageEvents(packageId),
+      ]);
       setSelected(result.package);
       setItems(result.items);
+      setEvents(history.items);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "机构标准详情加载失败");
     }
@@ -309,6 +315,52 @@ export default function StandardPackagesPanel() {
                   pagination={{ pageSize: 8, showSizeChanger: true }}
                   scroll={{ x: 1050 }}
                 />
+                <Card
+                  size="small"
+                  title="批次生命周期操作记录"
+                  style={{ marginTop: 16 }}
+                >
+                  <Table
+                    rowKey="event_id"
+                    size="small"
+                    pagination={false}
+                    dataSource={events}
+                    columns={[
+                      {
+                        title: "操作",
+                        dataIndex: "event_type",
+                        width: 110,
+                        render: (value: AssetReviewStandardPackageEvent["event_type"]) =>
+                          value === "imported"
+                            ? "导入"
+                            : value === "activated"
+                              ? "启用"
+                              : "归档",
+                      },
+                      {
+                        title: "状态变化",
+                        width: 150,
+                        render: (_, event) =>
+                          `${event.from_status || "—"} → ${event.to_status}`,
+                      },
+                      { title: "操作人 ID", dataIndex: "actor_user_id", width: 100 },
+                      {
+                        title: "时间",
+                        dataIndex: "created_at",
+                        render: (value: number) =>
+                          new Date(value * 1000).toLocaleString(),
+                      },
+                      {
+                        title: "详情",
+                        dataIndex: "payload",
+                        render: (value: Record<string, unknown>) =>
+                          Object.entries(value)
+                            .map(([key, item]) => `${key}: ${String(item)}`)
+                            .join(" · ") || "—",
+                      },
+                    ]}
+                  />
+                </Card>
               </>
             )}
           </Card>
