@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import mimetypes
 import os
 import re
+import zipfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
@@ -54,8 +56,15 @@ def _validate_file(filename: str, content_type: str, data: bytes) -> tuple[str, 
         raise HTTPException(status_code=415, detail="file extension and MIME type do not match")
     if suffix == ".pdf" and not data.startswith(b"%PDF-"):
         raise HTTPException(status_code=415, detail="invalid PDF signature")
-    if suffix in {".docx", ".xlsx"} and not data.startswith(b"PK"):
-        raise HTTPException(status_code=415, detail="invalid Office Open XML signature")
+    if suffix in {".docx", ".xlsx"}:
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                names = set(archive.namelist())
+        except (zipfile.BadZipFile, OSError) as exc:
+            raise HTTPException(status_code=415, detail="invalid Office Open XML container") from exc
+        required = "word/document.xml" if suffix == ".docx" else "xl/workbook.xml"
+        if "[Content_Types].xml" not in names or required not in names:
+            raise HTTPException(status_code=415, detail="Office document contents do not match file extension")
     if suffix == ".xls" and not data.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
         raise HTTPException(status_code=415, detail="invalid XLS signature")
     if suffix == ".csv":
