@@ -160,3 +160,47 @@ def test_duplicate_dictionary_codes_share_the_same_stable_item_key() -> None:
     ]
     assert rows[-2]["item_key"] == rows[-1]["item_key"] == "字段编码=FIELD_DUP"
     assert len(duplicate_warnings) == 1
+
+
+def test_parser_never_trusts_source_confirmation_status(tmp_path=None) -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "评估机构填写", "评估机构填写"],
+        ["标准字段编码（Field Code）", "字段中文名称", "专业确认状态"],
+        ["示例", "示例", "示例"],
+        ["FIELD_A", "评估基准日", "已确认"],
+    ]:
+        dictionary.append(row)
+    output = BytesIO()
+    workbook.save(output)
+
+    result = parse_standard_workbook(output.getvalue(), "institution.xlsx")
+    imported = result["items"][0]
+    assert imported["source_status"] == "已确认"
+    assert imported["review_state"] == "pending"
+
+
+def test_parser_rejects_oversized_worksheet_before_reading_all_rows() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "评估机构填写"],
+        ["标准字段编码（Field Code）", "字段中文名称"],
+        ["示例", "示例"],
+    ]:
+        dictionary.append(row)
+    dictionary.cell(row=20_009, column=1, value="dimension sentinel")
+    output = BytesIO()
+    workbook.save(output)
+
+    with pytest.raises(ValueError, match="数据行超过限制"):
+        parse_standard_workbook(output.getvalue(), "institution.xlsx")
