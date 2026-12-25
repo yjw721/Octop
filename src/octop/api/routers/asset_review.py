@@ -737,9 +737,19 @@ async def get_report_template(
         if active
         else []
     )
+    try:
+        import_profile = WorkbookImportProfile.from_mapping(
+            getattr(getattr(server.services, "config", None), "asset_review_workbook", None)
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=500, detail="institution workbook import profile is invalid"
+        ) from exc
     suggestions = suggest_variable_mappings(
         [item["variable_name"] for item in template["variables"]],
         [item for item in dictionary_items if item["review_state"] == "confirmed"],
+        field_code_columns=import_profile.field_code_columns,
+        field_name_columns=import_profile.field_name_columns,
     )
     return {"template": template, "mapping_suggestions": suggestions}
 
