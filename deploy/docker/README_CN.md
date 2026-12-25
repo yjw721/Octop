@@ -69,6 +69,7 @@ bash deploy/docker/docker_build.sh
 | `OCTOP_ADMIN_USERNAME` | `admin` | 首次管理员用户名 |
 | `OCTOP_DATABASE_URL` | — | PostgreSQL DSN（或其他 `OCTOP_DATABASE_*`，见 [configuration.md](../docs/configuration.md)） |
 | `OCTOP_DATABASE_DRIVER` | — | 通过环境变量覆盖时：`sqlite` \| `postgresql` |
+| `OCTOP_ASSET_REVIEW_STORAGE_DIR` | `/data/.octop/asset-review/documents` | 资产评估项目原始资料与解析文本的持久化目录；自定义路径必须挂载持久卷。多实例部署必须配置所有实例可读写的共享存储。 |
 | `OPENAI_API_KEY` | — | OpenAI 兼容 API Key |
 | `DASHSCOPE_API_KEY` | — | 阿里云通义千问 API Key |
 
