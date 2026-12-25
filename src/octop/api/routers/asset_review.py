@@ -1333,7 +1333,7 @@ async def list_report_section_drafts(
     report = repo.get_report(report_id)
     if report is None:
         raise HTTPException(status_code=404, detail="report not found")
-    _project_or_404(repo, str(report["project_id"]), user)
+    _report_or_404(repo, report_id, user)
     if not any(item.get("section_code") == section_code for item in report.get("sections", [])):
         raise HTTPException(status_code=404, detail="report section not found")
     return {"items": repo.list_chapter_drafts(report_id, section_code)}
@@ -1429,7 +1429,7 @@ async def list_chapter_draft_events(
     report = repo.get_report(str(draft["report_id"]))
     if report is None:
         raise HTTPException(status_code=404, detail="report not found")
-    _project_or_404(repo, str(report["project_id"]), user)
+    _report_or_404(repo, str(report["report_id"]), user)
     return {"items": repo.list_chapter_draft_events(draft_id)}
 
 
