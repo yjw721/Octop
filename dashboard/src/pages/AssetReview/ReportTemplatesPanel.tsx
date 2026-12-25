@@ -47,6 +47,18 @@ type MappingForm = {
   comment?: string;
 };
 
+function formatVariableLocation(location: Record<string, unknown>): string {
+  const parts = [
+    location.part ? String(location.part) : "",
+    location.section ? `第 ${location.section} 节` : "",
+    location.table ? `表格 ${location.table}` : "",
+    location.row ? `行 ${location.row}` : "",
+    location.cell ? `单元格 ${location.cell}` : "",
+    location.paragraph ? `段落 ${location.paragraph}` : "",
+  ].filter(Boolean);
+  return parts.join(" / ") || "未提供定位信息";
+}
+
 export default function ReportTemplatesPanel({ projectId, businessType, documents }: Props) {
   const [templates, setTemplates] = useState<AssetReviewReportTemplate[]>([]);
   const [detail, setDetail] = useState<AssetReviewReportTemplate | null>(null);
@@ -463,6 +475,21 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
         confirmLoading={saving}
         destroyOnClose
       >
+        {activeVariable?.locations?.length ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message={`模板原文位置（共 ${activeVariable.locations.length} 处，最多展示 10 处）`}
+            description={
+              <Space wrap>
+                {activeVariable.locations.slice(0, 10).map((location, index) => (
+                  <Tag key={index}>{formatVariableLocation(location)}</Tag>
+                ))}
+              </Space>
+            }
+          />
+        ) : null}
         <Form form={mappingForm} layout="vertical" onFinish={saveMapping}>
           <Form.Item name="mapping_status" label="处理方式" rules={[{ required: true }]}>
             <Select options={[
