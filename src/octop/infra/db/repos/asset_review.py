@@ -765,9 +765,6 @@ class AssetReviewRepo:
                 "WHERE i.package_id = p.package_id AND i.sheet_name = '02_数据字典' "
                 "AND i.review_state = 'confirmed') AS confirmed_dictionary_count, "
                 "(SELECT COUNT(*) FROM asset_review_standard_items i "
-                "WHERE i.package_id = p.package_id AND i.sheet_name = '02_数据字典' "
-                "AND i.review_state = 'confirmed') AS confirmed_dictionary_count, "
-                "(SELECT COUNT(*) FROM asset_review_standard_items i "
                 "WHERE i.package_id = p.package_id AND i.review_state = 'pending') "
                 "AS pending_count "
                 "FROM asset_review_standard_packages p WHERE p.package_id = ?",
