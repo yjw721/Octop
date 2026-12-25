@@ -1,4 +1,4 @@
-import { request } from "../request";
+import { request, requestBlob } from "../request";
 
 export type AssetReviewProjectStatus = "draft" | "in_progress" | "completed" | "archived";
 
@@ -98,6 +98,8 @@ export const assetReviewDocumentApi = {
       "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/documents/" + encodeURIComponent(documentId),
       { method: "DELETE" },
     ),
+  download: (projectId: string, documentId: string) =>
+    requestBlob("/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/documents/" + encodeURIComponent(documentId) + "/download"),
   readText: (projectId: string, documentId: string) =>
     request<{ document_id: string; text: string }>(
       "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/documents/" + encodeURIComponent(documentId) + "/text",
