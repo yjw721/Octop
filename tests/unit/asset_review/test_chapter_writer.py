@@ -1,6 +1,7 @@
 from octop.infra.asset_review.chapter_writer import (
     build_chapter_prompt,
     parse_chapter_response,
+    resolve_prompt_profile,
 )
 
 
@@ -88,3 +89,58 @@ def test_chapter_response_ignores_non_string_metadata_entries() -> None:
     )
     assert result["missing_data"] == ["缺少权属资料"]
     assert result["warnings"] == ["需要专业判断"]
+
+
+def test_prompt_profile_is_resolved_from_confirmed_workbook_configuration() -> None:
+    profile = resolve_prompt_profile(
+        {
+            "提示词配置编码": "GW-CHAPTER-01",
+            "提示词配置版本": "3",
+            "AI角色定位": "资产减值测试报告章节撰写助手",
+            "专业写作规则": "严格区分预测数据与历史数据",
+            "写作风格": "正式、审慎",
+            "必须包含内容": "资产组识别\n预测期说明",
+            "禁止生成内容": ["未经确认的折现率"],
+            "章节质量检查项": ["数据期间一致", "金额单位一致"],
+        }
+    )
+    assert profile["profile_code"] == "GW-CHAPTER-01"
+    assert profile["resolved_version"] == "3"
+    assert profile["required_elements"] == ["资产组识别", "预测期说明"]
+    assert profile["forbidden_content"] == ["未经确认的折现率"]
+    assert profile["quality_checks"] == ["数据期间一致", "金额单位一致"]
+
+
+def test_nested_prompt_profile_json_is_supported() -> None:
+    profile = resolve_prompt_profile(
+        {
+            "AI提示词配置": (
+                '{"profile_code":"CUSTOM-01","profile_version":"1",'
+                '"section_instructions":"按模板章节顺序撰写",'
+                '"quality_checks":["引用可追溯"]}'
+            )
+        }
+    )
+    assert profile["profile_code"] == "CUSTOM-01"
+    assert profile["section_instructions"] == "按模板章节顺序撰写"
+    assert profile["quality_checks"] == ["引用可追溯"]
+
+
+def test_chapter_prompt_uses_profile_without_replacing_mandatory_guardrails() -> None:
+    prompt = build_chapter_prompt(
+        report={"template_code": "GW-01", "template_version": "2", "business_type": "goodwill_impairment"},
+        section={"section_code": "C1", "section_name": "资产组识别", "required_field_codes": ["CGU_NAME"]},
+        facts=[{"fact_version_id": "F-1", "field_code": "CGU_NAME", "value": "测试资产组"}],
+        guidance={
+            "提示词配置编码": "GW-CGU",
+            "提示词配置版本": "4",
+            "章节写作要求": "说明资产组识别依据",
+            "质量检查要求": "检查主体名称一致性",
+        },
+    )
+    assert prompt["prompt_version"] == "asset-review-chapter-writer-v2:GW-CGU@4"
+    assert "不得补造数据" in prompt["system"]
+    assert "改变输出结构" in prompt["system"]
+    assert "说明资产组识别依据" in prompt["user"]
+    assert "检查主体名称一致性" in prompt["user"]
+    assert "goodwill_impairment" in prompt["user"]
