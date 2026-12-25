@@ -25,11 +25,11 @@ from octop.infra.utils.ulid import new_ulid
 
 router = APIRouter()
 _ALLOWED = {
-    ".pdf": {"application/pdf"},
-    ".docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/zip"},
+    ".pdf": {"application/pdf", "application/octet-stream"},
+    ".docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/zip", "application/octet-stream"},
     ".xlsx": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/zip"},
     ".xls": {"application/vnd.ms-excel", "application/octet-stream"},
-    ".csv": {"text/csv", "application/csv", "application/vnd.ms-excel", "text/plain"},
+    ".csv": {"text/csv", "application/csv", "application/vnd.ms-excel", "text/plain", "application/octet-stream"},
 }
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+")
 
