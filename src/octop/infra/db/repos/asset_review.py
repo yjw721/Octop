@@ -1107,7 +1107,7 @@ class AssetReviewRepo:
                 "JOIN asset_review_report_templates t ON t.template_id = r.template_id "
                 "JOIN asset_review_projects p ON p.project_id = r.project_id "
                 "WHERE r.reviewer_user_id = ? "
-                "AND r.workflow_status IN ('submitted', 'in_review', 'rectification', 'approved') "
+                "AND r.workflow_status IN ('submitted', 'in_review') "
                 "ORDER BY r.submitted_at DESC, r.created_at DESC",
                 (reviewer_user_id,),
             ).fetchall()
