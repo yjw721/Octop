@@ -7,6 +7,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_ar_templates_project_code
 CREATE TABLE IF NOT EXISTS ar_data_dictionary_fields (
     id BIGSERIAL PRIMARY KEY,
     field_record_id TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL REFERENCES ar_projects(project_id) ON DELETE CASCADE,
     field_code TEXT NOT NULL,
     version_no INTEGER NOT NULL DEFAULT 1,
     field_name TEXT NOT NULL,
@@ -29,10 +30,10 @@ CREATE TABLE IF NOT EXISTS ar_data_dictionary_fields (
     source_row INTEGER,
     created_by_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
     created_at BIGINT NOT NULL,
-    UNIQUE(field_code, version_no)
+    UNIQUE(project_id, field_code, version_no)
 );
 CREATE INDEX IF NOT EXISTS idx_ar_dictionary_code_version
-    ON ar_data_dictionary_fields(field_code, version_no DESC);
+    ON ar_data_dictionary_fields(project_id, field_code, version_no DESC);
 CREATE INDEX IF NOT EXISTS idx_ar_dictionary_confirmation
     ON ar_data_dictionary_fields(confirmation_status, data_domain);
 CREATE TABLE IF NOT EXISTS ar_template_field_mappings (
