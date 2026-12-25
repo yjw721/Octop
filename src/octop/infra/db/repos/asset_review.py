@@ -53,9 +53,7 @@ class AssetReviewRepo:
             raise RuntimeError("asset review project insert failed")
         return row
 
-    def list_projects(
-        self, *, user_id: int, is_admin: bool = False
-    ) -> list[dict[str, Any]]:
+    def list_projects(self, *, user_id: int, is_admin: bool = False) -> list[dict[str, Any]]:
         sql = "SELECT * FROM asset_review_projects"
         params: tuple[Any, ...] = ()
         if not is_admin:
@@ -99,9 +97,7 @@ class AssetReviewRepo:
         ts = now_ts()
         with self._db.transaction() as conn:
             if source_document_id is not None:
-                source_sql = (
-                    "SELECT project_id FROM asset_review_documents WHERE document_id = ?"
-                )
+                source_sql = "SELECT project_id FROM asset_review_documents WHERE document_id = ?"
                 if self._db.dialect == "postgresql":
                     source_sql += " FOR KEY SHARE"
                 source = conn.execute(source_sql, (source_document_id,)).fetchone()
@@ -272,8 +268,7 @@ class AssetReviewRepo:
                 return None
             payload = dict(row)
             referenced = conn.execute(
-                "SELECT 1 FROM asset_review_fact_versions "
-                "WHERE source_document_id = ? LIMIT 1",
+                "SELECT 1 FROM asset_review_fact_versions WHERE source_document_id = ? LIMIT 1",
                 (document_id,),
             ).fetchone()
             if referenced is not None:
@@ -311,9 +306,7 @@ class AssetReviewRepo:
             )
             if self._db.dialect == "postgresql":
                 latest_sql += " FOR UPDATE"
-            latest = conn.execute(
-                latest_sql, (fact["project_id"], fact["fact_key"])
-            ).fetchone()
+            latest = conn.execute(latest_sql, (fact["project_id"], fact["fact_key"])).fetchone()
             if latest is None or int(fact["version"]) != int(latest["version"]):
                 raise ValueError("only the current fact version can be reviewed")
 

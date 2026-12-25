@@ -22,9 +22,7 @@ def test_document_storage_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert read_source(document_id) == b"private source"
 
     write_extracted(document_id, [{"text": "项目名称", "locator": {"page": 1}}])
-    assert read_extracted(document_id) == [
-        {"text": "项目名称", "locator": {"page": 1}}
-    ]
+    assert read_extracted(document_id) == [{"text": "项目名称", "locator": {"page": 1}}]
     delete_document_files(document_id)
     assert not (tmp_path / "private" / document_id).exists()
 

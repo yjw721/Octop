@@ -63,9 +63,7 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
         blocks: list[SourceBlock] = []
         for worksheet in workbook.worksheets:
             for row in worksheet.iter_rows():
-                values = [
-                    str(cell.value).strip() for cell in row if cell.value is not None
-                ]
+                values = [str(cell.value).strip() for cell in row if cell.value is not None]
                 if values:
                     blocks.append(
                         SourceBlock(
@@ -129,11 +127,7 @@ def propose_field_matches(
         ]
         aliases.extend(field.get("aliases") or [])
         normalized_aliases = sorted(
-            {
-                str(alias).strip()
-                for alias in aliases
-                if alias and len(str(alias).strip()) >= 2
-            },
+            {str(alias).strip() for alias in aliases if alias and len(str(alias).strip()) >= 2},
             key=len,
             reverse=True,
         )
@@ -195,8 +189,7 @@ def detect_fact_conflicts(
                     "subject_key": subject_key,
                     "period_key": period_key,
                     "values": [
-                        {"canonical_value": key, "facts": rows}
-                        for key, rows in values.items()
+                        {"canonical_value": key, "facts": rows} for key, rows in values.items()
                     ],
                     "status": "requires_professional_resolution",
                 }
@@ -215,10 +208,7 @@ def assemble_report_context(
         dict(fact)
         for fact in facts
         if fact.get("is_current", True)
-        and (
-            not require_confirmed
-            or fact.get("review_status", fact.get("status")) == "confirmed"
-        )
+        and (not require_confirmed or fact.get("review_status", fact.get("status")) == "confirmed")
     ]
     index: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for fact in usable:
@@ -233,9 +223,7 @@ def assemble_report_context(
                 "chapter_name": chapter.get("chapter_name"),
                 "generation_mode": chapter.get("generation_mode", "template"),
                 "fields": {str(code): index.get(str(code), []) for code in codes},
-                "missing_field_codes": [
-                    code for code in codes if not index.get(str(code))
-                ],
+                "missing_field_codes": [code for code in codes if not index.get(str(code))],
             }
         )
 
@@ -346,9 +334,5 @@ def unresolved_docx_variables(
         scan(section.header)
         scan(section.footer)
     return sorted(
-        {
-            name.strip()
-            for name in found
-            if variable_mapping.get(name.strip()) not in field_values
-        }
+        {name.strip() for name in found if variable_mapping.get(name.strip()) not in field_values}
     )

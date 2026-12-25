@@ -27,8 +27,7 @@ def owner_id(db: SqlitePool) -> int:
 def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     with db.connect() as conn:
         tables = {
-            row["name"]
-            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
         version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
     assert {
