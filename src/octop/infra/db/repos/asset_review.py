@@ -1097,6 +1097,22 @@ class AssetReviewRepo:
         result["generation_summary"] = json.loads(result.pop("generation_summary_json") or "{}")
         return result
 
+    def list_reports_for_reviewer(self, reviewer_user_id: int) -> list[dict[str, Any]]:
+        """Return only reports explicitly assigned to this independent reviewer."""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT r.*, t.name AS template_name, t.template_code, "
+                "p.name AS project_name, p.project_type "
+                "FROM asset_review_reports r "
+                "JOIN asset_review_report_templates t ON t.template_id = r.template_id "
+                "JOIN asset_review_projects p ON p.project_id = r.project_id "
+                "WHERE r.reviewer_user_id = ? "
+                "AND r.workflow_status IN ('submitted', 'in_review', 'rectification', 'approved') "
+                "ORDER BY r.submitted_at DESC, r.created_at DESC",
+                (reviewer_user_id,),
+            ).fetchall()
+        return [self._decode_report(row) or {} for row in rows]
+
     def list_reports(self, project_id: str) -> list[dict[str, Any]]:
         with self._db.connect() as conn:
             rows = conn.execute(
