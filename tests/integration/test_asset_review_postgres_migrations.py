@@ -33,12 +33,33 @@ def test_asset_review_postgres_migrations_033_through_042() -> None:
             ]
             assert [version for version, _ in migrations] == list(range(33, 43))
 
-            for _, path in migrations:
+            for version_number, path in migrations:
+                if version_number == 41:
+                    conn.execute(
+                        "INSERT INTO asset_review_standard_packages "
+                        "(package_id, owner_user_id, name, source_filename, source_sha256, "
+                        "source_storage_key, created_by, created_at) "
+                        "VALUES ('legacy-package', 1, 'legacy', 'legacy.xlsx', %s, 'legacy', 1, 1)",
+                        ("b" * 64,),
+                    )
+                    conn.execute(
+                        "INSERT INTO asset_review_standard_items "
+                        "(item_id, package_id, sheet_name, row_number, item_key, "
+                        "payload_json, review_state, created_at) "
+                        "VALUES ('legacy-item', 'legacy-package', '02_数据字典', 5, "
+                        "'legacy-field', %s, 'confirmed', 1)",
+                        ('{"标准字段编码（Field Code）":"PG_LEGACY"}',),
+                    )
                 with conn.transaction():
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
             assert version == 42
+            legacy = conn.execute(
+                "SELECT sheet_role, canonical_field_code FROM asset_review_standard_items "
+                "WHERE item_id = 'legacy-item'"
+            ).fetchone()
+            assert legacy == ("dictionary", "PG_LEGACY")
 
             delete_rule = conn.execute(
                 "SELECT confdeltype FROM pg_constraint "
