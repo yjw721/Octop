@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import math
-from dataclasses import dataclass, field
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from io import BytesIO
 from typing import Any
 
 from openpyxl import load_workbook
+
 
 @dataclass(frozen=True)
 class WorkbookImportProfile:
@@ -137,10 +138,6 @@ def _json_value(value: Any) -> Any:
 
 def _text(value: Any) -> str:
     return "" if value is None else str(value).strip()
-
-
-def _is_meta_sheet(title: str) -> bool:
-    return any(token in title for token in _META_SHEET_TOKENS)
 
 
 def _header_row_index(
@@ -386,7 +383,7 @@ def parse_standard_workbook(
                 next(
                     (
                         item["payload"].get(column)
-                        for column in mapping_target_columns
+                        for column in import_profile.mapping_target_columns
                         if _text(item["payload"].get(column))
                     ),
                     "",
