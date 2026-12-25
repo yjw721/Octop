@@ -26,6 +26,9 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
   const [reportDetails, setReportDetails] = useState<Record<string, AssetReviewReport>>({});
   const [workflowEvents, setWorkflowEvents] = useState<Record<string, AssetReviewReportWorkflowEvent[]>>({});
   const [reportIssues, setReportIssues] = useState<Record<string, AssetReviewReportIssue[]>>({});
+  const [reviewerInputs, setReviewerInputs] = useState<Record<string, string>>({});
+  const [workflowComments, setWorkflowComments] = useState<Record<string, string>>({});
+  const [transitioningReport, setTransitioningReport] = useState<string>();
   const [chapterDrafts, setChapterDrafts] = useState<Record<string, AssetReviewChapterDraft[]>>({});
   const [generatingChapter, setGeneratingChapter] = useState<string>();
   const [editingDraft, setEditingDraft] = useState<AssetReviewChapterDraft>();
@@ -283,6 +286,135 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                     <Typography.Text type="secondary">审核人用户 ID：{detail.reviewer_user_id}</Typography.Text>
                   ) : null}
                   <Typography.Text type="secondary">整改事项：{issues.length}</Typography.Text>
+                </Space>
+                <Space wrap style={{ marginBottom: 10 }}>
+                  {canEditReport ? (
+                    <>
+                      <Input
+                        size="small"
+                        style={{ width: 150 }}
+                        placeholder="审核人用户 ID"
+                        value={reviewerInputs[row.report_id] ?? ""}
+                        onChange={(event) => setReviewerInputs((current) => ({
+                          ...current, [row.report_id]: event.target.value,
+                        }))}
+                      />
+                      <Button
+                        size="small"
+                        type="primary"
+                        loading={transitioningReport === row.report_id}
+                        disabled={!/^\\d+$/.test(reviewerInputs[row.report_id] ?? "")}
+                        onClick={() => {
+                          void (async () => {
+                            setTransitioningReport(row.report_id);
+                            try {
+                              await assetReviewApi.submitReportForReview(
+                                row.report_id,
+                                Number(reviewerInputs[row.report_id]),
+                                workflowComments[row.report_id] ?? "",
+                              );
+                              message.success("报告已提交独立审核");
+                              await loadReportDetails(row);
+                              await load();
+                            } catch (error) {
+                              message.error(error instanceof Error ? error.message : "报告提交失败");
+                            } finally {
+                              setTransitioningReport(undefined);
+                            }
+                          })();
+                        }}
+                      >
+                        提交独立审核
+                      </Button>
+                    </>
+                  ) : null}
+                  {["submitted", "in_review"].includes(detail.workflow_status) ? (
+                    <>
+                      <Input
+                        size="small"
+                        style={{ width: 300 }}
+                        placeholder="审核意见；退回整改时必填"
+                        value={workflowComments[row.report_id] ?? ""}
+                        onChange={(event) => setWorkflowComments((current) => ({
+                          ...current, [row.report_id]: event.target.value,
+                        }))}
+                      />
+                      <Button
+                        size="small"
+                        danger
+                        loading={transitioningReport === row.report_id}
+                        onClick={() => {
+                          void (async () => {
+                            setTransitioningReport(row.report_id);
+                            try {
+                              await assetReviewApi.reviewReportSubmission(
+                                row.report_id, "request_changes", workflowComments[row.report_id] ?? "",
+                              );
+                              message.success("已退回报告并要求整改");
+                              await loadReportDetails(row);
+                              await load();
+                            } catch (error) {
+                              message.error(error instanceof Error ? error.message : "退回整改失败");
+                            } finally {
+                              setTransitioningReport(undefined);
+                            }
+                          })();
+                        }}
+                      >
+                        退回整改
+                      </Button>
+                      <Button
+                        size="small"
+                        type="primary"
+                        loading={transitioningReport === row.report_id}
+                        onClick={() => {
+                          void (async () => {
+                            setTransitioningReport(row.report_id);
+                            try {
+                              await assetReviewApi.reviewReportSubmission(
+                                row.report_id, "approve", workflowComments[row.report_id] ?? "",
+                              );
+                              message.success("独立审核通过");
+                              await loadReportDetails(row);
+                              await load();
+                            } catch (error) {
+                              message.error(error instanceof Error ? error.message : "审核通过失败");
+                            } finally {
+                              setTransitioningReport(undefined);
+                            }
+                          })();
+                        }}
+                      >
+                        审核通过
+                      </Button>
+                    </>
+                  ) : null}
+                  {detail.workflow_status === "approved" ? (
+                    <Button
+                      size="small"
+                      type="primary"
+                      loading={transitioningReport === row.report_id}
+                      onClick={() => {
+                        void (async () => {
+                          setTransitioningReport(row.report_id);
+                          try {
+                            await assetReviewApi.finalizeReport(
+                              row.report_id, workflowComments[row.report_id] ?? "",
+                            );
+                            message.success("报告已定稿");
+                            await loadReportDetails(row);
+                            await load();
+                          } catch (error) {
+                            message.error(error instanceof Error ? error.message : "报告定稿失败");
+                          } finally {
+                            setTransitioningReport(undefined);
+                          }
+                        })();
+                      }}
+                    >
+                      定稿出具
+                    </Button>
+                  ) : null}
                 </Space>
                 {issues.length ? (
                   <Space direction="vertical" size={8} style={{ width: "100%" }}>
