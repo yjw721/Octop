@@ -1,9 +1,8 @@
 name: Asset Review one-time formatter
 
 on:
-  pull_request:
-    types: [synchronize]
-    branches: [main]
+  push:
+    branches: [asset-review/v1.0.3]
     paths:
       - "src/octop/api/routers/asset_review.py"
       - "src/octop/infra/db/repos/asset_review.py"
