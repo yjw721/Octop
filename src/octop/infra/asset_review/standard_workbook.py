@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -63,6 +64,12 @@ class WorkbookImportProfile:
         "字段英文名称",
         "系统变量名",
         "English Name",
+    )
+    chapter_field_code_columns: tuple[str, ...] = (
+        "所需统一字段编码",
+        "字段编码",
+        "field_codes",
+        "required_field_codes",
     )
     status_column_priority: tuple[str, ...] = (
         "专业确认状态",
@@ -167,6 +174,9 @@ class WorkbookImportProfile:
                 "mapping_target_columns", defaults.mapping_target_columns
             ),
             field_name_columns=strings("field_name_columns", defaults.field_name_columns),
+            chapter_field_code_columns=strings(
+                "chapter_field_code_columns", defaults.chapter_field_code_columns
+            ),
             status_column_priority=strings(
                 "status_column_priority", defaults.status_column_priority
             ),
@@ -472,6 +482,35 @@ def parse_standard_workbook(
                         "message": f"目标字段编码 {target} 未在字典角色工作表中找到",
                     }
                 )
+        for item in items:
+            if item.get("sheet_role") != "report_section_mapping":
+                continue
+            payload = item.get("payload") or {}
+            if not isinstance(payload, dict):
+                continue
+            raw_codes = next(
+                (
+                    payload.get(column)
+                    for column in import_profile.chapter_field_code_columns
+                    if payload.get(column) not in (None, "")
+                ),
+                "",
+            )
+            referenced_codes = [
+                code.strip()
+                for code in re.split(r"[,，;；、\\n]+", str(raw_codes))
+                if code.strip()
+            ]
+            for field_code in referenced_codes:
+                if field_code not in dictionary:
+                    warnings.append(
+                        {
+                            "sheet_name": item["sheet_name"],
+                            "row_number": item["row_number"],
+                            "code": "unknown_dictionary_reference",
+                            "message": f"报告章节引用字段编码 {field_code} 未在字典角色工作表中找到",
+                        }
+                    )
 
         counts = Counter(item["sheet_name"] for item in items)
         summary = {
