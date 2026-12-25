@@ -111,6 +111,33 @@ export default function TemplateManagement() {
     }
   };
 
+  const confirmDictionaryField = async (field: AssetReviewDictionaryField) => {
+    if (!projectId || field.confirmation_status === "confirmed") return;
+    setSavingField(true);
+    try {
+      await assetReviewTemplateApi.createDictionaryField(projectId, {
+        field_code: field.field_code,
+        field_name: field.field_name,
+        system_name: field.system_name,
+        business_definition: field.business_definition,
+        data_domain: field.data_domain,
+        data_type: field.data_type,
+        unit: field.unit,
+        currency: field.currency,
+        precision_scale: field.precision_scale,
+        nullable: field.nullable,
+        sensitivity_level: field.sensitivity_level,
+        confirmation_status: "confirmed",
+      });
+      setDictionaryFields(await assetReviewTemplateApi.listDictionaryFields(projectId));
+      message.success("已创建专业确认版本，历史字段版本保留");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "字段确认失败");
+    } finally {
+      setSavingField(false);
+    }
+  };
+
   const saveMapping = async (
     placeholderKey: string, fieldCode: string, confirmationStatus: "pending" | "confirmed" = "pending",
   ) => {
@@ -282,6 +309,10 @@ export default function TemplateManagement() {
             { title: "版本", dataIndex: "version_no", key: "version_no", render: (value: number) => "V" + value },
             { title: "确认状态", dataIndex: "confirmation_status", key: "confirmation_status",
               render: (value: string) => <Tag color={value === "confirmed" ? "success" : "warning"}>{value === "confirmed" ? "已确认" : "待确认"}</Tag> },
+            { title: "操作", key: "action", render: (_, field) => (
+              <Button size="small" disabled={field.confirmation_status === "confirmed"} loading={savingField}
+                onClick={() => void confirmDictionaryField(field)}>专业确认</Button>
+            ) },
           ]} scroll={{ x: 800 }} />
       </Card>
       <Card title="模板变量映射维护">
