@@ -859,6 +859,14 @@ class AssetReviewRepo:
             package = conn.execute(package_sql, (package_id,)).fetchone()
             if package is None:
                 return None
+            if self._db.dialect == "postgresql":
+                # Serialize activations across different packages owned by the
+                # same institution; locking only the target package permits two
+                # concurrent activations to leave two active packages.
+                conn.execute(
+                    "SELECT id FROM users WHERE id = ? FOR UPDATE",
+                    (package["owner_user_id"],),
+                ).fetchone()
             if package["status"] != "draft":
                 raise ValueError("only draft standard packages can be activated")
             dictionary_rows = conn.execute(
