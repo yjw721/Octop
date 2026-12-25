@@ -49,8 +49,8 @@ class WorkbookImportProfile:
 
     @classmethod
     def from_mapping(
-        cls, raw: dict[str, Any] | "WorkbookImportProfile" | None
-    ) -> "WorkbookImportProfile":
+        cls, raw: dict[str, Any] | WorkbookImportProfile | None
+    ) -> WorkbookImportProfile:
         if raw is None:
             return cls()
         if isinstance(raw, cls):
