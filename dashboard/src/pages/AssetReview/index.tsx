@@ -66,6 +66,12 @@ export default function AssetReviewPage() {
   const [reviewDetails, setReviewDetails] = useState<AssetReviewReport | null>(null);
   const [reviewDetailIssues, setReviewDetailIssues] = useState<AssetReviewReportIssue[]>([]);
   const [reviewDetailOpen, setReviewDetailOpen] = useState(false);
+  const [reviewIssueModalOpen, setReviewIssueModalOpen] = useState(false);
+  const [reviewIssueTitle, setReviewIssueTitle] = useState("");
+  const [reviewIssueDescription, setReviewIssueDescription] = useState("");
+  const [reviewIssueSeverity, setReviewIssueSeverity] = useState<"low" | "major" | "critical">("major");
+  const [reviewIssueSectionCode, setReviewIssueSectionCode] = useState<string>();
+  const [reviewIssueSaving, setReviewIssueSaving] = useState(false);
   const [reviewActionLoading, setReviewActionLoading] = useState<string>();
   const [selected, setSelected] = useState<AssetReviewProject | null>(null);
   const [facts, setFacts] = useState<AssetReviewFact[]>([]);
@@ -105,6 +111,35 @@ export default function AssetReviewPage() {
       setReviewDetailOpen(true);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "报告审核详情加载失败");
+    }
+  };
+
+  const createReviewerIssue = async () => {
+    if (!reviewDetails) return;
+    if (!reviewIssueTitle.trim() || !reviewIssueDescription.trim()) {
+      message.warning("请填写问题标题和问题描述。");
+      return;
+    }
+    setReviewIssueSaving(true);
+    try {
+      await assetReviewApi.createReportIssue(reviewDetails.report_id, {
+        title: reviewIssueTitle.trim(),
+        description: reviewIssueDescription.trim(),
+        severity: reviewIssueSeverity,
+        ...(reviewIssueSectionCode ? { section_code: reviewIssueSectionCode } : {}),
+      });
+      const result = await assetReviewApi.listReportIssues(reviewDetails.report_id);
+      setReviewDetailIssues(result.items);
+      setReviewIssueModalOpen(false);
+      setReviewIssueTitle("");
+      setReviewIssueDescription("");
+      setReviewIssueSeverity("major");
+      setReviewIssueSectionCode(undefined);
+      message.success("审核问题已登记");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "登记审核问题失败");
+    } finally {
+      setReviewIssueSaving(false);
     }
   };
 
@@ -659,7 +694,10 @@ export default function AssetReviewPage() {
                 ) : null}
               </Card>
             ))}
-            <Typography.Title level={5}>报告级审核问题</Typography.Title>
+            <Space style={{ width: "100%", justifyContent: "space-between" }}>
+              <Typography.Title level={5} style={{ margin: 0 }}>报告级审核问题</Typography.Title>
+              <Button size="small" onClick={() => setReviewIssueModalOpen(true)}>登记问题</Button>
+            </Space>
             {reviewDetailIssues.length ? reviewDetailIssues.map((issue) => (
               <Card key={issue.issue_id} size="small" title={issue.title}>
                 <Space wrap>
@@ -673,6 +711,52 @@ export default function AssetReviewPage() {
             )) : <Typography.Text type="secondary">没有报告级审核问题。</Typography.Text>}
           </Space>
         ) : null}
+      </Modal>
+      <Modal
+        title="登记报告审核问题"
+        open={reviewIssueModalOpen}
+        onCancel={() => setReviewIssueModalOpen(false)}
+        onOk={() => void createReviewerIssue()}
+        confirmLoading={reviewIssueSaving}
+        okText="登记问题"
+        cancelText="取消"
+      >
+        <Space direction="vertical" style={{ width: "100%" }} size={10}>
+          <Input
+            placeholder="问题标题"
+            value={reviewIssueTitle}
+            onChange={(event) => setReviewIssueTitle(event.target.value)}
+            maxLength={300}
+          />
+          <Input.TextArea
+            placeholder="问题描述及整改要求"
+            value={reviewIssueDescription}
+            onChange={(event) => setReviewIssueDescription(event.target.value)}
+            maxLength={10000}
+            autoSize={{ minRows: 3, maxRows: 8 }}
+          />
+          <Select
+            style={{ width: "100%" }}
+            value={reviewIssueSeverity}
+            onChange={setReviewIssueSeverity}
+            options={[
+              { value: "low", label: "提示" },
+              { value: "major", label: "一般问题" },
+              { value: "critical", label: "重大问题" },
+            ]}
+          />
+          <Select
+            allowClear
+            style={{ width: "100%" }}
+            placeholder="关联章节（可选）"
+            value={reviewIssueSectionCode}
+            onChange={setReviewIssueSectionCode}
+            options={(reviewDetails?.sections ?? []).map((section) => ({
+              value: section.section_code,
+              label: section.ordinal + ". " + section.section_name,
+            }))}
+          />
+        </Space>
       </Modal>
       <Modal
         title="新建评估项目"
