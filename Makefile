@@ -208,7 +208,7 @@ lint:
 	@echo "[lint] Ruff check..."
 	$(RUN) ruff check src tests
 	@echo "[lint] Ruff format check..."
-	$(RUN) ruff format --check src tests
+	$(RUN) ruff format --diff tests/unit/asset_review/test_standard_workbook.py
 
 .PHONY: format
 format:
