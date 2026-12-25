@@ -72,6 +72,7 @@ export default function AssetReviewPage() {
   const [reviewIssueSeverity, setReviewIssueSeverity] = useState<"low" | "major" | "critical">("major");
   const [reviewIssueSectionCode, setReviewIssueSectionCode] = useState<string>();
   const [reviewIssueSaving, setReviewIssueSaving] = useState(false);
+  const [reviewIssueResolutionComments, setReviewIssueResolutionComments] = useState<Record<string, string>>({});
   const [reviewActionLoading, setReviewActionLoading] = useState<string>();
   const [selected, setSelected] = useState<AssetReviewProject | null>(null);
   const [facts, setFacts] = useState<AssetReviewFact[]>([]);
@@ -111,6 +112,31 @@ export default function AssetReviewPage() {
       setReviewDetailOpen(true);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "报告审核详情加载失败");
+    }
+  };
+
+  const resolveReviewerIssue = async (issue: AssetReviewReportIssue) => {
+    const comment = reviewIssueResolutionComments[issue.issue_id] ?? "";
+    if (!comment.trim()) {
+      message.warning("确认解决问题时必须填写复核意见。");
+      return;
+    }
+    setReviewIssueSaving(true);
+    try {
+      await assetReviewApi.updateReportIssue(issue.issue_id, {
+        decision: "resolve",
+        comment,
+      });
+      if (reviewDetails) {
+        const result = await assetReviewApi.listReportIssues(reviewDetails.report_id);
+        setReviewDetailIssues(result.items);
+      }
+      setReviewIssueResolutionComments((current) => ({ ...current, [issue.issue_id]: "" }));
+      message.success("审核问题已确认解决");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "确认问题解决失败");
+    } finally {
+      setReviewIssueSaving(false);
     }
   };
 
@@ -707,6 +733,25 @@ export default function AssetReviewPage() {
                 </Space>
                 <Typography.Paragraph style={{ marginTop: 6 }}>{issue.description}</Typography.Paragraph>
                 {issue.response_text ? <Typography.Text type="secondary">答复：{issue.response_text}</Typography.Text> : null}
+                {issue.status === "responded" ? (
+                  <Space.Compact style={{ width: "100%", marginTop: 8 }}>
+                    <Input
+                      placeholder="复核意见（确认解决时必填）"
+                      value={reviewIssueResolutionComments[issue.issue_id] ?? ""}
+                      onChange={(event) => setReviewIssueResolutionComments((current) => ({
+                        ...current, [issue.issue_id]: event.target.value,
+                      }))}
+                      maxLength={4000}
+                    />
+                    <Button
+                      type="primary"
+                      loading={reviewIssueSaving}
+                      onClick={() => void resolveReviewerIssue(issue)}
+                    >
+                      确认解决
+                    </Button>
+                  </Space.Compact>
+                ) : null}
               </Card>
             )) : <Typography.Text type="secondary">没有报告级审核问题。</Typography.Text>}
           </Space>
