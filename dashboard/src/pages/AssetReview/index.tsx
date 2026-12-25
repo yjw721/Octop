@@ -1,4 +1,4 @@
-import { Card, Col, Empty, Row, Space, Statistic, Typography } from "antd";
+import { useCallback, useEffect, useState } from "react";
 import {
   AuditOutlined,
   FileSearchOutlined,
@@ -6,7 +6,30 @@ import {
   FolderOpenOutlined,
   SafetyCertificateOutlined,
 } from "@ant-design/icons";
+import {
+  Button,
+  Card,
+  Col,
+  DatePicker,
+  Empty,
+  Form,
+  Input,
+  Modal,
+  Row,
+  Space,
+  Statistic,
+  Table,
+  Tag,
+  Typography,
+  message,
+} from "antd";
+import type { ColumnsType } from "antd/es/table";
 import { useLocation, useNavigate } from "react-router-dom";
+import {
+  assetReviewApi,
+  type AssetReviewProject,
+  type AssetReviewProjectWrite,
+} from "../../api/modules/assetReview";
 
 const { Title, Paragraph, Text } = Typography;
 
@@ -21,7 +44,6 @@ const sections = [
 ];
 
 const descriptions: Record<string, string> = {
-  projects: "统一管理评估项目、项目成员、业务阶段及项目资料。",
   writing: "围绕项目资料、报告模板和字段映射开展报告编制。",
   review: "按审核任务、专业规则和报告版本组织审核工作。",
   rectification: "跟踪审核问题、责任分配、修改说明和复核结果。",
@@ -29,11 +51,81 @@ const descriptions: Record<string, string> = {
   rules: "维护可版本化的资产评估专业规则与审核规则。",
 };
 
+const statusLabels: Record<string, string> = {
+  draft: "草稿",
+  in_progress: "进行中",
+  completed: "已完成",
+  archived: "已归档",
+};
+
+function formatTimestamp(value: number): string {
+  return value ? new Date(value * 1000).toLocaleString() : "—";
+}
+
 export default function AssetReviewPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const active = sections.find((item) => item.path === location.pathname)?.key ?? "overview";
   const current = sections.find((item) => item.key === active);
+  const [projects, setProjects] = useState<AssetReviewProject[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [form] = Form.useForm<AssetReviewProjectWrite>();
+
+  const loadProjects = useCallback(async () => {
+    setLoading(true);
+    try {
+      setProjects(await assetReviewApi.listProjects());
+    } catch {
+      message.error("评估项目加载失败，请检查登录状态和模块权限");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (active === "projects") void loadProjects();
+  }, [active, loadProjects]);
+
+  const createProject = async (values: AssetReviewProjectWrite) => {
+    setCreating(true);
+    try {
+      await assetReviewApi.createProject(values);
+      message.success("评估项目创建成功");
+      setModalOpen(false);
+      form.resetFields();
+      await loadProjects();
+    } catch {
+      message.error("项目创建失败，请检查项目编号是否重复");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const columns: ColumnsType<AssetReviewProject> = [
+    {
+      title: "项目名称",
+      dataIndex: "name",
+      key: "name",
+      render: (value: string, record) => (
+        <Space direction="vertical" size={0}>
+          <Text strong>{value}</Text>
+          <Text type="secondary" style={{ fontSize: 12 }}>{record.appraised_entity_name || "未填写被评估单位"}</Text>
+        </Space>
+      ),
+    },
+    { title: "项目编号", dataIndex: "project_code", key: "project_code", render: (value) => value || "—" },
+    { title: "评估类型", dataIndex: "valuation_type", key: "valuation_type", render: (value) => value || "—" },
+    {
+      title: "项目状态",
+      dataIndex: "status",
+      key: "status",
+      render: (value: string) => <Tag color={value === "in_progress" ? "processing" : "default"}>{statusLabels[value] || value}</Tag>,
+    },
+    { title: "我的角色", dataIndex: "member_role", key: "member_role" },
+    { title: "最近更新", dataIndex: "updated_at", key: "updated_at", render: formatTimestamp },
+  ];
 
   return (
     <div style={{ minHeight: "100%", padding: 24, background: "var(--ant-color-bg-layout, #f5f7fa)" }}>
@@ -52,24 +144,14 @@ export default function AssetReviewPage() {
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>
         {sections.map((item) => (
-          <button
+          <Button
             key={item.key}
-            type="button"
+            type={active === item.key ? "primary" : "default"}
+            icon={item.icon}
             onClick={() => navigate(item.path)}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "9px 14px",
-              borderRadius: 8,
-              border: active === item.key ? "1px solid #1677ff" : "1px solid var(--ant-color-border, #d9d9d9)",
-              color: active === item.key ? "#1677ff" : "inherit",
-              background: active === item.key ? "var(--ant-color-primary-bg, #e6f4ff)" : "var(--ant-color-bg-container, #fff)",
-              cursor: "pointer",
-            }}
           >
-            {item.icon}{item.label}
-          </button>
+            {item.label}
+          </Button>
         ))}
       </div>
 
@@ -87,21 +169,65 @@ export default function AssetReviewPage() {
               报告编写 → 初稿完善 → 报送审核 → 审核问题修改或答复 → 审核定稿 → 出具报告
             </Paragraph>
           </Card>
-          <Card style={{ marginTop: 16 }}>
-            <Title level={5}>模块建设状态</Title>
-            <Paragraph type="secondary">
-              当前提交建立原生侧边栏入口、应用路由和业务工作台骨架。项目、文档、模板、审核任务等业务数据接口将在后续开发阶段接入。
-            </Paragraph>
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无业务数据；完成业务模块接入后将在此展示" />
-          </Card>
         </>
+      ) : active === "projects" ? (
+        <Card
+          title="评估项目"
+          extra={<Button type="primary" onClick={() => setModalOpen(true)}>新建项目</Button>}
+        >
+          <Table
+            rowKey="project_id"
+            columns={columns}
+            dataSource={projects}
+            loading={loading}
+            pagination={{ pageSize: 10, showSizeChanger: false }}
+            locale={{ emptyText: <Empty description="暂无评估项目，点击“新建项目”创建第一个项目" /> }}
+            scroll={{ x: 900 }}
+          />
+        </Card>
       ) : (
         <Card>
           <Title level={4}>{current?.label}</Title>
           <Paragraph type="secondary">{descriptions[active]}</Paragraph>
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该业务模块尚未接入数据服务" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该业务模块正在建设中" />
         </Card>
       )}
+
+      <Modal
+        title="新建评估项目"
+        open={modalOpen}
+        onCancel={() => setModalOpen(false)}
+        onOk={() => form.submit()}
+        confirmLoading={creating}
+        destroyOnClose
+      >
+        <Form form={form} layout="vertical" onFinish={createProject}>
+          <Form.Item name="name" label="项目名称" rules={[{ required: true, min: 2, max: 200, message: "请输入 2–200 个字符的项目名称" }]}>
+            <Input maxLength={200} placeholder="例如：某制造企业股东全部权益价值评估" />
+          </Form.Item>
+          <Form.Item name="project_code" label="项目编号">
+            <Input maxLength={80} placeholder="机构内部项目编号（可选）" />
+          </Form.Item>
+          <Form.Item name="valuation_purpose" label="评估目的">
+            <Input maxLength={200} placeholder="例如：股权转让、资产收购" />
+          </Form.Item>
+          <Form.Item name="valuation_type" label="评估类型">
+            <Input maxLength={120} placeholder="例如：企业价值、单项资产" />
+          </Form.Item>
+          <Form.Item name="client_name" label="委托人">
+            <Input maxLength={200} />
+          </Form.Item>
+          <Form.Item name="appraised_entity_name" label="被评估单位">
+            <Input maxLength={200} />
+          </Form.Item>
+          <Form.Item name="benchmark_date" label="评估基准日">
+            <Input placeholder="YYYY-MM-DD" />
+          </Form.Item>
+          <Form.Item name="description" label="项目说明">
+            <Input.TextArea rows={3} maxLength={4000} />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   );
 }
