@@ -191,6 +191,30 @@ def inspect_docx_template(
                     "row_index": row_index, "cell_index": cell_index, "section_code": None,
                 })
 
+    header_footer_counts = {"headers": 0, "footers": 0}
+    for section_index, section in enumerate(document.sections):
+        for part_name in ("header", "footer"):
+            part = getattr(section, part_name)
+            header_footer_counts["headers" if part_name == "header" else "footers"] += 1
+            for paragraph_index, paragraph in enumerate(part.paragraphs):
+                add_text(paragraph.text, {
+                    "container": part_name + "_paragraph",
+                    "section_index": section_index,
+                    "paragraph_index": paragraph_index,
+                    "section_code": None,
+                })
+            for table_index, table in enumerate(part.tables):
+                for row_index, row in enumerate(table.rows):
+                    for cell_index, cell in enumerate(row.cells):
+                        add_text(cell.text, {
+                            "container": part_name + "_table_cell",
+                            "section_index": section_index,
+                            "table_index": table_index,
+                            "row_index": row_index,
+                            "cell_index": cell_index,
+                            "section_code": None,
+                        })
+
     placeholders = [
         {"placeholder_key": key, "occurrences": locations, "occurrence_count": len(locations)}
         for key, locations in sorted(occurrences.items())
@@ -207,6 +231,7 @@ def inspect_docx_template(
                 for index, table in enumerate(document.tables)
             ],
             "paragraph_count": len(document.paragraphs), "table_count": len(document.tables),
+            "header_footer_parts": header_footer_counts,
         },
         "placeholders": placeholders,
     }
