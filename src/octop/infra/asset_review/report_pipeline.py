@@ -144,3 +144,23 @@ def render_docx_template(template_bytes: bytes, field_values: Mapping[str,Any], 
     for section in doc.sections:
         render_container(section.header); render_container(section.footer)
     output=io.BytesIO(); doc.save(output); return output.getvalue()
+
+def unresolved_docx_variables(template_bytes: bytes, variable_mapping: Mapping[str, str],
+                              field_values: Mapping[str, Any]) -> list[str]:
+    """Return placeholders that could not be resolved before rendering."""
+    from docx import Document
+    doc = Document(io.BytesIO(template_bytes))
+    found: set[str] = set()
+    def scan(container: Any) -> None:
+        for paragraph in container.paragraphs:
+            found.update(re.findall(r"\\{\\{\\s*([^{}]+?)\\s*\\}\\}", paragraph.text))
+        for table in container.tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    scan(cell)
+    scan(doc)
+    for section in doc.sections:
+        scan(section.header)
+        scan(section.footer)
+    return sorted({name.strip() for name in found
+                   if variable_mapping.get(name.strip()) not in field_values})
