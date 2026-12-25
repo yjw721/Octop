@@ -22,7 +22,7 @@ from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 from octop.infra.agents.providers.model_flags import is_chat_eligible_model
 from octop.infra.agents.providers.probe import build_probe_chat_model
-from octop.infra.asset_review.chapter_writer import build_chapter_prompt, parse_chapter_response
+from octop.infra.asset_review.chapter_writer import (\n    build_chapter_prompt,\n    parse_chapter_response,\n    resolve_prompt_profile,\n)
 from octop.infra.asset_review.report_generation import (
     build_chapter_context,
     build_generation_summary,
@@ -1126,7 +1126,7 @@ async def generate_report_section(
             or str(item.get("period_key") or "") == str(report.get("period_key"))
         )
     ]
-    prompt = build_chapter_prompt(report=report, section=section, facts=facts, guidance=guidance)
+    prompt_profile = resolve_prompt_profile(guidance)\n    prompt = build_chapter_prompt(\n        report=report,\n        section=section,\n        facts=facts,\n        guidance=guidance,\n        prompt_profile=prompt_profile,\n    )
     model, model_ref = _choose_chapter_model(server, user, project, body)
     try:
         response = await asyncio.wait_for(
