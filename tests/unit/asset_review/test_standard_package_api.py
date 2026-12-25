@@ -44,7 +44,8 @@ def _user(user_id: int, role: str = "user") -> User:
 def test_standard_package_access_is_owner_scoped() -> None:
     repo = cast(AssetReviewRepo, _Repo())
 
-    assert _standard_package_or_404(repo, "pkg-owner-7", _user(7))["owner_user_id"] == 7
+    package = _standard_package_or_404(repo, "pkg-owner-7", _user(7))
+    assert package["owner_user_id"] == 7
     with pytest.raises(HTTPException) as error:
         _standard_package_or_404(repo, "pkg-owner-8", _user(7))
 
@@ -56,7 +57,7 @@ def test_standard_package_access_is_owner_scoped() -> None:
 def test_cross_owner_and_unknown_items_have_identical_not_found_response(
     item_id: str,
 ) -> None:
-    repo = _Repo()
+    repo = cast(AssetReviewRepo, _Repo())
 
     with pytest.raises(HTTPException) as error:
         _standard_item_or_404(repo, item_id, _user(7))
@@ -66,7 +67,7 @@ def test_cross_owner_and_unknown_items_have_identical_not_found_response(
 
 
 def test_admin_can_access_another_owners_standard_item() -> None:
-    repo = _Repo()
+    repo = cast(AssetReviewRepo, _Repo())
 
     item = _standard_item_or_404(repo, "item-owner-8", _user(99, role="admin"))
 
