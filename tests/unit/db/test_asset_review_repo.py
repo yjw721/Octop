@@ -249,6 +249,7 @@ def test_standard_workbook_package_review_and_activation(db: SqlitePool, owner_i
     assert active["status"] == "active"
     assert active["confirmed_count"] == 1
     assert active["confirmed_dictionary_count"] == 1
+    assert active["confirmed_dictionary_count"] == 1
     with pytest.raises(ValueError, match="only draft standard packages"):
         repo.review_standard_item(
             item_id=items[1]["item_id"],

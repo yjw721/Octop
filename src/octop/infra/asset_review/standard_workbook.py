@@ -66,9 +66,7 @@ def _key_column_indices(headers: list[str], data_rows: list[tuple[Any, ...]]) ->
         scored = []
         for index in candidates:
             values = {
-                _text(row[index])
-                for row in data_rows
-                if index < len(row) and _text(row[index])
+                _text(row[index]) for row in data_rows if index < len(row) and _text(row[index])
             }
             scored.append((len(values), -index, index))
         return [max(scored)[2]]
@@ -159,9 +157,7 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
             if header_index > 0:
                 preceding = rows[header_index - 1]
                 if preceding and _text(preceding[0]) == "填写责任":
-                    responsibility = [
-                        _text(value) for value in preceding[: len(headers)]
-                    ]
+                    responsibility = [_text(value) for value in preceding[: len(headers)]]
 
             first_data_index = header_index + 1
             if (
@@ -265,9 +261,7 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
             "sheet_counts": dict(counts),
             "sheets": sheet_summaries,
             "warnings": warnings,
-            "excluded_sheets": [
-                name for name in workbook.sheetnames if _is_meta_sheet(name)
-            ],
+            "excluded_sheets": [name for name in workbook.sheetnames if _is_meta_sheet(name)],
         }
         return {"summary": summary, "items": items}
     finally:

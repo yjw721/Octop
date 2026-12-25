@@ -318,7 +318,6 @@ class AssetReviewRepo:
             )
         return self.get_fact_version(fact_version_id)
 
-
     def create_standard_package(
         self,
         *,
@@ -385,6 +384,9 @@ class AssetReviewRepo:
             "WHERE i.package_id = p.package_id AND i.sheet_name = '02_数据字典' "
             "AND i.review_state = 'confirmed') AS confirmed_dictionary_count, "
             "(SELECT COUNT(*) FROM asset_review_standard_items i "
+            "WHERE i.package_id = p.package_id AND i.sheet_name = '02_数据字典' "
+            "AND i.review_state = 'confirmed') AS confirmed_dictionary_count, "
+            "(SELECT COUNT(*) FROM asset_review_standard_items i "
             "WHERE i.package_id = p.package_id AND i.review_state = 'pending') "
             "AS pending_count "
             "FROM asset_review_standard_packages p"
@@ -412,6 +414,9 @@ class AssetReviewRepo:
                 "(SELECT COUNT(*) FROM asset_review_standard_items i "
                 "WHERE i.package_id = p.package_id AND i.review_state = 'confirmed') "
                 "AS confirmed_count, "
+                "(SELECT COUNT(*) FROM asset_review_standard_items i "
+                "WHERE i.package_id = p.package_id AND i.sheet_name = '02_数据字典' "
+                "AND i.review_state = 'confirmed') AS confirmed_dictionary_count, "
                 "(SELECT COUNT(*) FROM asset_review_standard_items i "
                 "WHERE i.package_id = p.package_id AND i.sheet_name = '02_数据字典' "
                 "AND i.review_state = 'confirmed') AS confirmed_dictionary_count, "
@@ -518,9 +523,7 @@ class AssetReviewRepo:
                 (package_id,),
             ).fetchone()
             if int(dictionary["total"]) < 1:
-                raise ValueError(
-                    "at least one dictionary field must be professionally confirmed"
-                )
+                raise ValueError("at least one dictionary field must be professionally confirmed")
             duplicates = conn.execute(
                 "SELECT item_key FROM asset_review_standard_items "
                 "WHERE package_id = ? AND sheet_name = '02_数据字典' "

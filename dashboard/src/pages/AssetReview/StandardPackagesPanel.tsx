@@ -241,7 +241,13 @@ export default function StandardPackagesPanel() {
           message="安全规则"
           description="工作簿中的示例行不会导入；原表中的确认状态只作为来源信息保存。所有导入记录均需在系统内再次审核，只有已确认的记录可供后续配置使用。"
         />
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(260px, 320px) minmax(0, 1fr)", gap: 16 }}>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "minmax(260px, 320px) minmax(0, 1fr)",
+            gap: 16,
+          }}
+        >
           <Card title="导入批次" size="small" loading={loading}>
             {packages.length === 0 ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无导入批次" />
@@ -258,7 +264,11 @@ export default function StandardPackagesPanel() {
                     <div>
                       <div>{item.name}</div>
                       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {item.status === "active" ? "已启用" : item.status === "archived" ? "已归档" : "草稿"} · {item.confirmed_count}/{item.item_count} 已确认
+                        {item.status === "active"
+                          ? "已启用"
+                          : item.status === "archived"
+                            ? "已归档"
+                            : "草稿"} · {item.confirmed_count}/{item.item_count} 已确认
                       </Typography.Text>
                     </div>
                   </Button>
@@ -269,7 +279,17 @@ export default function StandardPackagesPanel() {
           <Card
             size="small"
             title={selected ? selected.name : "请选择导入批次"}
-            extra={selected ? <Tag>{selected.status === "active" ? "已启用" : selected.status === "archived" ? "已归档" : "草稿"}</Tag> : null}
+            extra={
+              selected ? (
+                <Tag>
+                  {selected.status === "active"
+                    ? "已启用"
+                    : selected.status === "archived"
+                      ? "已归档"
+                      : "草稿"}
+                </Tag>
+              ) : null
+            }
           >
             {!selected ? (
               <Empty description="选择左侧批次查看导入内容" />

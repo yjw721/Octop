@@ -208,7 +208,7 @@ lint:
 	@echo "[lint] Ruff check..."
 	$(RUN) ruff check src tests
 	@echo "[lint] Ruff format check..."
-	$(RUN) ruff format --diff src/octop/api/routers/asset_review.py src/octop/infra/asset_review/standard_workbook.py src/octop/infra/db/repos/asset_review.py
+	$(RUN) ruff format --check src tests
 
 .PHONY: format
 format:

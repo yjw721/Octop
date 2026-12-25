@@ -420,13 +420,9 @@ def _validate_standard_workbook(filename: str, content: bytes) -> None:
         raise HTTPException(status_code=415, detail="invalid Excel workbook container") from exc
 
 
-def _standard_package_or_404(
-    repo: AssetReviewRepo, package_id: str, user: User
-) -> dict[str, Any]:
+def _standard_package_or_404(repo: AssetReviewRepo, package_id: str, user: User) -> dict[str, Any]:
     package = repo.get_standard_package(package_id)
-    if package is None or (
-        not user.is_admin and int(package["owner_user_id"]) != user.id
-    ):
+    if package is None or (not user.is_admin and int(package["owner_user_id"]) != user.id):
         raise HTTPException(status_code=404, detail="standard package not found")
     return package
 
@@ -457,6 +453,8 @@ async def import_standard_workbook(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=422, detail="workbook parsing failed") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="workbook parsing failed") from exc
 
     package_id = allocate_document_id()
     storage_key = write_source(package_id, content)
@@ -483,11 +481,7 @@ async def list_standard_packages(
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
-    return {
-        "items": _repo(server).list_standard_packages(
-            user_id=user.id, is_admin=user.is_admin
-        )
-    }
+    return {"items": _repo(server).list_standard_packages(user_id=user.id, is_admin=user.is_admin)}
 
 
 @router.get("/standards/packages/{package_id}")
@@ -501,9 +495,7 @@ async def get_standard_package(
     package = _standard_package_or_404(repo, package_id, user)
     return {
         "package": package,
-        "items": repo.list_standard_package_items(
-            package_id, sheet_name=sheet_name, limit=10000
-        ),
+        "items": repo.list_standard_package_items(package_id, sheet_name=sheet_name, limit=10000),
     }
 
 
