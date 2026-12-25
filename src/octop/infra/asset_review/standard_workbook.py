@@ -29,14 +29,26 @@ class WorkbookImportProfile:
     reference_sheet_tokens: tuple[str, ...] = ("受控词表",)
     responsibility_header: str = "填写责任"
     field_code_columns: tuple[str, ...] = (
-        "标准字段编码（Field Code）", "标准字段编码", "字段编码", "Field Code"
+        "标准字段编码（Field Code）",
+        "标准字段编码",
+        "字段编码",
+        "Field Code",
     )
     mapping_target_columns: tuple[str, ...] = (
-        "目标标准字段编码（Field Code）", "目标标准字段编码", "目标字段编码", "Target Field Code"
+        "目标标准字段编码（Field Code）",
+        "目标标准字段编码",
+        "目标字段编码",
+        "Target Field Code",
     )
     status_column_priority: tuple[str, ...] = (
-        "专业确认状态", "确认状态", "核验状态", "规则状态",
-        "标注状态", "质量状态", "当前有效状态", "状态"
+        "专业确认状态",
+        "确认状态",
+        "核验状态",
+        "规则状态",
+        "标注状态",
+        "质量状态",
+        "当前有效状态",
+        "状态",
     )
     key_column_tokens: tuple[str, ...] = ("id", "编码", "编号", "code")
     header_scan_rows: int = 8
@@ -95,9 +107,14 @@ class WorkbookImportProfile:
             limits = {
                 name: int(raw.get(name, getattr(defaults, name)))
                 for name in (
-                    "header_scan_rows", "minimum_header_columns", "minimum_data_columns",
-                    "fallback_key_column_count", "max_workbook_bytes", "max_sheets",
-                    "max_rows_per_sheet", "max_total_items"
+                    "header_scan_rows",
+                    "minimum_header_columns",
+                    "minimum_data_columns",
+                    "fallback_key_column_count",
+                    "max_workbook_bytes",
+                    "max_sheets",
+                    "max_rows_per_sheet",
+                    "max_total_items",
                 )
             }
         except (TypeError, ValueError) as exc:
@@ -141,9 +158,7 @@ def _sheet_role(title: str, profile: WorkbookImportProfile) -> str | None:
         if any(alias.casefold() in normalized for alias in aliases)
     }
     if len(matches) > 1:
-        raise ValueError(
-            f"工作表 {title} 同时匹配多个业务角色：{', '.join(sorted(matches))}"
-        )
+        raise ValueError(f"工作表 {title} 同时匹配多个业务角色：{', '.join(sorted(matches))}")
     return next(iter(matches), None)
 
 
@@ -181,10 +196,7 @@ def _header_row_index(
             if header_index < len(rows):
                 return header_index
     for index, row in enumerate(rows[: profile.header_scan_rows]):
-        if (
-            sum(bool(_text(value)) for value in row)
-            >= profile.minimum_header_columns
-        ):
+        if sum(bool(_text(value)) for value in row) >= profile.minimum_header_columns:
             return index
     raise ValueError(f"工作表 {title} 未识别到有效表头")
 
@@ -255,8 +267,7 @@ def parse_standard_workbook(
         if len(workbook.sheetnames) > import_profile.max_sheets:
             raise ValueError("工作簿工作表数量超过配置的限制")
         sheet_roles = {
-            name: _sheet_role(name.strip(), import_profile)
-            for name in workbook.sheetnames
+            name: _sheet_role(name.strip(), import_profile) for name in workbook.sheetnames
         }
         available_roles = {role for role in sheet_roles.values() if role is not None}
         missing_roles = [
@@ -292,8 +303,7 @@ def parse_standard_workbook(
                 headers.pop()
             if (
                 not headers
-                or sum(bool(header) for header in headers)
-                < import_profile.minimum_data_columns
+                or sum(bool(header) for header in headers) < import_profile.minimum_data_columns
             ):
                 warnings.append(
                     {
@@ -450,9 +460,7 @@ def parse_standard_workbook(
             "sheets": sheet_summaries,
             "warnings": warnings,
             "excluded_sheets": [
-                name
-                for name in workbook.sheetnames
-                if _is_meta_sheet(name, import_profile)
+                name for name in workbook.sheetnames if _is_meta_sheet(name, import_profile)
             ],
             "sheet_roles": {
                 name: role for name, role in sheet_roles.items() if role is not None
