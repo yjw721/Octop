@@ -113,4 +113,3 @@ def test_chapter_context_rejects_duplicate_section_codes() -> None:
 
     with pytest.raises(ValueError, match="章节编码重复"):
         build_chapter_context(template=template, standard_items=items, facts=[])
-
