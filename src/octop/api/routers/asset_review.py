@@ -586,7 +586,12 @@ async def review_standard_item(
     item = repo.get_standard_item(item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="standard item not found")
-    _standard_package_or_404(repo, str(item["package_id"]), user)
+    package = repo.get_standard_package(str(item["package_id"]))
+    if package is None or (
+        not user.is_admin and int(package["owner_user_id"]) != user.id
+    ):
+        # Keep the response identical for unknown and cross-owner item IDs.
+        raise HTTPException(status_code=404, detail="standard item not found")
     try:
         reviewed = repo.review_standard_item(
             item_id=item_id,
