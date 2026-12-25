@@ -179,17 +179,14 @@ async def parse_project_document(
     record = repo.get_for_user(project_id, document_id, user.id)
     if record is None:
         raise HTTPException(status_code=404, detail="document not found")
-    if record["parse_status"] == "processing":
-        raise HTTPException(status_code=409, detail="document is already being parsed")
     try:
-        repo.require_write_access(project_id, user.id)
+        repo.start_parse(project_id, document_id, user.id)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    repo.set_parse_result(
-        project_id, document_id, user.id, status="processing",
-        extracted_text_key=None, page_count=None, extracted_char_count=0,
-        parse_error=None, parser=None,
-    )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     try:
         source = await asyncio.to_thread(storage.get, record["storage_key"])
         result = await asyncio.to_thread(
@@ -252,6 +249,8 @@ async def delete_document(
         record = repo.delete(project_id, document_id, user.id)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if record is None:
         raise HTTPException(status_code=404, detail="document not found")
     storage.delete(record["storage_key"])
