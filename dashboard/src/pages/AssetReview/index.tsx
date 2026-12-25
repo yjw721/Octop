@@ -783,7 +783,7 @@ export default function AssetReviewPage() {
           <Select
             style={{ width: "100%" }}
             value={reviewIssueSeverity}
-            onChange={setReviewIssueSeverity}
+            onChange={(value: "low" | "major" | "critical") => setReviewIssueSeverity(value)}
             options={[
               { value: "low", label: "提示" },
               { value: "major", label: "一般问题" },
