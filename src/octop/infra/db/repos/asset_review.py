@@ -600,16 +600,11 @@ class AssetReviewRepo:
                 "WHERE owner_user_id = ? AND status = 'active' LIMIT 1",
                 (template["owner_user_id"],),
             ).fetchone()
-            has_mapped_variables = any(
-                variable["mapping_status"] == "mapped" for variable in variables
-            )
-            if has_mapped_variables and active_package is None:
+            if active_package is None:
                 raise ValueError(
-                    "a professionally confirmed active dictionary is required to publish mapped variables"
+                    "an active institution standard package is required to publish a template"
                 )
-            active_package_id = (
-                str(active_package["package_id"]) if active_package is not None else None
-            )
+            active_package_id = str(active_package["package_id"])
             for variable in variables:
                 if variable[
                     "mapping_status"
