@@ -126,6 +126,33 @@ class ChapterDraftReview(BaseModel):
     decision: str = Field(pattern="^(accepted|rejected)$")
     comment: str = Field(default="", max_length=4000)
 
+class ReportSubmit(BaseModel):
+    reviewer_user_id: int = Field(gt=0)
+    comment: str = Field(default="", max_length=4000)
+
+
+class ReportReview(BaseModel):
+    decision: str = Field(pattern="^(approve|request_changes)$")
+    comment: str = Field(default="", max_length=4000)
+
+
+class ReportFinalize(BaseModel):
+    comment: str = Field(default="", max_length=4000)
+
+
+class ReportIssueCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    description: str = Field(min_length=1, max_length=10000)
+    severity: str = Field(default="major", pattern="^(low|major|critical)$")
+    section_code: str | None = Field(default=None, max_length=128)
+    assigned_to: int | None = Field(default=None, gt=0)
+
+
+class ReportIssueUpdate(BaseModel):
+    decision: str = Field(pattern="^(respond|resolve)$")
+    response_text: str = Field(default="", max_length=10000)
+    comment: str = Field(default="", max_length=4000)
+
 
 def _repo(server: OctopServer) -> AssetReviewRepo:
     if server.services is None:
@@ -138,6 +165,23 @@ def _project_or_404(repo: AssetReviewRepo, project_id: str, user: User) -> dict[
     if project is None or (not user.is_admin and int(project["owner_user_id"]) != user.id):
         raise HTTPException(status_code=404, detail="project not found")
     return project
+
+
+def _report_or_404(repo: AssetReviewRepo, report_id: str, user: User) -> dict[str, Any]:
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    project = repo.get_project(str(report["project_id"]))
+    if project is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    allowed = (
+        user.is_admin
+        or int(project["owner_user_id"]) == user.id
+        or int(report.get("reviewer_user_id") or 0) == user.id
+    )
+    if not allowed:
+        raise HTTPException(status_code=404, detail="report not found")
+    return report
 
 
 async def _read_request_capped(request: Request, max_bytes: int) -> bytes:
@@ -1389,6 +1433,169 @@ async def list_chapter_draft_events(
     return {"items": repo.list_chapter_draft_events(draft_id)}
 
 
+@router.post("/reports/{report_id}/submit")
+async def submit_report_for_review(
+    report_id: str,
+    body: ReportSubmit,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    project = repo.get_project(str(report["project_id"]))
+    if project is None or (not user.is_admin and int(project["owner_user_id"]) != user.id):
+        raise HTTPException(status_code=404, detail="report not found")
+    try:
+        submitted = repo.submit_report_for_review(
+            report_id=report_id,
+            reviewer_user_id=body.reviewer_user_id,
+            submitted_by=user.id,
+            comment=body.comment,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if submitted is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    return {"report": submitted, "events": repo.list_report_workflow_events(report_id)}
+
+
+@router.post("/reports/{report_id}/review")
+async def review_report_submission(
+    report_id: str,
+    body: ReportReview,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _report_or_404(repo, report_id, user)
+    try:
+        reviewed = repo.review_report_submission(
+            report_id=report_id,
+            decision=body.decision,
+            comment=body.comment,
+            reviewed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if reviewed is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    return {"report": reviewed, "events": repo.list_report_workflow_events(report_id)}
+
+
+@router.post("/reports/{report_id}/finalize")
+async def finalize_project_report(
+    report_id: str,
+    body: ReportFinalize,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    project = repo.get_project(str(report["project_id"]))
+    if project is None or (not user.is_admin and int(project["owner_user_id"]) != user.id):
+        raise HTTPException(status_code=404, detail="report not found")
+    try:
+        finalized = repo.finalize_report(
+            report_id=report_id, finalized_by=user.id, comment=body.comment
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if finalized is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    return {"report": finalized, "events": repo.list_report_workflow_events(report_id)}
+
+
+@router.get("/reports/{report_id}/workflow-events")
+async def list_report_workflow_events(
+    report_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _report_or_404(repo, report_id, user)
+    return {"items": repo.list_report_workflow_events(report_id)}
+
+
+@router.get("/reports/{report_id}/issues")
+async def list_report_issues(
+    report_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _report_or_404(repo, report_id, user)
+    return {"items": repo.list_report_issues(report_id)}
+
+
+@router.post("/reports/{report_id}/issues", status_code=201)
+async def create_report_issue(
+    report_id: str,
+    body: ReportIssueCreate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _report_or_404(repo, report_id, user)
+    try:
+        issue = repo.create_report_issue(
+            report_id=report_id,
+            title=body.title,
+            description=body.description,
+            severity=body.severity,
+            section_code=body.section_code,
+            assigned_to=body.assigned_to,
+            created_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"issue": issue, "events": repo.list_report_issue_events(str(issue["issue_id"]))}
+
+
+@router.post("/report-issues/{issue_id}/update")
+async def update_report_issue(
+    issue_id: str,
+    body: ReportIssueUpdate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    issue = repo.get_report_issue(issue_id)
+    if issue is None:
+        raise HTTPException(status_code=404, detail="report issue not found")
+    _report_or_404(repo, str(issue["report_id"]), user)
+    try:
+        updated = repo.update_report_issue(
+            issue_id=issue_id,
+            decision=body.decision,
+            response_text=body.response_text,
+            comment=body.comment,
+            actor_user_id=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="report issue not found")
+    return {"issue": updated, "events": repo.list_report_issue_events(issue_id)}
+
+
+@router.get("/report-issues/{issue_id}/events")
+async def list_report_issue_events(
+    issue_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    issue = repo.get_report_issue(issue_id)
+    if issue is None:
+        raise HTTPException(status_code=404, detail="report issue not found")
+    _report_or_404(repo, str(issue["report_id"]), user)
+    return {"items": repo.list_report_issue_events(issue_id)}
+
+
 @router.get("/reports/{report_id}")
 async def get_project_report(
     report_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)
@@ -1397,7 +1604,7 @@ async def get_project_report(
     report = repo.get_report(report_id)
     if report is None:
         raise HTTPException(status_code=404, detail="report not found")
-    _project_or_404(repo, str(report["project_id"]), user)
+    _report_or_404(repo, report_id, user)
     return {"report": report}
 
 
