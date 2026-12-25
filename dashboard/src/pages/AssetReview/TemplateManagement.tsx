@@ -285,7 +285,7 @@ export default function TemplateManagement() {
         <Row gutter={[8, 8]} align="middle">
           <Col xs={24} md={8}>
             <Input value={newFieldCode} onChange={(event) => setNewFieldCode(event.target.value)}
-              placeholder="字段编码，例如 GOODWILL_BOOK_BALANCE" maxLength={128} />
+              placeholder="字段编码，例如 ASSET_FIELD_CODE" maxLength={128} />
           </Col>
           <Col xs={24} md={8}>
             <Input value={newFieldName} onChange={(event) => setNewFieldName(event.target.value)}
