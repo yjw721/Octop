@@ -583,7 +583,8 @@ class AssetReviewRepo:
         ts = now_ts()
         with self._db.transaction() as conn:
             template_sql = (
-                "SELECT t.status, p.owner_user_id FROM asset_review_report_templates t "
+                "SELECT t.status, t.project_id, t.template_code, p.owner_user_id "
+                "FROM asset_review_report_templates t "
                 "JOIN asset_review_projects p ON p.project_id = t.project_id "
                 "WHERE t.template_id = ?"
             )

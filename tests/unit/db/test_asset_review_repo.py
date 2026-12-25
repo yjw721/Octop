@@ -369,6 +369,7 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
     )
     assert published is not None
     assert published["status"] == "published"
+    assert published["standard_package_id"] == package_id
 
     second = repo.create_report_template(
         project_id=project["project_id"],
@@ -383,5 +384,13 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
         created_by=owner_id,
     )
     assert second["version"] == 2
+    published_second = repo.publish_report_template(
+        template_id=second["template_id"], published_by=owner_id
+    )
+    assert published_second is not None
+    assert published_second["status"] == "published"
+    retired_first = repo.get_report_template(first["template_id"])
+    assert retired_first is not None
+    assert retired_first["status"] == "retired"
     with pytest.raises(ValueError, match="referenced by a report template"):
         repo.delete_document(document["document_id"])

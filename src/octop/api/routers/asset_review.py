@@ -633,7 +633,16 @@ async def get_report_template(
     template = _report_template_or_404(repo, template_id, user)
     project = _project_or_404(repo, str(template["project_id"]), user)
     packages = repo.list_standard_packages(user_id=int(project["owner_user_id"]))
-    active = next((item for item in packages if item["status"] == "active"), None)
+    active = next(
+        (
+            item
+            for item in packages
+            if item["package_id"] == template.get("standard_package_id")
+        ),
+        None,
+    )
+    if active is None:
+        active = next((item for item in packages if item["status"] == "active"), None)
     dictionary_items = (
         repo.list_standard_package_items(str(active["package_id"]), sheet_name="02_数据字典")
         if active

@@ -48,6 +48,7 @@ export interface AssetReviewReportTemplate {
   report_type: string;
   version: number;
   source_sha256: string;
+  standard_package_id?: string | null;
   status: "draft" | "published" | "retired";
   structure: {
     headings?: Array<{ text: string; style?: string; locator?: Record<string, unknown> }>;
