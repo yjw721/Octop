@@ -265,3 +265,29 @@ def test_active_package_cannot_be_modified_by_review_endpoint(tmp_path: Path) ->
         assert item["review_state"] == "pending"
     finally:
         pool.close()
+
+
+
+def test_activation_rolls_back_archive_when_lifecycle_event_insert_fails(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-old", "active")
+        _package(pool, "pkg-new")
+        _dictionary_item(pool, "pkg-new", "item-1", 1, "FIELD_A")
+        with pool.connect() as conn:
+            conn.execute(
+                "CREATE TRIGGER reject_activation_event "
+                "BEFORE INSERT ON asset_review_standard_package_events "
+                "WHEN NEW.event_type = 'activated' "
+                "BEGIN SELECT RAISE(ABORT, 'simulated audit failure'); END"
+            )
+
+        with pytest.raises(Exception, match="simulated audit failure"):
+            repo.activate_standard_package("pkg-new", activated_by=7)
+
+        assert repo.get_standard_package("pkg-old")["status"] == "active"
+        assert repo.get_standard_package("pkg-new")["status"] == "draft"
+        assert repo.list_standard_package_events("pkg-old") == []
+        assert repo.list_standard_package_events("pkg-new") == []
+    finally:
+        pool.close()
