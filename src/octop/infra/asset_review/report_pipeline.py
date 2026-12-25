@@ -262,7 +262,7 @@ def _replace_paragraph(
     if "{{" not in original:
         return
 
-    matches = list(re.finditer(r"\\{\\{\\s*([^{}]+?)\\s*\\}\\}", original))
+    matches = list(re.finditer(r"\{\{\s*([^{}]+?)\s*\}\}", original))
     replacements: list[tuple[int, int, str]] = []
     for match in matches:
         variable = match.group(1).strip()
