@@ -303,7 +303,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                         size="small"
                         type="primary"
                         loading={transitioningReport === row.report_id}
-                        disabled={!/^\\d+$/.test(reviewerInputs[row.report_id] ?? "")}
+                        disabled={!/^\d+$/.test(reviewerInputs[row.report_id] ?? "")}
                         onClick={() => {
                           void (async () => {
                             setTransitioningReport(row.report_id);
