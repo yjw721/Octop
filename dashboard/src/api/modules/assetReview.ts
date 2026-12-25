@@ -131,6 +131,27 @@ export interface AssetReviewReportTemplate {
   };
 }
 
+export interface AssetReviewDictionaryField {
+  field_record_id: string;
+  project_id: string;
+  field_code: string;
+  version_no: number;
+  field_name: string;
+  system_name?: string | null;
+  business_definition?: string | null;
+  data_domain?: string | null;
+  data_type: string;
+  unit?: string | null;
+  currency?: string | null;
+  precision_scale?: number | null;
+  nullable: boolean;
+  sensitivity_level?: string | null;
+  confirmation_status: "pending" | "confirmed";
+  source_document_id?: string | null;
+  source_sheet?: string | null;
+  source_row?: number | null;
+}
+
 export const assetReviewTemplateApi = {
   list: (projectId: string) =>
     request<AssetReviewReportTemplate[]>(
@@ -150,5 +171,24 @@ export const assetReviewTemplateApi = {
     request<AssetReviewReportTemplate>(
       "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/templates/import",
       { method: "POST", body: JSON.stringify(body) },
+    ),
+  listDictionaryFields: (projectId: string) =>
+    request<AssetReviewDictionaryField[]>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/dictionary-fields",
+    ),
+  createDictionaryField: (projectId: string, body: Partial<AssetReviewDictionaryField> & {
+    field_code: string; field_name: string;
+  }) =>
+    request<AssetReviewDictionaryField>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/dictionary-fields",
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  updateMapping: (projectId: string, templateId: string, placeholderKey: string, body: {
+    field_code: string; confirmation_status: "pending" | "confirmed";
+  }) =>
+    request<{ template_id: string; placeholder_key: string; field_code: string; confirmation_status: string }>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/templates/" +
+      encodeURIComponent(templateId) + "/mappings/" + encodeURIComponent(placeholderKey),
+      { method: "PATCH", body: JSON.stringify(body) },
     ),
 };
