@@ -38,7 +38,8 @@ from octop.infra.asset_review.storage import (
     write_extracted,
     write_report,
     write_source,
-)from octop.infra.asset_review.template_registry import (
+)
+from octop.infra.asset_review.template_registry import (
     inspect_docx_template,
     suggest_variable_mappings,
 )
@@ -888,7 +889,6 @@ async def get_project_report(report_id: str, server: OctopServer = Depends(get_s
 
 @router.get("/reports/{report_id}/download")
 async def download_project_report(report_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)) -> Any:
-    from io import BytesIO
     repo = _repo(server)
     report = repo.get_report(report_id)
     if report is None:
