@@ -341,10 +341,12 @@ class AssetReviewRepo:
         template_id = new_ulid()
         ts = now_ts()
         with self._db.transaction() as conn:
-            project = conn.execute(
-                "SELECT owner_user_id, project_type FROM asset_review_projects WHERE project_id = ?",
-                (project_id,),
-            ).fetchone()
+            project_sql = (
+                "SELECT owner_user_id, project_type FROM asset_review_projects WHERE project_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                project_sql += " FOR UPDATE"
+            project = conn.execute(project_sql, (project_id,)).fetchone()
             if project is None:
                 raise ValueError("project not found")
             document = conn.execute(
