@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -140,7 +140,7 @@ async def download_document(
     return Response(
         content=content,
         media_type=record["mime_type"] or "application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"', "X-Content-Type-Options": "nosniff"},
+        headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename), "X-Content-Type-Options": "nosniff"},
     )
 
 
