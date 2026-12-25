@@ -162,6 +162,7 @@ export function resolveSelectedKey(pathname: string): string {
       )}`;
     }
   }
+  if (pathname.startsWith("/asset-review/")) return "asset-review";
   if (pathname.startsWith("/chat/")) return "chat";
   if (pathname.startsWith("/workbench/")) return "workbench";
   if (pathname.startsWith("/remote-desktop/")) return "remote-desktop";

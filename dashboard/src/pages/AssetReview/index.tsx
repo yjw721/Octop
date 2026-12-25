@@ -52,18 +52,17 @@ export default function AssetReviewPage() {
     try {
       const result = await assetReviewApi.listProjects();
       setProjects(result.items);
-      if (selected) {
-        const current = result.items.find(
-          (item) => item.project_id === selected.project_id,
-        );
-        if (current) setSelected(current);
-      }
+      setSelected((current) =>
+        current
+          ? result.items.find((item) => item.project_id === current.project_id) ?? null
+          : null,
+      );
     } catch (error) {
       message.error(error instanceof Error ? error.message : "项目列表加载失败");
     } finally {
       setLoading(false);
     }
-  }, [selected]);
+  }, []);
 
   const loadFacts = useCallback(async (projectId: string) => {
     try {
@@ -187,69 +186,71 @@ export default function AssetReviewPage() {
   ];
 
   return (
-    <PageShell>
-      <div style={{ padding: 24, maxWidth: 1440, margin: "0 auto" }}>
-        <Space align="center" style={{ width: "100%", justifyContent: "space-between", marginBottom: 20 }}>
-          <div>
-            <Typography.Title level={3} style={{ margin: 0 }}>资产评估</Typography.Title>
-            <Typography.Text type="secondary">项目资料事实管理与专业确认工作台</Typography.Text>
-          </div>
-          <Space>
-            <Button icon={<RefreshCw size={15} />} onClick={() => void loadProjects()}>刷新</Button>
-            <Button type="primary" icon={<Plus size={15} />} onClick={() => setProjectModalOpen(true)}>新建项目</Button>
-          </Space>
+    <PageShell
+      title="资产评估"
+      subtitle="项目事实管理与专业确认工作台"
+      actions={
+        <Space>
+          <Button icon={<RefreshCw size={15} />} onClick={() => void loadProjects()}>
+            刷新
+          </Button>
+          <Button type="primary" icon={<Plus size={15} />} onClick={() => setProjectModalOpen(true)}>
+            新建项目
+          </Button>
         </Space>
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(260px, 340px) minmax(0, 1fr)", gap: 16 }}>
-          <Card title="评估项目" loading={loading} bodyStyle={{ padding: 8 }}>
-            {projects.length === 0 ? (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无评估项目" />
-            ) : (
-              <Space direction="vertical" style={{ width: "100%" }} size={4}>
-                {projects.map((project) => (
-                  <Button
-                    key={project.project_id}
-                    type={selected?.project_id === project.project_id ? "primary" : "text"}
-                    block
-                    style={{ height: "auto", textAlign: "left", padding: "10px 12px" }}
-                    onClick={() => setSelected(project)}
-                  >
-                    <div>
-                      <div>{project.name}</div>
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {project.project_type}
-                      </Typography.Text>
-                    </div>
-                  </Button>
-                ))}
-              </Space>
-            )}
-          </Card>
-          <Card
-            title={selected ? selected.name : "项目事实"}
-            extra={selected ? <Button icon={<Plus size={14} />} onClick={() => setFactModalOpen(true)}>新增事实</Button> : null}
-          >
-            {!selected ? (
-              <Empty description="请先选择或创建一个评估项目" />
-            ) : (
-              <>
-                <Alert
-                  type="info"
-                  showIcon
-                  style={{ marginBottom: 16 }}
-                  message="新建事实默认为待确认状态；只有经专业人员确认的事实才能进入报告生成数据。"
-                />
-                <Table
-                  rowKey="fact_version_id"
-                  size="small"
-                  columns={columns}
-                  dataSource={facts}
-                  pagination={{ pageSize: 10 }}
-                  scroll={{ x: 900 }}
-                />
-              </>
-            )}
-          </Card>
-        </div>
+      }
+    >
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(260px, 340px) minmax(0, 1fr)", gap: 16, height: "100%" }}>
+        <Card title="评估项目" loading={loading} bodyStyle={{ padding: 8 }}>
+          {projects.length === 0 ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无评估项目" />
+          ) : (
+            <Space direction="vertical" style={{ width: "100%" }} size={4}>
+              {projects.map((project) => (
+                <Button
+                  key={project.project_id}
+                  type={selected?.project_id === project.project_id ? "primary" : "text"}
+                  block
+                  style={{ height: "auto", textAlign: "left", padding: "10px 12px" }}
+                  onClick={() => setSelected(project)}
+                >
+                  <div>
+                    <div>{project.name}</div>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {project.project_type}
+                    </Typography.Text>
+                  </div>
+                </Button>
+              ))}
+            </Space>
+          )}
+        </Card>
+        <Card
+          title={selected ? selected.name : "项目事实"}
+          extra={selected ? <Button icon={<Plus size={14} />} onClick={() => setFactModalOpen(true)}>新增事实</Button> : null}
+          style={{ minWidth: 0 }}
+        >
+          {!selected ? (
+            <Empty description="请先选择或创建一个评估项目" />
+          ) : (
+            <>
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginBottom: 16 }}
+                message="新建事实默认为待确认状态；只有经专业人员确认的事实才能进入报告生成数据。"
+              />
+              <Table
+                rowKey="fact_version_id"
+                size="small"
+                columns={columns}
+                dataSource={facts}
+                pagination={{ pageSize: 10 }}
+                scroll={{ x: 900 }}
+              />
+            </>
+          )}
+        </Card>
       </div>
       <Modal
         title="新建评估项目"
