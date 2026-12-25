@@ -204,6 +204,18 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
         )
         issue_id = created["issue"]["issue_id"]
 
+        with pytest.raises(HTTPException) as reviewer_response_error:
+            await update_report_issue(
+                issue_id,
+                ReportIssueUpdate(
+                    decision="respond",
+                    response_text="审核人不能代替编写人答复。",
+                ),
+                server=server,
+                user=_user(reviewer_id),
+            )
+        assert reviewer_response_error.value.status_code == 409
+
         with pytest.raises(HTTPException) as response_error:
             await update_report_issue(
                 issue_id,
@@ -223,6 +235,18 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
             user=_user(owner_id),
         )
         assert responded["issue"]["status"] == "responded"
+
+        with pytest.raises(HTTPException) as owner_resolution_error:
+            await update_report_issue(
+                issue_id,
+                ReportIssueUpdate(
+                    decision="resolve",
+                    comment="编写人不能代替独立审核人确认。",
+                ),
+                server=server,
+                user=_user(owner_id),
+            )
+        assert owner_resolution_error.value.status_code == 409
 
         with pytest.raises(HTTPException) as resolution_error:
             await update_report_issue(
