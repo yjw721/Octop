@@ -481,15 +481,48 @@ class AssetReviewTemplateRepository:
         self, *, project_id: str, template_id: str, user_id: int,
     ) -> dict[str, Any]:
         self._documents.require_write_access(project_id, user_id)
-        validation = self.validate_for_publish(
-            project_id=project_id, template_id=template_id, user_id=user_id
-        )
-        if validation is None:
-            raise LookupError("template not found")
-        if not validation["publishable"]:
-            raise ValueError("template validation must have no errors or warnings before publishing")
         now = int(time.time())
         with self._db.transaction() as conn:
+            latest = conn.execute(
+                """SELECT v.template_version_id, v.structure_json, v.field_mapping_json
+                   FROM ar_report_templates t
+                   JOIN ar_report_template_versions v ON v.template_id = t.template_id
+                   WHERE t.project_id = ? AND t.template_id = ?
+                     AND v.version_no = (SELECT MAX(v2.version_no)
+                                         FROM ar_report_template_versions v2
+                                         WHERE v2.template_id = t.template_id)""",
+                (project_id, template_id),
+            ).fetchone()
+            if latest is None:
+                raise LookupError("template not found")
+            field_rows = conn.execute(
+                """SELECT f.field_code, f.confirmation_status
+                   FROM ar_data_dictionary_fields f
+                   JOIN (
+                     SELECT field_code, MAX(version_no) AS version_no
+                     FROM ar_data_dictionary_fields WHERE project_id = ?
+                     GROUP BY field_code
+                   ) latest_fields ON latest_fields.field_code = f.field_code
+                                  AND latest_fields.version_no = f.version_no
+                   WHERE f.project_id = ?""",
+                (project_id, project_id),
+            ).fetchall()
+            field_status = {item["field_code"]: item["confirmation_status"] for item in field_rows}
+            template_structure = json.loads(latest["structure_json"] or "{}")
+            template_mapping = json.loads(latest["field_mapping_json"] or "{}")
+            mappings = template_mapping.get("mappings") or []
+            if not mappings or not template_structure.get("chapter_mappings"):
+                raise ValueError("template must contain placeholder mappings and chapter mappings")
+            for mapping in mappings:
+                field_code = mapping.get("field_code")
+                if field_code not in field_status:
+                    raise ValueError(f"template mapping references undefined field: {field_code}")
+                if mapping.get("confirmation_status") != "confirmed" or field_status[field_code] != "confirmed":
+                    raise ValueError(f"template mapping or dictionary field is not professionally confirmed: {mapping.get('placeholder_key')}")
+            for chapter in template_structure.get("chapter_mappings") or []:
+                for field_code in chapter.get("required_field_codes") or []:
+                    if field_code not in field_status:
+                        raise ValueError(f"chapter references undefined dictionary field: {field_code}")
             updated = conn.execute(
                 """UPDATE ar_report_templates SET status = 'published', updated_at = ?
                    WHERE project_id = ? AND template_id = ?""",
