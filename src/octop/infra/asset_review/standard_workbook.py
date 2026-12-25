@@ -56,6 +56,14 @@ class WorkbookImportProfile:
         "目标字段编码",
         "Target Field Code",
     )
+    field_name_columns: tuple[str, ...] = (
+        "英文/系统字段名（可选）",
+        "系统字段名",
+        "英文名称",
+        "字段英文名称",
+        "系统变量名",
+        "English Name",
+    )
     status_column_priority: tuple[str, ...] = (
         "专业确认状态",
         "确认状态",
@@ -158,6 +166,7 @@ class WorkbookImportProfile:
             mapping_target_columns=strings(
                 "mapping_target_columns", defaults.mapping_target_columns
             ),
+            field_name_columns=strings("field_name_columns", defaults.field_name_columns),
             status_column_priority=strings(
                 "status_column_priority", defaults.status_column_priority
             ),
