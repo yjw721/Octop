@@ -591,6 +591,7 @@ async def list_standard_packages(
 async def get_standard_package(
     package_id: str,
     sheet_name: str | None = None,
+    sheet_role: str | None = None,
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
@@ -598,7 +599,9 @@ async def get_standard_package(
     package = _standard_package_or_404(repo, package_id, user)
     return {
         "package": package,
-        "items": repo.list_standard_package_items(package_id, sheet_name=sheet_name, limit=10000),
+        "items": repo.list_standard_package_items(
+            package_id, sheet_name=sheet_name, sheet_role=sheet_role, limit=10000
+        ),
     }
 
 
@@ -727,7 +730,7 @@ async def get_report_template(
     if active is None:
         active = next((item for item in packages if item["status"] == "active"), None)
     dictionary_items = (
-        repo.list_standard_package_items(str(active["package_id"]), sheet_name="02_数据字典")
+        repo.list_standard_package_items(str(active["package_id"]), sheet_role="dictionary")
         if active
         else []
     )
@@ -943,7 +946,7 @@ async def generate_report_draft(
     sections = build_chapter_context(
         template=template,
         standard_items=repo.list_standard_package_items(
-            str(package_id), sheet_name="09_报告章节映射"
+            str(package_id), sheet_role="report_section_mapping"
         ),
         facts=facts,
         subject_key=body.subject_key,
@@ -1145,7 +1148,7 @@ async def generate_report_section(
 
     standard_items = (
         repo.list_standard_package_items(
-            str(report["standard_package_id"]), sheet_name="09_报告章节映射"
+            str(report["standard_package_id"]), sheet_role="report_section_mapping"
         )
         if report.get("standard_package_id")
         else []
