@@ -430,9 +430,16 @@ class AssetReviewTemplateRepository:
             if row is None:
                 return None
             fields = conn.execute(
-                """SELECT field_code, confirmation_status FROM ar_data_dictionary_fields
-                   WHERE project_id = ?""",
-                (project_id,),
+                """SELECT f.field_code, f.confirmation_status
+                   FROM ar_data_dictionary_fields f
+                   JOIN (
+                     SELECT field_code, MAX(version_no) AS version_no
+                     FROM ar_data_dictionary_fields WHERE project_id = ?
+                     GROUP BY field_code
+                   ) latest ON latest.field_code = f.field_code
+                          AND latest.version_no = f.version_no
+                   WHERE f.project_id = ?""",
+                (project_id, project_id),
             ).fetchall()
         known_fields = {item["field_code"]: item["confirmation_status"] for item in fields}
         structure = json.loads(row["structure_json"] or "{}")
