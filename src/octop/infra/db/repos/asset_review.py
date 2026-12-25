@@ -576,7 +576,9 @@ class AssetReviewRepo:
                         {
                             "from_status": previous,
                             "to_status": mapping_status,
-                            "field_code": normalized_field_code if mapping_status == "mapped" else None,
+                            "field_code": normalized_field_code
+                            if mapping_status == "mapped"
+                            else None,
                             "comment": comment,
                         },
                         ensure_ascii=False,
@@ -1375,7 +1377,9 @@ class AssetReviewRepo:
                 int(report["created_by"]),
                 int(report["owner_user_id"]),
             }:
-                raise ValueError("report preparer and project owner cannot be the independent reviewer")
+                raise ValueError(
+                    "report preparer and project owner cannot be the independent reviewer"
+                )
             reviewer = conn.execute(
                 "SELECT id FROM users WHERE id = ?", (reviewer_user_id,)
             ).fetchone()
@@ -1412,8 +1416,13 @@ class AssetReviewRepo:
                 "(event_id, report_id, event_type, from_status, to_status, comment, actor_user_id, "
                 "reviewer_user_id, payload_json, created_at) VALUES (?, ?, 'submitted', ?, 'submitted', ?, ?, ?, '{}', ?)",
                 (
-                    new_ulid(), report_id, previous, comment.strip(),
-                    submitted_by, reviewer_user_id, ts,
+                    new_ulid(),
+                    report_id,
+                    previous,
+                    comment.strip(),
+                    submitted_by,
+                    reviewer_user_id,
+                    ts,
                 ),
             )
         return self.get_report(report_id)
@@ -1449,9 +1458,8 @@ class AssetReviewRepo:
                     "FROM asset_review_report_sections WHERE report_id = ?",
                     (report_id,),
                 ).fetchone()
-                if (
-                    int(sections["total"] or 0) == 0
-                    or int(sections["reviewed"] or 0) != int(sections["total"])
+                if int(sections["total"] or 0) == 0 or int(sections["reviewed"] or 0) != int(
+                    sections["total"]
                 ):
                     raise ValueError("all report sections must be reviewed before approval")
                 unresolved = conn.execute(
@@ -1471,8 +1479,17 @@ class AssetReviewRepo:
                 "INSERT INTO asset_review_report_workflow_events "
                 "(event_id, report_id, event_type, from_status, to_status, comment, actor_user_id, "
                 "reviewer_user_id, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)",
-                (new_ulid(), report_id, decision, previous, target, comment.strip(), reviewed_by,
-                 int(report["reviewer_user_id"]), ts),
+                (
+                    new_ulid(),
+                    report_id,
+                    decision,
+                    previous,
+                    target,
+                    comment.strip(),
+                    reviewed_by,
+                    int(report["reviewer_user_id"]),
+                    ts,
+                ),
             )
         return self.get_report(report_id)
 
@@ -1502,9 +1519,8 @@ class AssetReviewRepo:
                 "FROM asset_review_report_sections WHERE report_id = ?",
                 (report_id,),
             ).fetchone()
-            if (
-                int(sections["total"] or 0) == 0
-                or int(sections["reviewed"] or 0) != int(sections["total"])
+            if int(sections["total"] or 0) == 0 or int(sections["reviewed"] or 0) != int(
+                sections["total"]
             ):
                 raise ValueError("all report sections must remain reviewed before finalization")
             unresolved = conn.execute(
@@ -1525,8 +1541,12 @@ class AssetReviewRepo:
                 "reviewer_user_id, payload_json, created_at) VALUES (?, ?, 'finalized', 'approved', "
                 "'finalized', ?, ?, ?, '{}', ?)",
                 (
-                    new_ulid(), report_id, comment.strip(), finalized_by,
-                    report["reviewer_user_id"], ts,
+                    new_ulid(),
+                    report_id,
+                    comment.strip(),
+                    finalized_by,
+                    report["reviewer_user_id"],
+                    ts,
                 ),
             )
         return self.get_report(report_id)
@@ -1588,8 +1608,18 @@ class AssetReviewRepo:
                 "(issue_id, report_id, section_code, title, description, severity, status, "
                 "response_text, created_by, assigned_to, created_at, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, 'open', '', ?, ?, ?, ?)",
-                (issue_id, report_id, section_code, title.strip(), description.strip(), severity,
-                 created_by, assigned_to, ts, ts),
+                (
+                    issue_id,
+                    report_id,
+                    section_code,
+                    title.strip(),
+                    description.strip(),
+                    severity,
+                    created_by,
+                    assigned_to,
+                    ts,
+                    ts,
+                ),
             )
             conn.execute(
                 "INSERT INTO asset_review_report_issue_events "
@@ -1650,7 +1680,9 @@ class AssetReviewRepo:
                 int(issue["report_created_by"]),
                 int(issue["owner_user_id"]),
             }:
-                raise ValueError("only the report preparer or project owner can respond to an issue")
+                raise ValueError(
+                    "only the report preparer or project owner can respond to an issue"
+                )
             if decision == "resolve":
                 allowed_resolver = (
                     int(issue["owner_user_id"])
@@ -1664,9 +1696,14 @@ class AssetReviewRepo:
             conn.execute(
                 "UPDATE asset_review_report_issues SET status = ?, response_text = ?, "
                 "resolved_by = ?, resolved_at = ?, updated_at = ? WHERE issue_id = ?",
-                (target, response_text.strip() if decision == "respond" else issue["response_text"],
-                 actor_user_id if decision == "resolve" else None,
-                 ts if decision == "resolve" else None, ts, issue_id),
+                (
+                    target,
+                    response_text.strip() if decision == "respond" else issue["response_text"],
+                    actor_user_id if decision == "resolve" else None,
+                    ts if decision == "resolve" else None,
+                    ts,
+                    issue_id,
+                ),
             )
             conn.execute(
                 "INSERT INTO asset_review_report_issue_events "
