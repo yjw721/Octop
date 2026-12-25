@@ -145,6 +145,10 @@ export const assetReviewApi = {
     request<{ items: AssetReviewStandardPackageEvent[] }>(
       `/asset-review/standards/packages/${encodeURIComponent(packageId)}/events`,
     ),
+  listStandardItemEvents: (itemId: string) =>
+    request<{ items: AssetReviewStandardItemEvent[] }>(
+      `/asset-review/standards/items/${encodeURIComponent(itemId)}/events`,
+    ),
   reviewStandardItem: (
     itemId: string,
     decision: "confirmed" | "rejected",
@@ -304,6 +308,16 @@ export interface AssetReviewStandardPackageEvent {
   from_status: string;
   to_status: string;
   payload: Record<string, unknown>;
+  actor_user_id: number;
+  created_at: number;
+}
+
+export interface AssetReviewStandardItemEvent {
+  event_id: string;
+  item_id: string;
+  from_state: string;
+  to_state: string;
+  comment: string;
   actor_user_id: number;
   created_at: number;
 }
