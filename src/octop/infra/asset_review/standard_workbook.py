@@ -497,9 +497,7 @@ def parse_standard_workbook(
                 "",
             )
             referenced_codes = [
-                code.strip()
-                for code in re.split(r"[,，;；、\n]+", str(raw_codes))
-                if code.strip()
+                code.strip() for code in re.split(r"[,，;；、\n]+", str(raw_codes)) if code.strip()
             ]
             for field_code in referenced_codes:
                 if field_code.casefold() not in dictionary:
