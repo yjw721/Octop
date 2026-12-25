@@ -46,3 +46,60 @@ export const assetReviewApi = {
       body: JSON.stringify(body),
     }),
 };
+
+export interface AssetReviewDocument {
+  document_id: string;
+  project_id: string;
+  document_name: string;
+  document_type: string;
+  mime_type?: string | null;
+  file_size: number;
+  checksum_sha256?: string | null;
+  parse_status: "pending" | "processing" | "completed" | "failed";
+  metadata_json?: string;
+  uploaded_by_user_id: number;
+  created_at: number;
+  parsed_at?: number | null;
+  page_count?: number | null;
+  extracted_char_count?: number;
+  parse_error?: string | null;
+}
+
+export const assetReviewDocumentApi = {
+  list: (projectId: string) =>
+    request<AssetReviewDocument>("/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/documents"),
+  upload: (projectId: string, file: File) =>
+    request<AssetReviewDocument>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/documents",
+      {
+        method: "POST",
+        body: file,
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+          "X-File-Name": encodeURIComponent(file.name),
+        },
+      },
+    ),
+  parse: (projectId: string, documentId: string, ocr = false) =>
+    request<{
+      document_id: string;
+      parse_status: string;
+      page_count: number | null;
+      extracted_char_count: number;
+      parser: string;
+      ocr_used: boolean;
+      text_preview: string;
+    }>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/documents/" + encodeURIComponent(documentId) + "/parse",
+      { method: "POST", body: JSON.stringify({ ocr }) },
+    ),
+  delete: (projectId: string, documentId: string) =>
+    request<void>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/documents/" + encodeURIComponent(documentId),
+      { method: "DELETE" },
+    ),
+  readText: (projectId: string, documentId: string) =>
+    request<{ document_id: string; text: string }>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/documents/" + encodeURIComponent(documentId) + "/text",
+    ),
+};
