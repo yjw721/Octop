@@ -14,11 +14,13 @@ from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.db.repos.users import UserRepo
 
 
+
 @pytest.fixture
 def db(tmp_path: Path) -> SqlitePool:
     pool = SqlitePool(tmp_path / "asset-review.db")
     run_migrations(pool)
     return pool
+
 
 @pytest.fixture
 def owner_id(db: SqlitePool) -> int:
@@ -832,8 +834,7 @@ def test_report_review_workflow_requires_distinct_reviewer_and_resolved_issues(
     assert finalized["workflow_status"] == "finalized"
     assert finalized["status"] == "finalized"
     assert [
-        event["event_type"]
-        for event in repo.list_report_workflow_events(report["report_id"])
+        event["event_type"] for event in repo.list_report_workflow_events(report["report_id"])
     ] == [
         "finalized",
         "approve",
@@ -844,4 +845,3 @@ def test_report_review_workflow_requires_distinct_reviewer_and_resolved_issues(
         "respond",
         "created",
     ]
-
