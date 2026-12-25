@@ -100,7 +100,7 @@
 ## 5. 跨阶段技术验收
 
 - SQLite 全量迁移从空库执行成功，重复启动不重复破坏数据；当前迁移版本为 042，并验证 v39、v40、v41 历史库升级路径。
-- PostgreSQL 从空库执行全部迁移成功；覆盖版本 033–042，并验证关键外键、唯一约束、索引、事务和并发行为。
+- PostgreSQL 在真实 PostgreSQL 实例中以 OCTOP v32 基础表为前置，按顺序执行 Asset Review 迁移 033–042；验证版本推进、关键外键、唯一约束、索引和审核事件删除限制。该测试不替代 OCTOP 001–032 的基础库升级验收。
 - 已存在的 SQLite/PostgreSQL 数据库升级路径通过回归测试。
 - API 鉴权、项目隔离、对象下载、上传限制和文件完整性校验通过。
 - 前端类型检查、后端 lint/type check、单元测试、集成测试和 E2E 测试均通过。
@@ -109,7 +109,7 @@
 
 ## 6. 当前已知待验收事项
 
-- PR 描述明确说明：PostgreSQL migrations 尚未在真实 PostgreSQL 实例独立执行。
+- 已新增 CI 专用 PostgreSQL 16 服务和集成测试，使用隔离 schema 执行迁移 033–042；只有当前 head 的该 job 成功后，才可将 PostgreSQL Asset Review 迁移标记为通过。
 - 当前 PR 的 CI 需以最新提交重新确认；pending/in-progress/cancelled 均不能作为通过。通过 GitHub 内容 API 提交的后续代码尚未取得对应 Actions 结果时，不得引用旧 SHA 的 CI 结果作为证明。
 - 现有单元测试主要覆盖解析器、模板变量、报告上下文和 SQLite repository；尚需完整 API/UI E2E 与真实工作簿回归。
 - DOCX 变量跨 runs 的替换可能改变段落内 run 级格式；必须增加格式保真测试，未解决前不得将模板渲染判定为完整通过。
