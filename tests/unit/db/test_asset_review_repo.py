@@ -49,7 +49,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_chapter_drafts",
         "asset_review_chapter_draft_events",
     }.issubset(tables)
-    assert version == 41
+    assert version == 42
     with db.connect() as conn:
         item_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(asset_review_standard_items)")
@@ -59,7 +59,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     # Re-running startup migrations must be idempotent.
     run_migrations(db)
     with db.connect() as conn:
-        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 41
+        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 42
 
     # Simulate a database restored at v39 and verify both later upgrades.
     with db.connect() as conn:
@@ -75,7 +75,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
             "SELECT 1 FROM sqlite_master WHERE type = 'table' "
             "AND name = 'asset_review_standard_package_events'"
         ).fetchone()
-    assert upgraded_version == 41
+    assert upgraded_version == 42
     assert upgraded_table is not None
 
 
@@ -606,3 +606,48 @@ def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
     assert version == 41
     assert row["sheet_role"] == "dictionary"
     assert row["canonical_field_code"] == "LEGACY_FIELD"
+
+def test_standard_item_review_history_prevents_item_deletion(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    package = repo.create_standard_package(
+        package_id="01ARZ3NDEKTSV4RRFFQ69G5FAY",
+        owner_user_id=owner_id,
+        name="Audit retention standards",
+        source_filename="standards.xlsx",
+        source_sha256="e" * 64,
+        source_storage_key="audit/source.xlsx",
+        summary={},
+        items=[
+            {
+                "sheet_name": "Institution Rules",
+                "sheet_role": "professional_rule",
+                "row_number": 4,
+                "item_key": "RULE-RETENTION",
+                "payload": {"rule_code": "RULE-RETENTION"},
+                "responsibility": [],
+                "source_status": "",
+            }
+        ],
+        created_by=owner_id,
+    )
+    item = repo.list_standard_package_items(package["package_id"])[0]
+    repo.review_standard_item(
+        item_id=item["item_id"],
+        decision="confirmed",
+        comment="已完成专业审核",
+        reviewed_by=owner_id,
+    )
+
+    with pytest.raises(sqlite3.IntegrityError):
+        with db.connect() as conn:
+            conn.execute(
+                "DELETE FROM asset_review_standard_items WHERE item_id = ?",
+                (item["item_id"],),
+            )
+
+    events = repo.list_standard_item_events(item["item_id"])
+    assert len(events) == 1
+    assert events[0]["to_state"] == "confirmed"
+\n
