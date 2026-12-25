@@ -1,6 +1,7 @@
 from octop.infra.asset_review.report_pipeline import (
     SourceBlock, assemble_report_context, build_render_values,
-    detect_fact_conflicts, propose_field_matches,
+    detect_fact_conflicts, propose_field_matches, render_docx_template,
+    unresolved_docx_variables,
 )
 
 def test_proposals_keep_source_and_pending_status():
@@ -31,3 +32,25 @@ def test_render_values_only_include_confirmed_current_facts():
         {"field_code":"B","value":2,"review_status":"pending","is_current":True},
         {"field_code":"C","value":3,"review_status":"confirmed","is_current":False},
     ])=={"A":1}
+
+
+def test_docx_render_uses_configured_mapping_and_reports_unresolved():
+    from io import BytesIO
+    from docx import Document
+    source = Document()
+    source.add_paragraph("基准日：{{valuation_date}}；缺失：{{missing_field}}")
+    buffer = BytesIO()
+    source.save(buffer)
+    template = buffer.getvalue()
+    unresolved = unresolved_docx_variables(
+        template, {"valuation_date": "VALUATION_DATE"},
+        {"VALUATION_DATE": "2026-06-30"},
+    )
+    assert unresolved == ["missing_field"]
+    rendered = render_docx_template(
+        template, {"VALUATION_DATE": "2026-06-30"},
+        {"valuation_date": "VALUATION_DATE"},
+    )
+    output = Document(BytesIO(rendered))
+    assert "2026-06-30" in output.paragraphs[0].text
+    assert "{{missing_field}}" in output.paragraphs[0].text
