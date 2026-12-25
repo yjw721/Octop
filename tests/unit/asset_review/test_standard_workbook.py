@@ -86,7 +86,5 @@ def test_parser_prefers_professional_confirmation_over_rule_draft_status() -> No
     output = BytesIO()
     workbook.save(output)
     result = parse_standard_workbook(output.getvalue(), "institution.xlsx")
-    rule = next(
-        item for item in result["items"] if item["sheet_name"] == "05_CEL审核规则"
-    )
+    rule = next(item for item in result["items"] if item["sheet_name"] == "05_CEL审核规则")
     assert rule["source_status"] == "待机构确认"
