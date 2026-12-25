@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   AuditOutlined,
   FileSearchOutlined,
+  FileOutlined,
   FileTextOutlined,
   FolderOpenOutlined,
   SafetyCertificateOutlined,
@@ -14,7 +15,9 @@ import {
   Form,
   Input,
   Modal,
+  Popconfirm,
   Row,
+  Select,
   Space,
   Statistic,
   Table,
@@ -28,6 +31,8 @@ import {
   assetReviewApi,
   type AssetReviewProject,
   type AssetReviewProjectWrite,
+  assetReviewDocumentApi,
+  type AssetReviewDocument,
 } from "../../api/modules/assetReview";
 
 const { Title, Paragraph, Text } = Typography;
@@ -35,6 +40,7 @@ const { Title, Paragraph, Text } = Typography;
 const sections = [
   { key: "overview", label: "工作台", icon: <FolderOpenOutlined />, path: "/asset-review" },
   { key: "projects", label: "评估项目", icon: <FolderOpenOutlined />, path: "/asset-review/projects" },
+  { key: "documents", label: "项目资料", icon: <FileOutlined />, path: "/asset-review/documents" },
   { key: "writing", label: "报告编写", icon: <FileTextOutlined />, path: "/asset-review/writing" },
   { key: "review", label: "报告审核", icon: <AuditOutlined />, path: "/asset-review/review" },
   { key: "rectification", label: "问题整改", icon: <SafetyCertificateOutlined />, path: "/asset-review/rectification" },
@@ -43,6 +49,7 @@ const sections = [
 ];
 
 const descriptions: Record<string, string> = {
+  documents: "集中管理评估项目的申报资料、权属资料、财务资料及其他工作底稿，支持文档解析与文本提取。",
   writing: "围绕项目资料、报告模板和字段映射开展报告编制。",
   review: "按审核任务、专业规则和报告版本组织审核工作。",
   rectification: "跟踪审核问题、责任分配、修改说明和复核结果。",
@@ -71,6 +78,12 @@ export default function AssetReviewPage() {
   const [creating, setCreating] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [form] = Form.useForm<AssetReviewProjectWrite>();
+  const [documentProjectId, setDocumentProjectId] = useState<string>();
+  const [documents, setDocuments] = useState<AssetReviewDocument[]>([]);
+  const [documentsLoading, setDocumentsLoading] = useState(false);
+  const [documentBusy, setDocumentBusy] = useState<string | null>(null);
+  const [previewText, setPreviewText] = useState("");
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const loadProjects = useCallback(async () => {
     setLoading(true);
@@ -84,8 +97,22 @@ export default function AssetReviewPage() {
   }, []);
 
   useEffect(() => {
-    if (active === "projects") void loadProjects();
+    if (active === "projects" || active === "documents") void loadProjects();
   }, [active, loadProjects]);
+
+  useEffect(() => {
+    if (active !== "documents" || !documentProjectId) {
+      setDocuments([]);
+      return;
+    }
+    let alive = true;
+    setDocumentsLoading(true);
+    void assetReviewDocumentApi.list(documentProjectId)
+      .then((items) => { if (alive) setDocuments(items); })
+      .catch(() => { if (alive) message.error("项目资料加载失败"); })
+      .finally(() => { if (alive) setDocumentsLoading(false); });
+    return () => { alive = false; };
+  }, [active, documentProjectId]);
 
   const createProject = async (values: AssetReviewProjectWrite) => {
     setCreating(true);
@@ -101,6 +128,80 @@ export default function AssetReviewPage() {
       setCreating(false);
     }
   };
+
+
+  const uploadDocument = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !documentProjectId) return;
+    setDocumentBusy("upload");
+    try {
+      await assetReviewDocumentApi.upload(documentProjectId, file);
+      message.success("资料上传成功");
+      setDocuments(await assetReviewDocumentApi.list(documentProjectId));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "资料上传失败");
+    } finally {
+      setDocumentBusy(null);
+    }
+  };
+
+  const parseDocument = async (record: AssetReviewDocument) => {
+    if (!documentProjectId) return;
+    setDocumentBusy(record.document_id);
+    try {
+      const result = await assetReviewDocumentApi.parse(documentProjectId, record.document_id, false);
+      setPreviewText(result.text_preview);
+      setPreviewOpen(true);
+      message.success("文档解析完成");
+      setDocuments(await assetReviewDocumentApi.list(documentProjectId));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "文档解析失败");
+      setDocuments(await assetReviewDocumentApi.list(documentProjectId));
+    } finally {
+      setDocumentBusy(null);
+    }
+  };
+
+  const deleteDocument = async (record: AssetReviewDocument) => {
+    if (!documentProjectId) return;
+    try {
+      await assetReviewDocumentApi.delete(documentProjectId, record.document_id);
+      message.success("资料已删除");
+      setDocuments(await assetReviewDocumentApi.list(documentProjectId));
+    } catch {
+      message.error("资料删除失败");
+    }
+  };
+
+  const documentColumns: ColumnsType<AssetReviewDocument> = [
+    { title: "资料名称", dataIndex: "document_name", key: "document_name", render: (value: string) => <Text strong>{value}</Text> },
+    { title: "类型", dataIndex: "document_type", key: "document_type" },
+    { title: "大小", dataIndex: "file_size", key: "file_size", render: (value: number) => value < 1024 * 1024 ? (value / 1024).toFixed(1) + " KB" : (value / 1024 / 1024).toFixed(2) + " MB" },
+    { title: "解析状态", dataIndex: "parse_status", key: "parse_status", render: (value: string) => <Tag color={value === "completed" ? "success" : value === "failed" ? "error" : value === "processing" ? "processing" : "default"}>{({ pending: "待解析", processing: "解析中", completed: "已完成", failed: "失败" } as Record<string, string>)[value] || value}</Tag> },
+    { title: "提取字符", dataIndex: "extracted_char_count", key: "extracted_char_count", render: (value?: number) => value ? value.toLocaleString() : "—" },
+    { title: "上传时间", dataIndex: "created_at", key: "created_at", render: formatTimestamp },
+    {
+      title: "操作",
+      key: "actions",
+      render: (_, record) => (
+        <Space>
+          <Button size="small" loading={documentBusy === record.document_id} disabled={documentBusy !== null} onClick={() => void parseDocument(record)}>解析</Button>
+          {record.parse_status === "completed" && <Button size="small" onClick={async () => {
+            if (!documentProjectId) return;
+            try {
+              const result = await assetReviewDocumentApi.readText(documentProjectId, record.document_id);
+              setPreviewText(result.text);
+              setPreviewOpen(true);
+            } catch { message.error("读取提取文本失败"); }
+          }}>查看文本</Button>}
+          <Popconfirm title="确定删除该项目资料？" onConfirm={() => void deleteDocument(record)}>
+            <Button size="small" danger>删除</Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
 
   const columns: ColumnsType<AssetReviewProject> = [
     {
@@ -184,6 +285,54 @@ export default function AssetReviewPage() {
             scroll={{ x: 900 }}
           />
         </Card>
+      ) : active === "documents" ? (
+        <>
+          <Card
+            title="项目资料管理"
+            extra={
+              <Space>
+                <Select
+                  showSearch
+                  optionFilterProp="label"
+                  placeholder="选择评估项目"
+                  style={{ width: 300 }}
+                  value={documentProjectId}
+                  onChange={setDocumentProjectId}
+                  options={projects.map((project) => ({ value: project.project_id, label: (project.project_code ? project.project_code + " · " : "") + project.name }))}
+                />
+                <label>
+                  <input
+                    type="file"
+                    accept=".pdf,.docx,.xlsx,.xls,.csv"
+                    disabled={!documentProjectId || documentBusy !== null}
+                    onChange={(event) => void uploadDocument(event)}
+                    style={{ display: "none" }}
+                    id="asset-review-document-upload"
+                  />
+                  <Button type="primary" disabled={!documentProjectId || documentBusy !== null} loading={documentBusy === "upload"} onClick={() => document.getElementById("asset-review-document-upload")?.click()}>
+                    上传资料
+                  </Button>
+                </label>
+              </Space>
+            }
+          >
+            <Paragraph type="secondary">
+              支持 PDF、DOCX、XLSX、XLS、CSV。文件存储在 OCTOP 本机持久化目录，上传后可执行文本解析；扫描件 OCR 需在部署环境安装 OCR 扩展。
+            </Paragraph>
+            <Table
+              rowKey="document_id"
+              columns={documentColumns}
+              dataSource={documents}
+              loading={documentsLoading}
+              pagination={{ pageSize: 10, showSizeChanger: false }}
+              locale={{ emptyText: <Empty description={documentProjectId ? "该项目暂无资料" : "请先选择一个评估项目"} /> }}
+              scroll={{ x: 1000 }}
+            />
+          </Card>
+          <Modal title="文档提取文本预览" open={previewOpen} onCancel={() => setPreviewOpen(false)} footer={null} width={900}>
+            <Input.TextArea value={previewText} readOnly autoSize={{ minRows: 12, maxRows: 24 }} />
+          </Modal>
+        </>
       ) : (
         <Card>
           <Title level={4}>{current?.label}</Title>
