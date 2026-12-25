@@ -1433,6 +1433,15 @@ async def list_chapter_draft_events(
     return {"items": repo.list_chapter_draft_events(draft_id)}
 
 
+@router.get("/review-inbox")
+async def list_assigned_report_review_inbox(
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    return {"items": repo.list_reports_for_reviewer(user.id)}
+
+
 @router.post("/reports/{report_id}/submit")
 async def submit_report_for_review(
     report_id: str,
