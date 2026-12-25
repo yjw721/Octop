@@ -104,6 +104,9 @@ def suggest_variable_mappings(
     """Return exact identifier matches only; suggestions never confirm mappings."""
     candidates: dict[str, set[str]] = {}
     for item in dictionary_items:
+        review_state = item.get("review_state")
+        if review_state is not None and review_state != "confirmed":
+            continue
         payload = item.get("payload") or {}
         if not isinstance(payload, Mapping):
             continue
