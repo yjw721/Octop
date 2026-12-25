@@ -634,11 +634,7 @@ async def get_report_template(
     project = _project_or_404(repo, str(template["project_id"]), user)
     packages = repo.list_standard_packages(user_id=int(project["owner_user_id"]))
     active = next(
-        (
-            item
-            for item in packages
-            if item["package_id"] == template.get("standard_package_id")
-        ),
+        (item for item in packages if item["package_id"] == template.get("standard_package_id")),
         None,
     )
     if active is None:
