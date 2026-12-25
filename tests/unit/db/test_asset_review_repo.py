@@ -38,8 +38,11 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_standard_packages",
         "asset_review_standard_items",
         "asset_review_standard_events",
+        "asset_review_report_templates",
+        "asset_review_template_variables",
+        "asset_review_template_events",
     }.issubset(tables)
-    assert version == 35
+    assert version == 36
 
 
 def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: int) -> None:
@@ -264,3 +267,119 @@ def test_standard_workbook_package_review_and_activation(db: SqlitePool, owner_i
             (items[0]["item_id"],),
         ).fetchone()[0]
     assert event_count == 1
+
+
+def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_id: int) -> None:
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="商誉减值测试",
+        project_type="goodwill_impairment",
+    )
+    package_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    package = repo.create_standard_package(
+        package_id=package_id,
+        owner_user_id=owner_id,
+        name="已确认字段字典",
+        source_filename="dictionary.xlsx",
+        source_sha256="d" * 64,
+        source_storage_key=f"{package_id}/source.bin",
+        summary={"item_count": 1},
+        items=[{
+            "sheet_name": "02_数据字典",
+            "row_number": 7,
+            "item_key": "字段编码=VALUATION_DATE",
+            "payload": {
+                "标准字段编码（Field Code）": "VALUATION_DATE",
+                "字段中文名称": "评估基准日",
+            },
+            "responsibility": ["评估机构填写"],
+        }],
+        created_by=owner_id,
+    )
+    dictionary_item = repo.list_standard_package_items(package_id)[0]
+    repo.review_standard_item(
+        item_id=dictionary_item["item_id"],
+        decision="confirmed",
+        comment="专业确认",
+        reviewed_by=owner_id,
+    )
+    repo.activate_standard_package(package_id)
+
+    document = repo.create_document(
+        project_id=project["project_id"],
+        filename="goodwill-report.docx",
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        byte_size=100,
+        sha256="e" * 64,
+        storage_key="template/source.bin",
+        created_by=owner_id,
+        document_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    )
+    first = repo.create_report_template(
+        project_id=project["project_id"],
+        source_document_id=document["document_id"],
+        template_code="GOODWILL-REPORT",
+        name="商誉减值测试报告",
+        business_type="goodwill_impairment",
+        report_type="valuation_report",
+        source_sha256=document["sha256"],
+        structure={"headings": [{"text": "评估结论"}]},
+        variables=[
+            {"name": "valuation_date", "occurrence_count": 2, "locations": []},
+            {"name": "legacy_note", "occurrence_count": 1, "locations": []},
+        ],
+        created_by=owner_id,
+    )
+    assert first["version"] == 1
+    with pytest.raises(ValueError, match="all template variables"):
+        repo.publish_report_template(template_id=first["template_id"], published_by=owner_id)
+    with pytest.raises(ValueError, match="active professionally confirmed dictionary"):
+        repo.map_report_template_variable(
+            template_id=first["template_id"],
+            variable_name="valuation_date",
+            mapping_status="mapped",
+            field_code="UNCONFIRMED_FIELD",
+            comment="",
+            reviewed_by=owner_id,
+        )
+    mapped = repo.map_report_template_variable(
+        template_id=first["template_id"],
+        variable_name="valuation_date",
+        mapping_status="mapped",
+        field_code="VALUATION_DATE",
+        comment="精确字段编码匹配后由专业人员确认",
+        reviewed_by=owner_id,
+    )
+    assert mapped is not None
+    assert mapped["mapping_status"] == "mapped"
+    ignored = repo.map_report_template_variable(
+        template_id=first["template_id"],
+        variable_name="legacy_note",
+        mapping_status="ignored",
+        field_code=None,
+        comment="历史固定说明，不作为动态字段",
+        reviewed_by=owner_id,
+    )
+    assert ignored is not None
+    published = repo.publish_report_template(
+        template_id=first["template_id"], published_by=owner_id
+    )
+    assert published is not None
+    assert published["status"] == "published"
+
+    second = repo.create_report_template(
+        project_id=project["project_id"],
+        source_document_id=document["document_id"],
+        template_code="GOODWILL-REPORT",
+        name="商誉减值测试报告修订版",
+        business_type="goodwill_impairment",
+        report_type="valuation_report",
+        source_sha256=document["sha256"],
+        structure={},
+        variables=[],
+        created_by=owner_id,
+    )
+    assert second["version"] == 2
+    with pytest.raises(ValueError, match="referenced by a report template"):
+        repo.delete_document(document["document_id"])

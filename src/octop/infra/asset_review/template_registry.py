@@ -3,21 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from io import BytesIO
-from typing import Any, Iterable, Mapping
+from typing import Any, Mapping
 
-_VARIABLE_RE = re.compile(r"\\{\\{\\s*([^{}]+?)\\s*\\}\\}")
+_VARIABLE_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 _MAX_VARIABLES = 5000
 _MAX_PARAGRAPHS = 100_000
-
-
-def _paragraphs(container: Any) -> Iterable[Any]:
-    yield from container.paragraphs
-    for table in container.tables:
-        for row in table.rows:
-            for cell in row.cells:
-                yield from _paragraphs(cell)
 
 
 def _normal(value: Any) -> str:
