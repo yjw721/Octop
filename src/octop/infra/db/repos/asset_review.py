@@ -49,7 +49,10 @@ class AssetReviewRepo:
         sql += " ORDER BY updated_at DESC, project_id"
         with self._db.connect() as conn:
             rows = conn.execute(sql, params).fetchall()
-        return [dict(row) for row in rows]
+        items = [dict(row) for row in rows]
+        for item in items:
+            item["metadata"] = json.loads(item.pop("metadata_json") or "{}")
+        return items
 
     def get_project(self, project_id: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:

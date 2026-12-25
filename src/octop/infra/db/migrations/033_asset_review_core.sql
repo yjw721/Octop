@@ -43,3 +43,4 @@ CREATE TABLE IF NOT EXISTS asset_review_fact_reviews (
 );
 CREATE INDEX IF NOT EXISTS idx_asset_review_fact_reviews_version
   ON asset_review_fact_reviews(fact_version_id, id DESC);
+UPDATE _schema_version SET version = 33;
