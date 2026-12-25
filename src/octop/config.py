@@ -624,6 +624,8 @@ def validate_persisted_config(raw: dict[str, Any]) -> None:
         _parse_backup_section(raw.get("backup"))
     if "capabilities" in raw:
         _parse_capabilities_section(raw.get("capabilities"))
+    if "asset_review_workbook" in raw:
+        _parse_asset_review_workbook_section(raw.get("asset_review_workbook"))
 
 
 @cache
