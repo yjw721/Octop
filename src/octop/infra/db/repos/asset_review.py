@@ -1006,6 +1006,15 @@ class AssetReviewRepo:
         draft_id = new_ulid()
         ts = now_ts()
         with self._db.transaction() as conn:
+            section_query = (
+                "SELECT section_id FROM asset_review_report_sections "
+                "WHERE report_id = ? AND section_code = ?"
+            )
+            if self._db.dialect == "postgresql":
+                section_query += " FOR UPDATE"
+            section_row = conn.execute(section_query, (report_id, section_code)).fetchone()
+            if section_row is None:
+                raise ValueError("report section does not exist")
             version_row = conn.execute(
                 "SELECT COALESCE(MAX(version), 0) + 1 AS next_version "
                 "FROM asset_review_chapter_drafts WHERE report_id = ? AND section_code = ?",
@@ -1088,10 +1097,25 @@ class AssetReviewRepo:
         if decision not in {"accepted", "rejected"}:
             raise ValueError("invalid chapter draft decision")
         with self._db.transaction() as conn:
-            row = conn.execute(
-                "SELECT * FROM asset_review_chapter_drafts WHERE draft_id = ?",
+            draft_hint = conn.execute(
+                "SELECT report_id, section_code FROM asset_review_chapter_drafts WHERE draft_id = ?",
                 (draft_id,),
             ).fetchone()
+            if draft_hint is None:
+                return None
+            section_query = (
+                "SELECT section_id FROM asset_review_report_sections "
+                "WHERE report_id = ? AND section_code = ?"
+            )
+            if self._db.dialect == "postgresql":
+                section_query += " FOR UPDATE"
+            conn.execute(
+                section_query, (draft_hint["report_id"], draft_hint["section_code"])
+            ).fetchone()
+            draft_query = "SELECT * FROM asset_review_chapter_drafts WHERE draft_id = ?"
+            if self._db.dialect == "postgresql":
+                draft_query += " FOR UPDATE"
+            row = conn.execute(draft_query, (draft_id,)).fetchone()
             if row is None:
                 return None
             draft = self._decode_chapter_draft(row) or {}

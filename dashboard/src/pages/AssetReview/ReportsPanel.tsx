@@ -28,6 +28,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
   const [editContent, setEditContent] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const [reviewingDraft, setReviewingDraft] = useState<string>();
+  const [reviewComments, setReviewComments] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -135,9 +136,11 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
   const reviewDraft = async (draft: AssetReviewChapterDraft, decision: "accepted" | "rejected") => {
     setReviewingDraft(draft.draft_id);
     try {
-      const comment = decision === "accepted" && (draft.missing_data.length || draft.warnings.length)
-        ? "已逐项核查缺失资料及提示，人工确认接受。"
-        : decision === "accepted" ? "章节内容及事实引用已核验。" : "退回评估人员补充或修改。";
+      const comment = reviewComments[draft.draft_id] ?? "";
+      if (decision === "accepted" && (draft.missing_data.length || draft.warnings.length) && !comment.trim()) {
+        message.warning("本章节存在缺失资料或警示，请填写审核意见后再接受。");
+        return;
+      }
       const result = await assetReviewApi.reviewChapterDraft(draft.draft_id, decision, comment);
       const key = chapterKey(draft.report_id, draft.section_code);
       setChapterDrafts((current) => ({
@@ -274,6 +277,17 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                         <Space wrap style={{ marginTop: 8 }}>
                           {draft.status === "draft" && drafts[0]?.draft_id === draft.draft_id ? (
                             <>
+                              <Input
+                                size="small"
+                                style={{ width: 300 }}
+                                placeholder="审核意见（存在缺失资料或警示时必填）"
+                                value={reviewComments[draft.draft_id] ?? ""}
+                                onChange={(event) => setReviewComments((current) => ({
+                                  ...current,
+                                  [draft.draft_id]: event.target.value,
+                                }))}
+                                maxLength={4000}
+                              />
                               <Button size="small" onClick={() => openEditor(draft)}>人工修改</Button>
                               <Popconfirm
                                 title="确认接受本章节？"
