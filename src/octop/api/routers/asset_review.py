@@ -1632,7 +1632,8 @@ async def download_project_report(
         raise HTTPException(status_code=404, detail="generated report file not found") from exc
     if hashlib.sha256(content).hexdigest() != report["file_sha256"]:
         raise HTTPException(status_code=500, detail="generated report integrity check failed")
-    filename = f"asset-review-report-{report_id}-draft-v{report['version']}.docx"
+    file_stage = "final" if report.get("workflow_status") == "finalized" else "draft"
+    filename = f"asset-review-report-{report_id}-{file_stage}-v{report['version']}.docx"
     return StreamingResponse(
         BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
