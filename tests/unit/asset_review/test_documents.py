@@ -55,6 +55,17 @@ def test_document_repository_scopes_records_and_enforces_write_role(tmp_path: Pa
                 document_type="source", storage_key="other.pdf", mime_type="application/pdf",
                 file_size=1, checksum="x",
             )
+        with pytest.raises(PermissionError):
+            repo.set_parse_result(
+                project["project_id"], record["document_id"], 2, status="completed",
+                extracted_text_key="text.txt", page_count=2, extracted_char_count=80,
+                parse_error=None, parser="pypdf",
+            )
+        repo.start_parse(project["project_id"], record["document_id"], 1)
+        with pytest.raises(RuntimeError):
+            repo.start_parse(project["project_id"], record["document_id"], 1)
+        with pytest.raises(RuntimeError):
+            repo.delete(project["project_id"], record["document_id"], 1)
         repo.set_parse_result(
             project["project_id"], record["document_id"], 1, status="completed",
             extracted_text_key="text.txt", page_count=2, extracted_char_count=80,
