@@ -46,6 +46,14 @@
       "目标字段编码",
       "Target Code"
     ],
+    "field_name_columns": [
+      "英文/系统字段名（可选）",
+      "系统字段名",
+      "英文名称",
+      "字段英文名称",
+      "系统变量名",
+      "English Name"
+    ],
     "status_column_priority": [
       "专业确认状态",
       "确认状态",
@@ -76,6 +84,7 @@
 | `responsibility_header` | 标识填写责任行的首列名称 |
 | `field_code_columns` | 数据字典中规范字段编码列的候选别名 |
 | `mapping_target_columns` | 字段映射中目标规范字段编码列的候选别名 |
+| `field_name_columns` | 字典中用于生成 Word 模板变量精确匹配建议的系统字段名/英文别名列；建议只提示，不自动确认 |
 | `status_column_priority` | 导入时保留源状态所采用的优先级；不代表自动审核通过 |
 | `key_column_tokens` | 用于识别稳定行标识列的名称片段 |
 | `header_scan_rows` | 表头扫描范围 |
