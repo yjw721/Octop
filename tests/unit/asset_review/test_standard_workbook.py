@@ -333,3 +333,37 @@ def test_profile_rejects_ambiguous_sheet_role_aliases() -> None:
                 "metadata_sheet_tokens": [],
             },
         )
+
+
+
+def test_explicit_role_map_does_not_inherit_legacy_sheet_aliases() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "Institution Catalog"
+    dictionary.append(["Canonical Code", "Name"])
+    dictionary.append(["FIELD_001", "Asset value"])
+    legacy_mapping = workbook.create_sheet("03_字段映射")
+    legacy_mapping.append(["Mapping ID", "Target Code"])
+    legacy_mapping.append(["MAP_001", "FIELD_001"])
+    output = BytesIO()
+    workbook.save(output)
+
+    result = parse_standard_workbook(
+        output.getvalue(),
+        "institution.xlsx",
+        profile={
+            "sheet_roles": {"dictionary": ["Institution Catalog"]},
+            "required_sheet_roles": ["dictionary"],
+            "metadata_sheet_tokens": [],
+            "field_code_columns": ["Canonical Code"],
+            "mapping_target_columns": ["Target Code"],
+        },
+    )
+
+    assert result["summary"]["sheet_roles"] == {
+        "Institution Catalog": "dictionary"
+    }
+    legacy_item = next(
+        item for item in result["items"] if item["sheet_name"] == "03_字段映射"
+    )
+    assert legacy_item["sheet_role"] is None
