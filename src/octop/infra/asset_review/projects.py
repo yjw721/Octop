@@ -27,7 +27,9 @@ class AssetReviewProjectRepository:
     def __init__(self, db: DatabasePool) -> None:
         self._db = db
 
-    def list_for_user(self, user_id: int, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+    def list_for_user(
+        self, user_id: int, *, limit: int = 50, offset: int = 0
+    ) -> list[dict[str, Any]]:
         with self._db.connect() as conn:
             rows = conn.execute(
                 """
@@ -68,7 +70,9 @@ class AssetReviewProjectRepository:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    project_id, values.get("project_code") or None, values["name"],
+                    project_id,
+                    values.get("project_code") or None,
+                    values["name"],
                     values.get("valuation_purpose"), values.get("valuation_type"),
                     values.get("client_name"), values.get("appraised_entity_name"),
                     values.get("benchmark_date"), values.get("description"),
@@ -90,7 +94,14 @@ class AssetReviewProjectRepository:
                     target_id, details_json, created_at
                 ) VALUES (?, ?, ?, 'project.created', 'project', ?, ?, ?)
                 """,
-                (new_ulid(), project_id, owner_user_id, project_id, _dump({"name": values["name"]}), now),
+                (
+                    new_ulid(),
+                    project_id,
+                    owner_user_id,
+                    project_id,
+                    _dump({"name": values["name"]}),
+                    now,
+                ),
             )
         result = self.get_for_user(project_id, owner_user_id)
         assert result is not None
@@ -100,9 +111,15 @@ class AssetReviewProjectRepository:
         self, project_id: str, user_id: int, values: dict[str, Any]
     ) -> dict[str, Any] | None:
         allowed = {
-            "project_code", "name", "valuation_purpose", "valuation_type",
-            "client_name", "appraised_entity_name", "benchmark_date",
-            "description", "status",
+            "project_code",
+            "name",
+            "valuation_purpose",
+            "valuation_type",
+            "client_name",
+            "appraised_entity_name",
+            "benchmark_date",
+            "description",
+            "status",
         }
         updates = {key: value for key, value in values.items() if key in allowed}
         if not updates:
@@ -113,7 +130,11 @@ class AssetReviewProjectRepository:
         assignments = ", ".join(f"{key} = ?" for key in updates)
         with self._db.transaction() as conn:
             member = conn.execute(
-                "SELECT member_role FROM ar_project_members WHERE project_id = ? AND user_id = ?",
+                """
+                SELECT member_role
+                FROM ar_project_members
+                WHERE project_id = ? AND user_id = ?
+                """,
                 (project_id, user_id),
             ).fetchone()
             if member is None:
@@ -129,7 +150,13 @@ class AssetReviewProjectRepository:
                     event_id, project_id, actor_user_id, action, target_type,
                     target_id, details_json, created_at
                 ) VALUES (?, ?, ?, 'project.updated', 'project', ?, ?, ?)""",
-                (new_ulid(), project_id, user_id, project_id,
-                 _dump({"changed_fields": sorted(updates)}), now),
+                (
+                    new_ulid(),
+                    project_id,
+                    user_id,
+                    project_id,
+                    _dump({"changed_fields": sorted(updates)}),
+                    now,
+                ),
             )
         return self.get_for_user(project_id, user_id)

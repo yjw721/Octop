@@ -67,13 +67,16 @@ def test_project_list_is_scoped_to_membership(tmp_path: Path) -> None:
     finally:
         db.close()
 
+
 def test_project_updates_require_editor_membership(tmp_path: Path) -> None:
     db = _database(tmp_path)
     try:
         repo = AssetReviewProjectRepository(db)
         project = repo.create(owner_user_id=1, values={"name": "项目一"})
         updated = repo.update_for_user(
-            project["project_id"], 1, {"description": "已补充项目说明", "status": "in_progress"}
+            project["project_id"],
+            1,
+            {"description": "已补充项目说明", "status": "in_progress"},
         )
         assert updated is not None
         assert updated["description"] == "已补充项目说明"
@@ -89,6 +92,8 @@ def test_project_updates_require_editor_membership(tmp_path: Path) -> None:
                 (project["project_id"],),
             )
         with pytest.raises(PermissionError):
-            repo.update_for_user(project["project_id"], 2, {"description": "不应被写入"})
+            repo.update_for_user(
+                project["project_id"], 2, {"description": "不应被写入"}
+            )
     finally:
         db.close()

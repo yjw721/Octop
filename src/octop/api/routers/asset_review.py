@@ -27,7 +27,6 @@ class ProjectCreateBody(BaseModel):
     description: str | None = Field(default=None, max_length=4000)
 
 
-
 class ProjectPatchBody(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
@@ -40,6 +39,7 @@ class ProjectPatchBody(BaseModel):
     benchmark_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     description: str | None = Field(default=None, max_length=4000)
     status: str | None = Field(default=None, pattern=r"^(draft|in_progress|completed|archived)$")
+
 
 def _repository(server: OctopServer) -> AssetReviewProjectRepository:
     if server.services is None:
@@ -70,7 +70,9 @@ async def create_project(
     except Exception as exc:
         # Surface unique project-code conflicts as a stable client error while
         # leaving unexpected database failures to OCTOP's exception handler.
-        if "idx_ar_projects_code" in str(exc) or "UNIQUE constraint failed: ar_projects.project_code" in str(exc):
+        if "idx_ar_projects_code" in str(exc) or (
+            "UNIQUE constraint failed: ar_projects.project_code" in str(exc)
+        ):
             raise HTTPException(status_code=409, detail="project code already exists") from exc
         raise
 
