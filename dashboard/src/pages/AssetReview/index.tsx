@@ -147,11 +147,11 @@ export default function AssetReviewPage() {
     }
   };
 
-  const parseDocument = async (record: AssetReviewDocument) => {
+  const parseDocument = async (record: AssetReviewDocument, ocr = false) => {
     if (!documentProjectId) return;
     setDocumentBusy(record.document_id);
     try {
-      const result = await assetReviewDocumentApi.parse(documentProjectId, record.document_id, false);
+      const result = await assetReviewDocumentApi.parse(documentProjectId, record.document_id, ocr);
       setPreviewText(result.text_preview);
       setPreviewOpen(true);
       message.success("文档解析完成");
@@ -188,6 +188,19 @@ export default function AssetReviewPage() {
       render: (_, record) => (
         <Space>
           <Button size="small" loading={documentBusy === record.document_id} disabled={documentBusy !== null} onClick={() => void parseDocument(record)}>解析</Button>
+          <Button size="small" disabled={documentBusy !== null} onClick={() => void parseDocument(record, true)}>OCR</Button>
+          <Button size="small" onClick={async () => {
+            if (!documentProjectId) return;
+            try {
+              const blob = await assetReviewDocumentApi.download(documentProjectId, record.document_id);
+              const url = URL.createObjectURL(blob);
+              const anchor = document.createElement("a");
+              anchor.href = url;
+              anchor.download = record.document_name;
+              anchor.click();
+              URL.revokeObjectURL(url);
+            } catch { message.error("资料下载失败"); }
+          }}>下载</Button>
           {record.parse_status === "completed" && <Button size="small" onClick={async () => {
             if (!documentProjectId) return;
             try {
