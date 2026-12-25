@@ -162,7 +162,7 @@ def test_duplicate_dictionary_codes_share_the_same_stable_item_key() -> None:
     assert len(duplicate_warnings) == 1
 
 
-def test_parser_never_trusts_source_confirmation_status(tmp_path=None) -> None:
+def test_parser_never_trusts_source_confirmation_status() -> None:
     workbook = Workbook()
     dictionary = workbook.active
     dictionary.title = "02_数据字典"
