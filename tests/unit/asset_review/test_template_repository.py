@@ -33,7 +33,8 @@ def test_dictionary_fields_are_project_scoped_and_versioned(tmp_path: Path) -> N
         first = repo.create_dictionary_field(
             project_id=project_a["project_id"], user_id=1,
             values={"field_code": "GOODWILL_BOOK_BALANCE", "field_name": "商誉账面余额",
-                    "data_type": "Decimal", "unit": "元", "nullable": False},
+                    "data_type": "Decimal", "unit": "元", "nullable": False,
+                    "source_document_id": "dict-source", "source_sheet": "02_数据字典", "source_row": 9},
         )
         second = repo.create_dictionary_field(
             project_id=project_a["project_id"], user_id=1,
@@ -48,6 +49,9 @@ def test_dictionary_fields_are_project_scoped_and_versioned(tmp_path: Path) -> N
         assert first["version_no"] == 1
         assert second["version_no"] == 2
         assert second["unit"] == "万元"
+        assert second["source_document_id"] == "dict-source"
+        assert second["source_sheet"] == "02_数据字典"
+        assert second["source_row"] == 9
         assert other["version_no"] == 1
         assert [item["field_name"] for item in repo.list_dictionary_fields(project_a["project_id"], 1)] == [
             "商誉账面余额（修订）"
