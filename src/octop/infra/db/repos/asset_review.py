@@ -462,6 +462,20 @@ class AssetReviewRepo:
             result["variables"].append(item)
         return result
 
+    def list_report_template_events(self, template_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_template_events "
+                "WHERE template_id = ? ORDER BY id DESC LIMIT 500",
+                (template_id,),
+            ).fetchall()
+        events = []
+        for row in rows:
+            event = dict(row)
+            event["payload"] = json.loads(event.pop("payload_json") or "{}")
+            events.append(event)
+        return events
+
     def _has_confirmed_dictionary_field(
         self,
         conn: Any,
