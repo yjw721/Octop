@@ -58,7 +58,12 @@ def _validate_file(filename: str, content_type: str, data: bytes) -> tuple[str, 
     if suffix in {".docx", ".xlsx"}:
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
-                names = set(archive.namelist())
+                members = archive.infolist()
+                if sum(member.file_size for member in members) > 256 * 1024 * 1024:
+                    raise HTTPException(status_code=413, detail="Office document expands beyond the safety limit")
+                if any(member.file_size > max(len(data), 1) * 100 for member in members):
+                    raise HTTPException(status_code=413, detail="Office document compression ratio exceeds the safety limit")
+                names = {member.filename for member in members}
         except (zipfile.BadZipFile, OSError) as exc:
             raise HTTPException(status_code=415, detail="invalid Office Open XML container") from exc
         required = "word/document.xml" if suffix == ".docx" else "xl/workbook.xml"
