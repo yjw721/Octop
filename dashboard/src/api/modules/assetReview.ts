@@ -105,3 +105,50 @@ export const assetReviewDocumentApi = {
       "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/documents/" + encodeURIComponent(documentId) + "/text",
     ),
 };
+
+
+export interface AssetReviewReportTemplate {
+  template_id: string;
+  project_id: string;
+  template_name: string;
+  asset_category: string;
+  description?: string | null;
+  status: "draft" | "published" | "archived";
+  template_version_id?: string | null;
+  version_no?: number | null;
+  structure: {
+    template_code?: string;
+    business_type?: string;
+    structure?: { sections?: Array<{ section_code: string; title: string }> };
+    placeholders?: Array<{ placeholder_key: string; occurrence_count: number }>;
+    missing_dictionary_fields?: Array<{ placeholder_key: string; suggested_field_code: string }>;
+  };
+  field_mapping: {
+    mappings?: Array<{ placeholder_key: string; field_code: string; mapping_status: string; confirmation_status: string }>;
+    mapping_count?: number;
+    mapped_count?: number;
+    unmapped_count?: number;
+  };
+}
+
+export const assetReviewTemplateApi = {
+  list: (projectId: string) =>
+    request<AssetReviewReportTemplate[]>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/templates",
+    ),
+  get: (projectId: string, templateId: string) =>
+    request<AssetReviewReportTemplate>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/templates/" + encodeURIComponent(templateId),
+    ),
+  import: (projectId: string, body: {
+    template_document_id: string;
+    dictionary_document_id: string;
+    template_name: string;
+    template_code: string;
+    business_type: string;
+  }) =>
+    request<AssetReviewReportTemplate>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/templates/import",
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+};
