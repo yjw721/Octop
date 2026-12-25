@@ -10,13 +10,13 @@ import pytest
 from fastapi import HTTPException
 
 from octop.api.routers.asset_review import (
+    StandardItemReview,
     _standard_item_or_404,
     _standard_package_or_404,
     activate_standard_package as activate_standard_package_api,
     list_standard_item_events,
     list_standard_package_events as list_standard_package_events_api,
     review_standard_item as review_standard_item_api,
-    StandardItemReview,
 )
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
