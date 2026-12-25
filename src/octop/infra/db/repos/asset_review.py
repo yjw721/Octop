@@ -273,6 +273,12 @@ class AssetReviewRepo:
             ).fetchone()
             if referenced is not None:
                 raise ValueError("document is referenced by project facts")
+            template_reference = conn.execute(
+                "SELECT 1 FROM asset_review_report_templates WHERE source_document_id = ? LIMIT 1",
+                (document_id,),
+            ).fetchone()
+            if template_reference is not None:
+                raise ValueError("document is referenced by a report template")
             conn.execute(
                 "DELETE FROM asset_review_documents WHERE document_id = ?",
                 (document_id,),
@@ -317,6 +323,279 @@ class AssetReviewRepo:
                 (new_ulid(), fact_version_id, decision, comment, reviewed_by, ts),
             )
         return self.get_fact_version(fact_version_id)
+
+    def create_report_template(
+        self,
+        *,
+        project_id: str,
+        source_document_id: str,
+        template_code: str,
+        name: str,
+        business_type: str,
+        report_type: str,
+        source_sha256: str,
+        structure: dict[str, Any],
+        variables: list[dict[str, Any]],
+        created_by: int,
+    ) -> dict[str, Any]:
+        template_id = new_ulid()
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            project = conn.execute(
+                "SELECT owner_user_id, project_type FROM asset_review_projects WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+            if project is None:
+                raise ValueError("project not found")
+            document = conn.execute(
+                "SELECT project_id, filename, sha256 FROM asset_review_documents WHERE document_id = ?",
+                (source_document_id,),
+            ).fetchone()
+            if document is None or str(document["project_id"]) != project_id:
+                raise ValueError("template source document must belong to the same project")
+            if not str(document["filename"]).casefold().endswith(".docx"):
+                raise ValueError("report template source must be a DOCX document")
+            if str(document["sha256"]) != source_sha256:
+                raise ValueError("template source document integrity metadata mismatch")
+            if business_type != str(project["project_type"]):
+                raise ValueError("template business type must match the project type")
+            version_row = conn.execute(
+                "SELECT COALESCE(MAX(version), 0) AS current_version "
+                "FROM asset_review_report_templates WHERE project_id = ? AND template_code = ?",
+                (project_id, template_code),
+            ).fetchone()
+            version = int(version_row["current_version"]) + 1
+            conn.execute(
+                "INSERT INTO asset_review_report_templates "
+                "(template_id, project_id, source_document_id, template_code, name, "
+                "business_type, report_type, version, source_sha256, structure_json, "
+                "status, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)",
+                (
+                    template_id,
+                    project_id,
+                    source_document_id,
+                    template_code,
+                    name,
+                    business_type,
+                    report_type,
+                    version,
+                    source_sha256,
+                    json.dumps(structure, ensure_ascii=False),
+                    created_by,
+                    ts,
+                ),
+            )
+            for variable in variables:
+                conn.execute(
+                    "INSERT INTO asset_review_template_variables "
+                    "(variable_id, template_id, variable_name, occurrence_count, locations_json) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (
+                        new_ulid(),
+                        template_id,
+                        variable["name"],
+                        int(variable.get("occurrence_count") or 1),
+                        json.dumps(variable.get("locations") or [], ensure_ascii=False),
+                    ),
+                )
+            conn.execute(
+                "INSERT INTO asset_review_template_events "
+                "(event_id, template_id, event_type, payload_json, actor_user_id, created_at) "
+                "VALUES (?, ?, 'created', ?, ?, ?)",
+                (
+                    new_ulid(),
+                    template_id,
+                    json.dumps({"source_document_id": source_document_id, "variable_count": len(variables)}, ensure_ascii=False),
+                    created_by,
+                    ts,
+                ),
+            )
+        return self.get_report_template(template_id) or {}
+
+    def list_report_templates(self, project_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT t.*, "
+                "(SELECT COUNT(*) FROM asset_review_template_variables v WHERE v.template_id = t.template_id) AS variable_count, "
+                "(SELECT COUNT(*) FROM asset_review_template_variables v WHERE v.template_id = t.template_id AND v.mapping_status = 'pending') AS pending_count "
+                "FROM asset_review_report_templates t WHERE t.project_id = ? "
+                "ORDER BY t.template_code, t.version DESC",
+                (project_id,),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["structure"] = json.loads(item.pop("structure_json") or "{}")
+            result.append(item)
+        return result
+
+    def get_report_template(self, template_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT t.*, "
+                "(SELECT COUNT(*) FROM asset_review_template_variables v WHERE v.template_id = t.template_id) AS variable_count, "
+                "(SELECT COUNT(*) FROM asset_review_template_variables v WHERE v.template_id = t.template_id AND v.mapping_status = 'pending') AS pending_count "
+                "FROM asset_review_report_templates t WHERE t.template_id = ?",
+                (template_id,),
+            ).fetchone()
+            variables = conn.execute(
+                "SELECT * FROM asset_review_template_variables WHERE template_id = ? ORDER BY variable_name",
+                (template_id,),
+            ).fetchall()
+        if row is None:
+            return None
+        result = dict(row)
+        result["structure"] = json.loads(result.pop("structure_json") or "{}")
+        result["variables"] = []
+        for variable in variables:
+            item = dict(variable)
+            item["locations"] = json.loads(item.pop("locations_json") or "[]")
+            result["variables"].append(item)
+        return result
+
+    def _has_confirmed_dictionary_field(
+        self, conn: Any, owner_user_id: int, field_code: str
+    ) -> bool:
+        packages = conn.execute(
+            "SELECT package_id FROM asset_review_standard_packages "
+            "WHERE owner_user_id = ? AND status = 'active'",
+            (owner_user_id,),
+        ).fetchall()
+        for package in packages:
+            rows = conn.execute(
+                "SELECT payload_json FROM asset_review_standard_items "
+                "WHERE package_id = ? AND sheet_name = '02_数据字典' AND review_state = 'confirmed'",
+                (package["package_id"],),
+            ).fetchall()
+            for row in rows:
+                payload = json.loads(row["payload_json"] or "{}")
+                code = (
+                    payload.get("标准字段编码（Field Code）")
+                    or payload.get("标准字段编码")
+                    or payload.get("字段编码")
+                    or payload.get("Field Code")
+                )
+                if str(code or "").strip() == field_code:
+                    return True
+        return False
+
+    def map_report_template_variable(
+        self,
+        *,
+        template_id: str,
+        variable_name: str,
+        mapping_status: str,
+        field_code: str | None,
+        comment: str,
+        reviewed_by: int,
+    ) -> dict[str, Any] | None:
+        if mapping_status not in {"mapped", "ignored"}:
+            raise ValueError("mapping status must be mapped or ignored")
+        if mapping_status == "mapped" and not field_code:
+            raise ValueError("mapped variables require a field code")
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            template_sql = (
+                "SELECT t.status, p.owner_user_id FROM asset_review_report_templates t "
+                "JOIN asset_review_projects p ON p.project_id = t.project_id "
+                "WHERE t.template_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                template_sql += " FOR UPDATE OF t"
+            template = conn.execute(template_sql, (template_id,)).fetchone()
+            if template is None:
+                return None
+            if template["status"] != "draft":
+                raise ValueError("only draft templates can change variable mappings")
+            variable = conn.execute(
+                "SELECT variable_id, mapping_status, field_code "
+                "FROM asset_review_template_variables WHERE template_id = ? AND variable_name = ?",
+                (template_id, variable_name),
+            ).fetchone()
+            if variable is None:
+                return None
+            if mapping_status == "mapped" and not self._has_confirmed_dictionary_field(
+                conn, int(template["owner_user_id"]), str(field_code)
+            ):
+                raise ValueError("field code must exist in the active professionally confirmed dictionary")
+            previous = str(variable["mapping_status"])
+            conn.execute(
+                "UPDATE asset_review_template_variables SET mapping_status = ?, field_code = ?, "
+                "mapping_comment = ?, reviewed_by = ?, reviewed_at = ? WHERE variable_id = ?",
+                (
+                    mapping_status,
+                    field_code if mapping_status == "mapped" else None,
+                    comment,
+                    reviewed_by,
+                    ts,
+                    variable["variable_id"],
+                ),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_template_events "
+                "(event_id, template_id, variable_id, event_type, payload_json, actor_user_id, created_at) "
+                "VALUES (?, ?, ?, 'variable_mapping_reviewed', ?, ?, ?)",
+                (
+                    new_ulid(),
+                    template_id,
+                    variable["variable_id"],
+                    json.dumps({
+                        "from_status": previous,
+                        "to_status": mapping_status,
+                        "field_code": field_code,
+                        "comment": comment,
+                    }, ensure_ascii=False),
+                    reviewed_by,
+                    ts,
+                ),
+            )
+        template = self.get_report_template(template_id)
+        if template is None:
+            return None
+        return next((item for item in template["variables"] if item["variable_name"] == variable_name), None)
+
+    def publish_report_template(
+        self, *, template_id: str, published_by: int
+    ) -> dict[str, Any] | None:
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            template_sql = (
+                "SELECT t.status, p.owner_user_id FROM asset_review_report_templates t "
+                "JOIN asset_review_projects p ON p.project_id = t.project_id "
+                "WHERE t.template_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                template_sql += " FOR UPDATE OF t"
+            template = conn.execute(template_sql, (template_id,)).fetchone()
+            if template is None:
+                return None
+            if template["status"] != "draft":
+                raise ValueError("only draft templates can be published")
+            variables = conn.execute(
+                "SELECT mapping_status, field_code FROM asset_review_template_variables WHERE template_id = ?",
+                (template_id,),
+            ).fetchall()
+            pending = [row for row in variables if row["mapping_status"] == "pending"]
+            if pending:
+                raise ValueError("all template variables must be mapped or explicitly ignored")
+            for variable in variables:
+                if variable["mapping_status"] == "mapped" and not self._has_confirmed_dictionary_field(
+                    conn, int(template["owner_user_id"]), str(variable["field_code"] or "")
+                ):
+                    raise ValueError("mapped field code is no longer in the active confirmed dictionary")
+            conn.execute(
+                "UPDATE asset_review_report_templates SET status = 'published', "
+                "published_by = ?, published_at = ? WHERE template_id = ?",
+                (published_by, ts, template_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_template_events "
+                "(event_id, template_id, event_type, payload_json, actor_user_id, created_at) "
+                "VALUES (?, ?, 'published', '{}', ?, ?)",
+                (new_ulid(), template_id, published_by, ts),
+            )
+        return self.get_report_template(template_id)
 
     def create_standard_package(
         self,
