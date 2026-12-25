@@ -135,6 +135,7 @@ async def test_item_event_api_returns_history_and_enforces_owner_scope(tmp_path:
     finally:
         pool.close()
 
+
 @pytest.mark.asyncio
 async def test_review_activation_and_package_event_api_enforce_owner_scope(
     tmp_path: Path,
