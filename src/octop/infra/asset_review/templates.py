@@ -67,6 +67,8 @@ class AssetReviewTemplateRepository:
             "structure": manifest["structure"],
             "placeholders": manifest["placeholders"],
             "missing_dictionary_fields": manifest["missing_dictionary_fields"],
+            "chapter_mappings": manifest["chapter_mappings"],
+            "chapter_mapping_status": manifest["chapter_mapping_status"],
             "import_profile": manifest["import_profile"],
         }
         field_mapping = {
@@ -76,21 +78,42 @@ class AssetReviewTemplateRepository:
             "unmapped_count": sum(item["mapping_status"] != "mapped" for item in mappings),
         }
         with self._db.transaction() as conn:
-            conn.execute(
-                """INSERT INTO ar_report_templates
-                   (template_id, project_id, template_name, asset_category, description,
-                    status, created_by_user_id, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)""",
-                (template_id, project_id, template_name, business_type,
-                 f"Imported from {template_doc['document_name']}", user_id, now, now),
-            )
+            existing = conn.execute(
+                """SELECT template_id FROM ar_report_templates
+                   WHERE project_id = ? AND template_name = ?""",
+                (project_id, template_name),
+            ).fetchone()
+            if existing:
+                template_id = str(existing["template_id"])
+                latest_version = conn.execute(
+                    """SELECT MAX(version_no) AS version_no
+                       FROM ar_report_template_versions WHERE template_id = ?""",
+                    (template_id,),
+                ).fetchone()
+                version_no = int(latest_version["version_no"] or 0) + 1
+                conn.execute(
+                    """UPDATE ar_report_templates
+                       SET asset_category = ?, description = ?, status = 'draft', updated_at = ?
+                       WHERE template_id = ?""",
+                    (business_type, f"Imported from {template_doc['document_name']}", now, template_id),
+                )
+            else:
+                version_no = 1
+                conn.execute(
+                    """INSERT INTO ar_report_templates
+                       (template_id, project_id, template_name, asset_category, description,
+                        status, created_by_user_id, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)""",
+                    (template_id, project_id, template_name, business_type,
+                     f"Imported from {template_doc['document_name']}", user_id, now, now),
+                )
             conn.execute(
                 """INSERT INTO ar_report_template_versions
                    (template_version_id, template_id, version_no, structure_json,
                     field_mapping_json, validation_rules_json, change_log,
                     created_by_user_id, created_at)
-                   VALUES (?, ?, 1, ?, ?, '[]', ?, ?, ?)""",
-                (version_id, template_id, json.dumps(structure, ensure_ascii=False),
+                   VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?)""",
+                (version_id, template_id, version_no, json.dumps(structure, ensure_ascii=False),
                  json.dumps(field_mapping, ensure_ascii=False),
                  "Imported from institution DOCX template and XLSX field dictionary",
                  user_id, now),
