@@ -175,6 +175,161 @@ class AssetReviewTemplateRepository:
             )
         return self.get_for_user(project_id, template_id, user_id) or {}
 
+    def list_dictionary_fields(self, project_id: str, user_id: int) -> list[dict[str, Any]] | None:
+        if self._documents.member_role(project_id, user_id) is None:
+            return None
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                """SELECT f.* FROM ar_data_dictionary_fields f
+                   JOIN (
+                       SELECT field_code, MAX(version_no) AS version_no
+                       FROM ar_data_dictionary_fields
+                       WHERE project_id = ? GROUP BY field_code
+                   ) latest ON latest.field_code = f.field_code
+                           AND latest.version_no = f.version_no
+                   WHERE f.project_id = ? ORDER BY f.field_code""",
+                (project_id, project_id),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = {key: row[key] for key in row.keys()}
+            for column, output in (
+                ("normalization_json", "normalization"),
+                ("applicable_business_types_json", "applicable_business_types"),
+                ("related_rule_ids_json", "related_rule_ids"),
+            ):
+                item[output] = json.loads(item.pop(column) or ("[]" if output != "normalization" else "{}"))
+            item["nullable"] = bool(item["nullable"])
+            result.append(item)
+        return result
+
+    def create_dictionary_field(
+        self, *, project_id: str, user_id: int, values: dict[str, Any]
+    ) -> dict[str, Any]:
+        self._documents.require_write_access(project_id, user_id)
+        field_code = str(values["field_code"]).strip()
+        field_name = str(values["field_name"]).strip()
+        if not field_code or not field_name:
+            raise ValueError("field_code and field_name are required")
+        now = int(time.time())
+        with self._db.transaction() as conn:
+            latest = conn.execute(
+                """SELECT MAX(version_no) AS version_no FROM ar_data_dictionary_fields
+                   WHERE project_id = ? AND field_code = ?""",
+                (project_id, field_code),
+            ).fetchone()
+            version_no = int(latest["version_no"] or 0) + 1
+            conn.execute(
+                """INSERT INTO ar_data_dictionary_fields
+                   (field_record_id, project_id, field_code, version_no, field_name,
+                    system_name, business_definition, data_domain, data_type, unit,
+                    currency, precision_scale, nullable, normalization_json,
+                    sensitivity_level, applicable_business_types_json, source_priority,
+                    related_rule_ids_json, confirmation_status, created_by_user_id, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (new_ulid(), project_id, field_code, version_no, field_name,
+                 values.get("system_name"), values.get("business_definition"),
+                 values.get("data_domain"), values.get("data_type") or "Text",
+                 values.get("unit"), values.get("currency"), values.get("precision_scale"),
+                 bool(values.get("nullable", True)),
+                 json.dumps(values.get("normalization") or {}, ensure_ascii=False),
+                 values.get("sensitivity_level"),
+                 json.dumps(values.get("applicable_business_types") or [], ensure_ascii=False),
+                 values.get("source_priority"),
+                 json.dumps(values.get("related_rule_ids") or [], ensure_ascii=False),
+                 values.get("confirmation_status") or "pending", user_id, now),
+            )
+            conn.execute(
+                """INSERT INTO ar_audit_logs
+                   (event_id, project_id, actor_user_id, action, target_type, target_id,
+                    details_json, created_at)
+                   VALUES (?, ?, ?, 'dictionary_field.created', 'dictionary_field', ?, ?, ?)""",
+                (new_ulid(), project_id, user_id, field_code,
+                 json.dumps({"version_no": version_no}, ensure_ascii=False), now),
+            )
+        fields = self.list_dictionary_fields(project_id, user_id) or []
+        return next(item for item in fields if item["field_code"] == field_code)
+
+    def update_mapping(
+        self, *, project_id: str, template_id: str, user_id: int,
+        placeholder_key: str, field_code: str, confirmation_status: str = "pending",
+    ) -> dict[str, Any]:
+        self._documents.require_write_access(project_id, user_id)
+        if confirmation_status not in {"pending", "confirmed"}:
+            raise ValueError("confirmation_status must be pending or confirmed")
+        with self._db.transaction() as conn:
+            template = conn.execute(
+                """SELECT v.template_version_id FROM ar_report_templates t
+                   JOIN ar_report_template_versions v ON v.template_id = t.template_id
+                   WHERE t.project_id = ? AND t.template_id = ?
+                     AND v.version_no = (SELECT MAX(v2.version_no)
+                                         FROM ar_report_template_versions v2
+                                         WHERE v2.template_id = t.template_id)""",
+                (project_id, template_id),
+            ).fetchone()
+            if template is None:
+                raise LookupError("template not found")
+            field = conn.execute(
+                """SELECT field_code FROM ar_data_dictionary_fields
+                   WHERE project_id = ? AND field_code = ?
+                   ORDER BY version_no DESC LIMIT 1""",
+                (project_id, field_code),
+            ).fetchone()
+            if field is None:
+                raise LookupError("field code is not defined in this project dictionary")
+            version_id = str(template["template_version_id"])
+            updated = conn.execute(
+                """UPDATE ar_template_field_mappings
+                   SET field_code = ?, confirmation_status = ?
+                   WHERE template_version_id = ? AND placeholder_key = ?""",
+                (field_code, confirmation_status, version_id, placeholder_key),
+            )
+            if updated.rowcount == 0:
+                raise LookupError("template placeholder mapping not found")
+            rows = conn.execute(
+                """SELECT field_code, placeholder_key, source_document_id,
+                          source_location_json, extraction_strategy, required,
+                          human_review_required, confirmation_status
+                   FROM ar_template_field_mappings WHERE template_version_id = ?
+                   ORDER BY placeholder_key""",
+                (version_id,),
+            ).fetchall()
+            mappings = [{
+                "field_code": row["field_code"],
+                "placeholder_key": row["placeholder_key"],
+                "source_document_id": row["source_document_id"],
+                "source_location": json.loads(row["source_location_json"] or "{}"),
+                "extraction_strategy": row["extraction_strategy"],
+                "required": bool(row["required"]),
+                "human_review_required": bool(row["human_review_required"]),
+                "confirmation_status": row["confirmation_status"],
+                "mapping_status": "mapped",
+            } for row in rows]
+            mapped_count = len(mappings)
+            field_mapping = {
+                "mappings": mappings,
+                "mapping_count": len(mappings),
+                "mapped_count": mapped_count,
+                "unmapped_count": 0,
+            }
+            conn.execute(
+                """UPDATE ar_report_template_versions SET field_mapping_json = ?
+                   WHERE template_version_id = ?""",
+                (json.dumps(field_mapping, ensure_ascii=False), version_id),
+            )
+            conn.execute(
+                """INSERT INTO ar_audit_logs
+                   (event_id, project_id, actor_user_id, action, target_type, target_id,
+                    details_json, created_at)
+                   VALUES (?, ?, ?, 'template.mapping_updated', 'report_template', ?, ?, ?)""",
+                (new_ulid(), project_id, user_id, template_id,
+                 json.dumps({"placeholder_key": placeholder_key, "field_code": field_code,
+                             "confirmation_status": confirmation_status}, ensure_ascii=False),
+                 int(time.time())),
+            )
+        return {"template_id": template_id, "placeholder_key": placeholder_key,
+                "field_code": field_code, "confirmation_status": confirmation_status}
+
     def list_for_user(self, project_id: str, user_id: int) -> list[dict[str, Any]] | None:
         if self._documents.member_role(project_id, user_id) is None:
             return None
