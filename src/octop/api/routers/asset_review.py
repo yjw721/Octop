@@ -494,8 +494,18 @@ def _standard_package_or_404(repo: AssetReviewRepo, package_id: str, user: User)
     return package
 
 
-def _standard_item_or_404(repo: AssetReviewRepo, item_id: str, user: User) -> dict[str, Any]:
-    item = _standard_item_or_404(repo, item_id, user)
+def _standard_item_or_404(
+    repo: AssetReviewRepo, item_id: str, user: User
+) -> dict[str, Any]:
+    item = repo.get_standard_item(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="standard item not found")
+    package = repo.get_standard_package(str(item["package_id"]))
+    if package is None or (
+        not user.is_admin and int(package["owner_user_id"]) != user.id
+    ):
+        # Keep the response identical for unknown and cross-owner item IDs.
+        raise HTTPException(status_code=404, detail="standard item not found")
     return item
 
 
@@ -588,15 +598,7 @@ async def review_standard_item(
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
-    item = repo.get_standard_item(item_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="standard item not found")
-    package = repo.get_standard_package(str(item["package_id"]))
-    if package is None or (
-        not user.is_admin and int(package["owner_user_id"]) != user.id
-    ):
-        # Keep the response identical for unknown and cross-owner item IDs.
-        raise HTTPException(status_code=404, detail="standard item not found")
+    _standard_item_or_404(repo, item_id, user)
     try:
         reviewed = repo.review_standard_item(
             item_id=item_id,
