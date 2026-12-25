@@ -250,6 +250,101 @@ async def import_report_template(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+class DictionaryFieldCreateBody(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    field_code: str = Field(min_length=2, max_length=128, pattern=r"^[A-Za-z][A-Za-z0-9_.-]{1,127}$")
+    field_name: str = Field(min_length=1, max_length=200)
+    system_name: str | None = Field(default=None, max_length=200)
+    business_definition: str | None = Field(default=None, max_length=4000)
+    data_domain: str | None = Field(default=None, max_length=120)
+    data_type: str = Field(default="Text", max_length=40)
+    unit: str | None = Field(default=None, max_length=80)
+    currency: str | None = Field(default=None, max_length=20)
+    precision_scale: int | None = Field(default=None, ge=0, le=12)
+    nullable: bool = True
+    normalization: dict[str, Any] = Field(default_factory=dict)
+    sensitivity_level: str | None = Field(default=None, max_length=40)
+    applicable_business_types: list[str] = Field(default_factory=list)
+    source_priority: str | None = Field(default=None, max_length=500)
+    related_rule_ids: list[str] = Field(default_factory=list)
+    confirmation_status: Literal["pending", "confirmed"] = "pending"
+
+
+class TemplateMappingUpdateBody(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    field_code: str = Field(min_length=2, max_length=128)
+    confirmation_status: Literal["pending", "confirmed"] = "pending"
+
+
+@router.get(
+    "/projects/{project_id}/dictionary-fields",
+    summary="List the latest version of each project dictionary field",
+)
+async def list_dictionary_fields(
+    project_id: str,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> list[dict[str, Any]]:
+    result = _template_repository(server).list_dictionary_fields(project_id, user.id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    return result
+
+
+@router.post(
+    "/projects/{project_id}/dictionary-fields",
+    status_code=201,
+    summary="Create a new version of a project dictionary field",
+)
+async def create_dictionary_field(
+    project_id: str,
+    body: DictionaryFieldCreateBody,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return _template_repository(server).create_dictionary_field(
+            project_id=project_id, user_id=user.id, values=body.model_dump()
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.patch(
+    "/projects/{project_id}/templates/{template_id}/mappings/{placeholder_key}",
+    summary="Map a template variable to a project dictionary field",
+)
+async def update_template_mapping(
+    project_id: str,
+    template_id: str,
+    placeholder_key: str,
+    body: TemplateMappingUpdateBody,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return _template_repository(server).update_mapping(
+            project_id=project_id, template_id=template_id, user_id=user.id,
+            placeholder_key=placeholder_key, field_code=body.field_code,
+            confirmation_status=body.confirmation_status,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get(
     "/projects/{project_id}/templates/{template_id}",
     summary="Get an appraisal report template and field mappings",
