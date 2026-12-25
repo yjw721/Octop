@@ -135,6 +135,11 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
             title = worksheet.title.strip()
             if _is_meta_sheet(title):
                 continue
+            # Guard before materializing worksheet rows: read_only mode limits
+            # cell objects, but list(iter_rows()) can still exhaust memory on a
+            # maliciously inflated worksheet dimension.
+            if worksheet.max_row and worksheet.max_row > _MAX_ROWS_PER_SHEET + 8:
+                raise ValueError(f"工作表 {title} 数据行超过限制")
             rows = list(worksheet.iter_rows(values_only=True))
             if not rows:
                 continue
