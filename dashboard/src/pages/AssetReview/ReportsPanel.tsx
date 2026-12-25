@@ -297,7 +297,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                 ) : (
                   <Typography.Text type="secondary">尚无报告级审核问题记录。</Typography.Text>
                 )}
-                <Typography.Divider style={{ margin: "12px 0" }} />
+                <div style={{ borderTop: "1px solid #f0f0f0", margin: "12px 0" }} />
                 <Typography.Text strong>流程事件</Typography.Text>
                 {eventItems.length ? eventItems.map((event) => (
                   <div key={event.event_id} style={{ padding: "6px 0", borderBottom: "1px solid #f0f0f0" }}>
