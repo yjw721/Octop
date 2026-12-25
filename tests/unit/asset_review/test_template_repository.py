@@ -39,7 +39,8 @@ def test_dictionary_fields_are_project_scoped_and_versioned(tmp_path: Path) -> N
         second = repo.create_dictionary_field(
             project_id=project_a["project_id"], user_id=1,
             values={"field_code": "GOODWILL_BOOK_BALANCE", "field_name": "商誉账面余额（修订）",
-                    "data_type": "Decimal", "unit": "万元", "nullable": False},
+                    "data_type": "Decimal", "unit": "万元", "nullable": False,
+                    "source_document_id": "dict-source", "source_sheet": "02_数据字典", "source_row": 9},
         )
         other = repo.create_dictionary_field(
             project_id=project_b["project_id"], user_id=2,
