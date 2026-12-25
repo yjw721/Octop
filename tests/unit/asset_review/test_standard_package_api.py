@@ -14,6 +14,7 @@ from octop.api.routers.asset_review import (
     _standard_item_or_404,
     _standard_package_or_404,
     activate_standard_package as activate_standard_package_api,
+    list_report_template_events as list_report_template_events_api,
     list_standard_item_events,
     list_standard_package_events as list_standard_package_events_api,
     review_standard_item as review_standard_item_api,
@@ -243,5 +244,66 @@ async def test_review_activation_and_package_event_api_enforce_owner_scope(
                 user=_user(owner_id),
             )
         assert immutable_error.value.status_code == 409
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_template_event_api_returns_history_and_enforces_project_owner(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "template-events.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="template-event-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        project = repo.create_project(
+            owner_user_id=owner_id,
+            name="Template event project",
+            project_type="goodwill_impairment",
+        )
+        document = repo.create_document(
+            project_id=project["project_id"],
+            filename="template.docx",
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            byte_size=100,
+            sha256="a" * 64,
+            storage_key="template/source.docx",
+            created_by=owner_id,
+            document_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        )
+        template = repo.create_report_template(
+            project_id=project["project_id"],
+            source_document_id=document["document_id"],
+            template_code="GOODWILL",
+            name="商誉减值报告",
+            business_type="goodwill_impairment",
+            report_type="valuation_report",
+            source_sha256=document["sha256"],
+            structure={},
+            variables=[],
+            created_by=owner_id,
+        )
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+
+        response = await list_report_template_events_api(
+            template["template_id"],
+            server=server,
+            user=_user(owner_id),
+        )
+        assert [event["event_type"] for event in response["items"]] == ["created"]
+        assert response["items"][0]["payload"]["variable_count"] == 0
+
+        with pytest.raises(HTTPException) as error:
+            await list_report_template_events_api(
+                template["template_id"],
+                server=server,
+                user=_user(owner_id + 100),
+            )
+        assert error.value.status_code == 404
     finally:
         pool.close()
