@@ -830,7 +830,10 @@ def test_report_review_workflow_requires_distinct_reviewer_and_resolved_issues(
     assert finalized is not None
     assert finalized["workflow_status"] == "finalized"
     assert finalized["status"] == "finalized"
-    assert [event["event_type"] for event in repo.list_report_workflow_events(report["report_id"])] == [
+    assert [
+        event["event_type"]
+        for event in repo.list_report_workflow_events(report["report_id"])
+    ] == [
         "finalized",
         "approve",
         "submitted",
