@@ -294,9 +294,7 @@ def _replace_paragraph(
 
         affected = runs[start_index : end_index + 1]
         if any(
-            run._r.xpath(
-                ".//w:drawing | .//w:object | .//w:fldChar | .//w:instrText"
-            )
+            run._r.xpath(".//w:drawing | .//w:object | .//w:fldChar | .//w:instrText")
             for run in affected
         ):
             continue

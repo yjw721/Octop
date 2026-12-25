@@ -188,7 +188,9 @@ def test_activation_archives_previous_package_only_after_validation(tmp_path: Pa
 
 
 @pytest.mark.parametrize("decision", ["pending", "approved", "confirmed; DROP TABLE"])
-def test_review_rejects_invalid_decision_before_database_access(tmp_path: Path, decision: str) -> None:
+def test_review_rejects_invalid_decision_before_database_access(
+    tmp_path: Path, decision: str
+) -> None:
     pool, repo = _repo(tmp_path)
     try:
         with pytest.raises(ValueError, match="review decision"):

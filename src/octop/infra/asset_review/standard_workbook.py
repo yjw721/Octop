@@ -261,11 +261,16 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
             "Field Code",
         )
         dictionary = {
-            _text(next(
-                (item["payload"].get(column) for column in dictionary_code_columns
-                 if _text(item["payload"].get(column))),
-                "",
-            ))
+            _text(
+                next(
+                    (
+                        item["payload"].get(column)
+                        for column in dictionary_code_columns
+                        if _text(item["payload"].get(column))
+                    ),
+                    "",
+                )
+            )
             for item in items
             if item["sheet_name"] == "02_数据字典"
         }
@@ -279,11 +284,16 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
         for item in items:
             if item["sheet_name"] != "03_字段映射":
                 continue
-            target = _text(next(
-                (item["payload"].get(column) for column in mapping_target_columns
-                 if _text(item["payload"].get(column))),
-                "",
-            ))
+            target = _text(
+                next(
+                    (
+                        item["payload"].get(column)
+                        for column in mapping_target_columns
+                        if _text(item["payload"].get(column))
+                    ),
+                    "",
+                )
+            )
             if target and target not in dictionary:
                 warnings.append(
                     {

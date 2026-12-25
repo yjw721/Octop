@@ -988,7 +988,9 @@ class AssetReviewRepo:
                 event_type="activated",
                 from_status="draft",
                 to_status="active",
-                payload={"archived_package_ids": [str(row["package_id"]) for row in previous_packages]},
+                payload={
+                    "archived_package_ids": [str(row["package_id"]) for row in previous_packages]
+                },
                 actor_user_id=activated_by,
                 created_at=ts,
             )

@@ -564,7 +564,6 @@ async def get_standard_package(
     }
 
 
-
 @router.get("/standards/packages/{package_id}/events")
 async def list_standard_package_events(
     package_id: str,
@@ -574,6 +573,7 @@ async def list_standard_package_events(
     repo = _repo(server)
     _standard_package_or_404(repo, package_id, user)
     return {"items": repo.list_standard_package_events(package_id)}
+
 
 @router.post("/standards/items/{item_id}/review")
 async def review_standard_item(

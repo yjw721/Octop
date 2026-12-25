@@ -125,9 +125,7 @@ def test_mapping_reference_validation_uses_canonical_field_code_not_mapping_id()
         warning["code"] == "unknown_dictionary_reference"
         for warning in result["summary"]["warnings"]
     )
-    dictionary_row = next(
-        item for item in result["items"] if item["sheet_name"] == "02_数据字典"
-    )
+    dictionary_row = next(item for item in result["items"] if item["sheet_name"] == "02_数据字典")
     assert dictionary_row["item_key"] == "字段编码=FIELD_A"
 
 
@@ -150,12 +148,10 @@ def test_duplicate_dictionary_codes_share_the_same_stable_item_key() -> None:
     workbook.save(output)
 
     result = parse_standard_workbook(output.getvalue(), "institution.xlsx")
-    rows = [
-        item for item in result["items"]
-        if item["sheet_name"] == "02_数据字典"
-    ]
+    rows = [item for item in result["items"] if item["sheet_name"] == "02_数据字典"]
     duplicate_warnings = [
-        warning for warning in result["summary"]["warnings"]
+        warning
+        for warning in result["summary"]["warnings"]
         if warning["code"] == "duplicate_item_key"
     ]
     assert rows[-2]["item_key"] == rows[-1]["item_key"] == "字段编码=FIELD_DUP"
