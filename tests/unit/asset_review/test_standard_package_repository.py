@@ -337,12 +337,8 @@ def test_standard_package_persists_and_filters_semantic_sheet_roles(
             created_by=7,
         )
 
-        dictionary = repo.list_standard_package_items(
-            "pkg-configured", sheet_role="dictionary"
-        )
-        mappings = repo.list_standard_package_items(
-            "pkg-configured", sheet_role="field_mapping"
-        )
+        dictionary = repo.list_standard_package_items("pkg-configured", sheet_role="dictionary")
+        mappings = repo.list_standard_package_items("pkg-configured", sheet_role="field_mapping")
 
         assert len(dictionary) == 1
         assert dictionary[0]["canonical_field_code"] == "ASSET_VALUE"
