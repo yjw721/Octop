@@ -425,7 +425,7 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
         template_id=first["template_id"],
         variable_name="valuation_date",
         mapping_status="mapped",
-        field_code="VALUATION_DATE",
+        field_code=" VALUATION_DATE ",
         comment="精确字段编码匹配后由专业人员确认",
         reviewed_by=owner_id,
     )
