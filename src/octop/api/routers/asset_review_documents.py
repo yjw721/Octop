@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from octop.api.deps import current_user, get_server, require_permission
 from octop.infra.asset_review.document_parser import parse_document
