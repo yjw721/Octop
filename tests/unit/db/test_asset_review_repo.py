@@ -528,12 +528,11 @@ def test_standard_package_lifecycle_events_prevent_package_deletion(
         created_by=owner_id,
     )
 
-    with pytest.raises(sqlite3.IntegrityError):
-        with db.connect() as conn:
-            conn.execute(
-                "DELETE FROM asset_review_standard_packages WHERE package_id = ?",
-                (package["package_id"],),
-            )
+    with db.connect() as conn, pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "DELETE FROM asset_review_standard_packages WHERE package_id = ?",
+            (package["package_id"],),
+        )
 
     assert repo.get_standard_package(package["package_id"]) is not None
     events = repo.list_standard_package_events(package["package_id"])
