@@ -514,7 +514,6 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
         repo.delete_document(document["document_id"])
 
 
-
 def test_standard_package_lifecycle_events_prevent_package_deletion(
     db: SqlitePool, owner_id: int
 ) -> None:
