@@ -7,7 +7,10 @@ from io import BytesIO
 import pytest
 from openpyxl import Workbook
 
-from octop.infra.asset_review.standard_workbook import parse_standard_workbook
+from octop.infra.asset_review.standard_workbook import (
+    WorkbookImportProfile,
+    parse_standard_workbook,
+)
 
 
 def _workbook_bytes() -> bytes:
