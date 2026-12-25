@@ -1672,8 +1672,12 @@ class AssetReviewRepo:
                 "INSERT INTO asset_review_report_issue_events "
                 "(event_id, issue_id, event_type, from_status, to_status, comment, actor_user_id, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (new_ulid(), issue_id, decision, expected, target,
                 (
+                    new_ulid(),
+                    issue_id,
+                    decision,
+                    expected,
+                    target,
                     response_text.strip() if decision == "respond" else comment.strip(),
                     actor_user_id,
                     ts,
