@@ -608,9 +608,7 @@ def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
     assert row["canonical_field_code"] == "LEGACY_FIELD"
 
 
-def test_standard_item_review_history_prevents_item_deletion(
-    db: SqlitePool, owner_id: int
-) -> None:
+def test_standard_item_review_history_prevents_item_deletion(db: SqlitePool, owner_id: int) -> None:
     repo = AssetReviewRepo(db)
     package = repo.create_standard_package(
         package_id="01ARZ3NDEKTSV4RRFFQ69G5FAY",
@@ -650,4 +648,3 @@ def test_standard_item_review_history_prevents_item_deletion(
     events = repo.list_standard_item_events(item["item_id"])
     assert len(events) == 1
     assert events[0]["to_state"] == "confirmed"
-
