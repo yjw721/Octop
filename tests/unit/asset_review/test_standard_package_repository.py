@@ -1,0 +1,155 @@
+"""Repository-level tests for institution standard package review gates."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from octop.infra.db.pool import SqlitePool
+from octop.infra.db.repos.asset_review import AssetReviewRepo
+
+
+def _repo(tmp_path):
+    pool = SqlitePool(tmp_path / "asset-review.sqlite3")
+    with pool.connect() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE asset_review_standard_packages (
+                package_id TEXT PRIMARY KEY,
+                owner_user_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                source_filename TEXT NOT NULL,
+                source_sha256 TEXT NOT NULL,
+                source_storage_key TEXT NOT NULL,
+                status TEXT NOT NULL,
+                summary_json TEXT NOT NULL DEFAULT '{}',
+                created_by INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                activated_at INTEGER
+            );
+            CREATE TABLE asset_review_standard_items (
+                item_id TEXT PRIMARY KEY,
+                package_id TEXT NOT NULL,
+                sheet_name TEXT NOT NULL,
+                row_number INTEGER NOT NULL,
+                item_key TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                responsibility_json TEXT NOT NULL DEFAULT '[]',
+                source_status TEXT NOT NULL DEFAULT '',
+                review_state TEXT NOT NULL,
+                review_comment TEXT NOT NULL DEFAULT '',
+                reviewed_by INTEGER,
+                reviewed_at INTEGER,
+                created_at INTEGER NOT NULL
+            );
+            """
+        )
+    return pool, AssetReviewRepo(pool)
+
+
+def _package(pool, package_id: str, status: str = "draft") -> None:
+    with pool.connect() as conn:
+        conn.execute(
+            "INSERT INTO asset_review_standard_packages "
+            "(package_id, owner_user_id, name, source_filename, source_sha256, "
+            "source_storage_key, status, summary_json, created_by, created_at) "
+            "VALUES (?, 7, ?, 'source.xlsx', 'hash', 'key', ?, '{}', 7, 1)",
+            (package_id, package_id, status),
+        )
+
+
+def _dictionary_item(
+    pool, package_id: str, item_id: str, row_number: int, field_code: str | None
+) -> None:
+    payload = (
+        {"标准字段编码（Field Code）": field_code}
+        if field_code is not None
+        else {"字段中文名称": "无编码字段"}
+    )
+    with pool.connect() as conn:
+        conn.execute(
+            "INSERT INTO asset_review_standard_items "
+            "(item_id, package_id, sheet_name, row_number, item_key, payload_json, "
+            "review_state, created_at) VALUES (?, ?, '02_数据字典', ?, ?, ?, 'confirmed', 1)",
+            (
+                item_id,
+                package_id,
+                row_number,
+                f"row:{row_number}",
+                json.dumps(payload, ensure_ascii=False),
+            ),
+        )
+
+
+def test_activation_rejects_confirmed_dictionary_row_without_canonical_code(tmp_path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-missing-code")
+        _dictionary_item(pool, "pkg-missing-code", "item-1", 1, None)
+
+        with pytest.raises(ValueError, match="canonical field code"):
+            repo.activate_standard_package("pkg-missing-code")
+
+        assert repo.get_standard_package("pkg-missing-code")["status"] == "draft"
+    finally:
+        pool.close()
+
+
+def test_activation_rejects_duplicate_codes_case_insensitively(tmp_path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-duplicate")
+        _dictionary_item(pool, "pkg-duplicate", "item-1", 1, "FIELD_A")
+        _dictionary_item(pool, "pkg-duplicate", "item-2", 2, "field_a")
+
+        with pytest.raises(ValueError, match="must be unique"):
+            repo.activate_standard_package("pkg-duplicate")
+
+        assert repo.get_standard_package("pkg-duplicate")["status"] == "draft"
+    finally:
+        pool.close()
+
+
+def test_activation_archives_previous_package_only_after_validation(tmp_path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-old", "active")
+        _package(pool, "pkg-new")
+        _dictionary_item(pool, "pkg-new", "item-1", 1, "FIELD_A")
+
+        activated = repo.activate_standard_package("pkg-new")
+
+        assert activated["status"] == "active"
+        assert repo.get_standard_package("pkg-old")["status"] == "archived"
+    finally:
+        pool.close()
+
+
+@pytest.mark.parametrize("decision", ["pending", "approved", "confirmed; DROP TABLE"])
+def test_review_rejects_invalid_decision_before_database_access(tmp_path, decision: str) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        with pytest.raises(ValueError, match="review decision"):
+            repo.review_standard_item(
+                item_id="missing",
+                decision=decision,
+                comment="",
+                reviewed_by=7,
+            )
+    finally:
+        pool.close()
+
+
+def test_review_requires_reason_for_rejection(tmp_path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        with pytest.raises(ValueError, match="rejection comment"):
+            repo.review_standard_item(
+                item_id="missing",
+                decision="rejected",
+                comment="   ",
+                reviewed_by=7,
+            )
+    finally:
+        pool.close()
