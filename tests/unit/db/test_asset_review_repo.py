@@ -246,6 +246,8 @@ def test_standard_workbook_package_review_and_activation(db: SqlitePool, owner_i
         items=[
             {
                 "sheet_name": "02_数据字典",
+                "sheet_role": "dictionary",
+                "canonical_field_code": "VALUATION_DATE",
                 "row_number": 7,
                 "item_key": "字段编码=VALUATION_DATE",
                 "payload": {"字段编码": "VALUATION_DATE"},
@@ -325,6 +327,8 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
         items=[
             {
                 "sheet_name": "02_数据字典",
+                "sheet_role": "dictionary",
+                "canonical_field_code": "VALUATION_DATE",
                 "row_number": 7,
                 "item_key": "字段编码=VALUATION_DATE",
                 "payload": {
