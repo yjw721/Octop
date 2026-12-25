@@ -316,6 +316,12 @@ class AssetReviewTemplateRepository:
                    ORDER BY placeholder_key""",
                 (version_id,),
             ).fetchall()
+            dictionary_rows = conn.execute(
+                """SELECT DISTINCT field_code FROM ar_data_dictionary_fields
+                   WHERE project_id = ?""",
+                (project_id,),
+            ).fetchall()
+            dictionary_codes = {item["field_code"] for item in dictionary_rows}
             mappings = [{
                 "field_code": row["field_code"],
                 "placeholder_key": row["placeholder_key"],
@@ -325,14 +331,14 @@ class AssetReviewTemplateRepository:
                 "required": bool(row["required"]),
                 "human_review_required": bool(row["human_review_required"]),
                 "confirmation_status": row["confirmation_status"],
-                "mapping_status": "mapped",
+                "mapping_status": "mapped" if row["field_code"] in dictionary_codes else "dictionary_missing",
             } for row in rows]
-            mapped_count = len(mappings)
+            mapped_count = sum(item["mapping_status"] == "mapped" for item in mappings)
             field_mapping = {
                 "mappings": mappings,
                 "mapping_count": len(mappings),
                 "mapped_count": mapped_count,
-                "unmapped_count": 0,
+                "unmapped_count": len(mappings) - mapped_count,
             }
             conn.execute(
                 """UPDATE ar_report_template_versions SET field_mapping_json = ?
