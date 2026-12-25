@@ -29,6 +29,7 @@ class FactCreate(BaseModel):
     value: Any
     unit: str = Field(default="", max_length=64)
     source_document_id: str | None = Field(default=None, max_length=64)
+    fact_key: str | None = Field(default=None, max_length=64)
     source_locator: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -99,7 +100,7 @@ async def create_project_fact(
         project_id=project_id, field_code=body.field_code, subject_key=body.subject_key,
         period_key=body.period_key, value=body.value, unit=body.unit,
         source_document_id=body.source_document_id, source_locator=body.source_locator,
-        created_by=user.id,
+        created_by=user.id, fact_key=body.fact_key,
     )
     return {"fact": fact}
 
@@ -114,6 +115,9 @@ async def review_fact(
     if fact is None:
         raise HTTPException(status_code=404, detail="fact not found")
     _project_or_404(repo, str(fact["project_id"]), user)
+    current_ids = {row["fact_version_id"] for row in repo.list_current_facts(str(fact["project_id"]))}
+    if fact_version_id not in current_ids:
+        raise HTTPException(status_code=409, detail="only the current fact version can be reviewed")
     reviewed = repo.review_fact(
         fact_version_id=fact_version_id, decision=body.decision,
         comment=body.comment, reviewed_by=user.id,

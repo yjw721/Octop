@@ -56,7 +56,10 @@ class AssetReviewRepo:
             row = conn.execute(
                 "SELECT * FROM asset_review_projects WHERE project_id = ?", (project_id,)
             ).fetchone()
-        return self._dict(row)
+        result = self._dict(row)
+        if result is not None:
+            result["metadata"] = json.loads(result.pop("metadata_json") or "{}")
+        return result
 
     def create_fact_version(
         self, *, project_id: str, field_code: str, subject_key: str,
