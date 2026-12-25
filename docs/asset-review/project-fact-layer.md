@@ -1,24 +1,39 @@
-# Project Fact Layer — Slice 6
+# Project Fact Layer — current implementation contract
 
 ## Purpose
-The Project Fact Layer is the governed data boundary between uploaded source documents and report-writing/review agents. It stores normalized project facts separately from OCTOP agent runtime state.
 
-## Fact identity and versioning
-- `fact_key` is a project-scoped stable identity supplied by the caller. It can encode the business subject and metric dimension without hardcoding an asset category.
-- `field_code` must already exist in the project's versioned data dictionary.
-- A new fact for an existing key creates a new immutable version and marks the former version as non-current.
-- Every fact references a source document belonging to the same project and stores a structured source locator (page, sheet, cell, paragraph, table, etc.).
+The Project Fact Layer is the governed data boundary between project source documents and report-writing/review workflows. It stores project-scoped appraisal facts separately from OCTOP agent runtime state.
 
-## Review lifecycle
-New facts start as `pending`. An authorized project owner/editor can set the current version to `confirmed`, `rejected`, or back to `pending`. Confirmation is explicit; extraction confidence is metadata and never substitutes for professional confirmation.
+## Current persistence model
 
-## API
-- `GET /api/asset-review/v1/projects/{project_id}/facts` — current facts, optional status and field-code filters.
-- `POST /api/asset-review/v1/projects/{project_id}/facts` — create a fact version.
-- `PATCH /api/asset-review/v1/projects/{project_id}/facts/{fact_id}/review` — review the current fact.
+- `asset_review_projects` stores project identity, owner, project type, valuation subject and configurable metadata.
+- `asset_review_fact_versions` stores immutable versions. A stable `fact_key` identifies one logical fact within a project; each new version increments the version number.
+- The current version is derived from the greatest version number for the same `project_id + fact_key`. The implementation does not maintain a separate mutable current-pointer column.
+- A revision must retain the same `field_code`, `subject_key` and `period_key` as its prior version. A change to those dimensions requires a new fact key.
+- `asset_review_fact_reviews` is append-only. A fact version starts as `pending`; the latest review decision determines its current review state. Supported decisions are `confirmed` and `rejected`.
 
-## Safety and data integrity
-- Project membership and editor/owner write access are enforced by the repository.
-- Field codes and source document IDs are validated within the same project.
-- Fact history is retained; only the current pointer changes.
-- No LLM-generated value is auto-confirmed. No valuation calculation, impairment conclusion, discount rate or forecast is inferred by this layer.
+## Source provenance
+
+- `source_document_id` is optional at this stage. When supplied, the source document must belong to the same project.
+- `source_locator_json` stores structured coordinates such as page, sheet, row, cell, paragraph or table.
+- A source document referenced by a fact cannot be deleted.
+- Project field-dictionary validation is not yet connected. The API currently validates the field-code shape, not membership in an institution-approved dictionary.
+
+## Current authorization
+
+Project reads and writes are limited to the project owner and OCTOP administrators. Project member invitations and owner/editor/reviewer/viewer roles are not implemented yet.
+
+## Current API
+
+- `GET /api/asset-review/projects` — list projects visible to the caller.
+- `POST /api/asset-review/projects` — create a project.
+- `GET /api/asset-review/projects/{project_id}` — read a project.
+- `GET /api/asset-review/projects/{project_id}/facts` — list current fact versions.
+- `POST /api/asset-review/projects/{project_id}/facts` — create a fact or append a revision when an existing `fact_key` is supplied.
+- `POST /api/asset-review/facts/{fact_version_id}/review` — append a professional review decision.
+
+## Safety boundaries
+
+- Extraction proposals remain pending; they are not automatically confirmed.
+- Only confirmed current facts are eligible for report rendering.
+- This layer does not calculate or invent valuation conclusions, impairment conclusions, discount rates, cash-flow forecasts or other professional judgements.

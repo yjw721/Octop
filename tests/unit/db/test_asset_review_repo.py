@@ -77,6 +77,27 @@ def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: in
     assert second["version"] == 2
     assert second["fact_version_id"] != first["fact_version_id"]
 
+    with pytest.raises(ValueError, match="identity unchanged"):
+        repo.create_fact_version(
+            project_id=project["project_id"],
+            field_code="OTHER_FIELD",
+            subject_key="CGU-A",
+            period_key="2025-12-31",
+            value="1250000",
+            unit="CNY",
+            source_document_id=None,
+            source_locator={},
+            created_by=owner_id,
+            fact_key=first["fact_key"],
+        )
+    with pytest.raises(ValueError, match="only the current fact version"):
+        repo.review_fact(
+            fact_version_id=first["fact_version_id"],
+            decision="confirmed",
+            comment="stale version must not be reviewed",
+            reviewed_by=owner_id,
+        )
+
     reviewed = repo.review_fact(
         fact_version_id=second["fact_version_id"],
         decision="confirmed",
