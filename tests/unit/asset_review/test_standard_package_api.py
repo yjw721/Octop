@@ -138,4 +138,3 @@ async def test_item_event_api_returns_history_and_enforces_owner_scope(tmp_path:
         assert error.value.detail == "standard item not found"
     finally:
         pool.close()
-
