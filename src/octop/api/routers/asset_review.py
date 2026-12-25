@@ -604,6 +604,17 @@ async def list_standard_package_events(
     return {"items": repo.list_standard_package_events(package_id)}
 
 
+@router.get("/standards/items/{item_id}/events")
+async def list_standard_item_events(
+    item_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _standard_item_or_404(repo, item_id, user)
+    return {"items": repo.list_standard_item_events(item_id)}
+
+
 @router.post("/standards/items/{item_id}/review")
 async def review_standard_item(
     item_id: str,
