@@ -410,6 +410,104 @@ class AssetReviewTemplateRepository:
         return {"template_id": template_id, "chapter_mappings": normalized,
                 "chapter_mapping_status": "matched" if normalized else "no_matching_rows"}
 
+    def validate_for_publish(
+        self, *, project_id: str, template_id: str, user_id: int,
+    ) -> dict[str, Any] | None:
+        if self._documents.member_role(project_id, user_id) is None:
+            return None
+        with self._db.connect() as conn:
+            row = conn.execute(
+                """SELECT t.template_id, t.status, v.template_version_id,
+                          v.structure_json, v.field_mapping_json
+                   FROM ar_report_templates t
+                   JOIN ar_report_template_versions v ON v.template_id = t.template_id
+                   WHERE t.project_id = ? AND t.template_id = ?
+                     AND v.version_no = (SELECT MAX(v2.version_no)
+                                         FROM ar_report_template_versions v2
+                                         WHERE v2.template_id = t.template_id)""",
+                (project_id, template_id),
+            ).fetchone()
+            if row is None:
+                return None
+            fields = conn.execute(
+                """SELECT field_code, confirmation_status FROM ar_data_dictionary_fields
+                   WHERE project_id = ?""",
+                (project_id,),
+            ).fetchall()
+        known_fields = {item["field_code"]: item["confirmation_status"] for item in fields}
+        structure = json.loads(row["structure_json"] or "{}")
+        field_mapping = json.loads(row["field_mapping_json"] or "{}")
+        errors: list[dict[str, str]] = []
+        warnings: list[dict[str, str]] = []
+        mappings = field_mapping.get("mappings") or []
+        if not mappings:
+            errors.append({"code": "NO_PLACEHOLDER_MAPPINGS", "message": "模板没有可用的变量映射记录"})
+        for mapping in mappings:
+            key = str(mapping.get("placeholder_key") or "")
+            code = str(mapping.get("field_code") or "")
+            if code not in known_fields:
+                errors.append({"code": "FIELD_NOT_DEFINED", "message": f"变量 {key} 未关联项目字段字典"})
+                continue
+            if mapping.get("confirmation_status") != "confirmed":
+                warnings.append({"code": "MAPPING_NOT_CONFIRMED", "message": f"变量 {key} 的字段映射尚未专业确认"})
+            if known_fields[code] != "confirmed":
+                warnings.append({"code": "FIELD_NOT_CONFIRMED", "message": f"字段 {code} 尚未完成字典确认"})
+        chapters = structure.get("chapter_mappings") or []
+        if not chapters:
+            errors.append({"code": "NO_CHAPTER_MAPPINGS", "message": "模板尚未配置报告章节映射"})
+        for chapter in chapters:
+            for code in chapter.get("required_field_codes") or []:
+                if code not in known_fields:
+                    errors.append({"code": "CHAPTER_FIELD_NOT_DEFINED", "message": f"章节 {chapter.get('chapter_code')} 引用了未定义字段 {code}"})
+        return {
+            "template_id": template_id,
+            "status": row["status"],
+            "valid": not errors,
+            "publishable": not errors and not warnings,
+            "error_count": len(errors),
+            "warning_count": len(warnings),
+            "errors": errors,
+            "warnings": warnings,
+        }
+
+    def publish_template(
+        self, *, project_id: str, template_id: str, user_id: int,
+    ) -> dict[str, Any]:
+        self._documents.require_write_access(project_id, user_id)
+        validation = self.validate_for_publish(
+            project_id=project_id, template_id=template_id, user_id=user_id
+        )
+        if validation is None:
+            raise LookupError("template not found")
+        if not validation["publishable"]:
+            raise ValueError("template validation must have no errors or warnings before publishing")
+        now = int(time.time())
+        with self._db.transaction() as conn:
+            updated = conn.execute(
+                """UPDATE ar_report_templates SET status = 'published', updated_at = ?
+                   WHERE project_id = ? AND template_id = ?""",
+                (now, project_id, template_id),
+            )
+            if updated.rowcount == 0:
+                raise LookupError("template not found")
+            conn.execute(
+                """UPDATE ar_report_template_versions SET published_at = ?
+                   WHERE template_version_id = (
+                     SELECT v.template_version_id FROM ar_report_template_versions v
+                     WHERE v.template_id = ?
+                     ORDER BY v.version_no DESC LIMIT 1
+                   )""",
+                (now, template_id),
+            )
+            conn.execute(
+                """INSERT INTO ar_audit_logs
+                   (event_id, project_id, actor_user_id, action, target_type, target_id,
+                    details_json, created_at)
+                   VALUES (?, ?, ?, 'template.published', 'report_template', ?, '{}', ?)""",
+                (new_ulid(), project_id, user_id, template_id, now),
+            )
+        return {"template_id": template_id, "status": "published", "published_at": now}
+
     def list_for_user(self, project_id: str, user_id: int) -> list[dict[str, Any]] | None:
         if self._documents.member_role(project_id, user_id) is None:
             return None
