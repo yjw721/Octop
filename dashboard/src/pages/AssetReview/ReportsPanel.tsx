@@ -198,10 +198,20 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
       render: (_, row) => `${row.generation_summary.sections_pending_content} 章待写`,
     },
     {
-      title: "状态",
-      dataIndex: "status",
-      width: 90,
-      render: (value: string) => <Tag color={value === "draft" ? "processing" : "default"}>{value === "draft" ? "初稿" : value}</Tag>,
+      title: "流程状态",
+      dataIndex: "workflow_status",
+      width: 110,
+      render: (value: string) => {
+        const labels: Record<string, string> = {
+          drafting: "编写中",
+          submitted: "已报送",
+          in_review: "审核中",
+          rectification: "整改中",
+          approved: "审核通过",
+          finalized: "已定稿",
+        };
+        return <Tag color={value === "finalized" ? "success" : value === "rectification" ? "warning" : "processing"}>{labels[value] ?? value}</Tag>;
+      },
     },
     {
       title: "操作",
@@ -245,6 +255,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
         expandedRowRender={(row) => {
           const detail = reportDetails[row.report_id];
           if (!detail) return <Typography.Text type="secondary">正在加载章节信息…</Typography.Text>;
+          const canEditReport = ["drafting", "rectification"].includes(detail.workflow_status);
           const statusLabels: Record<string, string> = {
             drafting: "编写中",
             submitted: "已报送",
@@ -325,6 +336,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                         size="small"
                         type="primary"
                         loading={generatingChapter === key}
+                        disabled={!canEditReport}
                         onClick={() => void generateChapter(row, section)}
                       >
                         AI生成章节
@@ -357,26 +369,27 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                                 style={{ width: 300 }}
                                 placeholder="审核意见（存在缺失资料或警示时必填）"
                                 value={reviewComments[draft.draft_id] ?? ""}
+                                disabled={!canEditReport}
                                 onChange={(event) => setReviewComments((current) => ({
                                   ...current,
                                   [draft.draft_id]: event.target.value,
                                 }))}
                                 maxLength={4000}
                               />
-                              <Button size="small" onClick={() => openEditor(draft)}>人工修改</Button>
+                              <Button size="small" disabled={!canEditReport} onClick={() => openEditor(draft)}>人工修改</Button>
                               <Popconfirm
                                 title="确认接受本章节？"
                                 description="接受后将记录审核事件，原始草稿仍保留。"
                                 onConfirm={() => void reviewDraft(draft, "accepted")}
                               >
-                                <Button size="small" type="primary" loading={reviewingDraft === draft.draft_id}>审核通过</Button>
+                                <Button size="small" type="primary" disabled={!canEditReport} loading={reviewingDraft === draft.draft_id}>审核通过</Button>
                               </Popconfirm>
                               <Popconfirm
                                 title="确认退回本章节？"
                                 description="退回后可通过人工修改生成新版本。"
                                 onConfirm={() => void reviewDraft(draft, "rejected")}
                               >
-                                <Button size="small" danger loading={reviewingDraft === draft.draft_id}>退回修改</Button>
+                                <Button size="small" danger disabled={!canEditReport} loading={reviewingDraft === draft.draft_id}>退回修改</Button>
                               </Popconfirm>
                             </>
                           ) : (
