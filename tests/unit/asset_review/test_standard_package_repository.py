@@ -123,7 +123,7 @@ def test_activation_rejects_confirmed_dictionary_row_without_canonical_code(tmp_
         _dictionary_item(pool, "pkg-missing-code", "item-1", 1, None)
 
         with pytest.raises(ValueError, match="canonical field code"):
-            repo.activate_standard_package("pkg-missing-code")
+            repo.activate_standard_package("pkg-missing-code", activated_by=7)
 
         assert repo.get_standard_package("pkg-missing-code")["status"] == "draft"
     finally:
@@ -138,7 +138,7 @@ def test_activation_rejects_duplicate_codes_case_insensitively(tmp_path: Path) -
         _dictionary_item(pool, "pkg-duplicate", "item-2", 2, "field_a")
 
         with pytest.raises(ValueError, match="must be unique"):
-            repo.activate_standard_package("pkg-duplicate")
+            repo.activate_standard_package("pkg-duplicate", activated_by=7)
 
         assert repo.get_standard_package("pkg-duplicate")["status"] == "draft"
     finally:
@@ -152,7 +152,7 @@ def test_activation_archives_previous_package_only_after_validation(tmp_path: Pa
         _package(pool, "pkg-new")
         _dictionary_item(pool, "pkg-new", "item-1", 1, "FIELD_A")
 
-        activated = repo.activate_standard_package("pkg-new")
+        activated = repo.activate_standard_package("pkg-new", activated_by=7)
 
         assert activated["status"] == "active"
         assert repo.get_standard_package("pkg-old")["status"] == "archived"
