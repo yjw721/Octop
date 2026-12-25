@@ -38,6 +38,7 @@ def _dictionary_workbook() -> bytes:
 def _template_docx() -> bytes:
     document = Document()
     document.add_heading("评估报告", level=1)
+    document.sections[0].header.paragraphs[0].text = "委托人：{{client_name}}"
     document.add_paragraph("评估基准日：{{valuation_date}}")
     document.add_paragraph("商誉余额：{{goodwill_book_balance}}")
     table = document.add_table(rows=1, cols=2)
@@ -69,6 +70,10 @@ def test_docx_inspection_extracts_sections_and_placeholder_locations() -> None:
     }
     assert any(
         occurrence["container"] == "table_cell"
+        for item in result["placeholders"] for occurrence in item["occurrences"]
+    )
+    assert any(
+        occurrence["container"] == "header_paragraph"
         for item in result["placeholders"] for occurrence in item["occurrences"]
     )
 
