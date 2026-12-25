@@ -71,32 +71,62 @@ class AssetReviewRepo:
         fact_key: str | None = None,
     ) -> dict[str, Any]:
         fact_key = fact_key or new_ulid()
-        if source_document_id is not None:
-            with self._db.connect() as conn:
-                source = conn.execute(
-                    "SELECT project_id FROM asset_review_documents WHERE document_id = ?",
-                    (source_document_id,),
-                ).fetchone()
-            if source is None or str(source["project_id"]) != project_id:
-                raise ValueError("source document must belong to the same project")
         version_id = new_ulid()
         ts = now_ts()
         with self._db.transaction() as conn:
-            row = conn.execute(
-                "SELECT COALESCE(MAX(version), 0) AS latest FROM asset_review_fact_versions "
-                "WHERE project_id = ? AND fact_key = ?",
-                (project_id, fact_key),
-            ).fetchone()
-            version = int(row["latest"]) + 1
+            if source_document_id is not None:
+                source_sql = (
+                    "SELECT project_id FROM asset_review_documents WHERE document_id = ?"
+                )
+                if self._db.dialect == "postgresql":
+                    source_sql += " FOR KEY SHARE"
+                source = conn.execute(source_sql, (source_document_id,)).fetchone()
+                if source is None or str(source["project_id"]) != project_id:
+                    raise ValueError("source document must belong to the same project")
+
+            latest_sql = (
+                "SELECT version, field_code, subject_key, period_key "
+                "FROM asset_review_fact_versions "
+                "WHERE project_id = ? AND fact_key = ? ORDER BY version DESC LIMIT 1"
+            )
+            if self._db.dialect == "postgresql":
+                latest_sql += " FOR UPDATE"
+            latest = conn.execute(latest_sql, (project_id, fact_key)).fetchone()
+            if latest is None:
+                version = 1
+            else:
+                dimensions = (
+                    str(latest["field_code"]),
+                    str(latest["subject_key"]),
+                    str(latest["period_key"]),
+                )
+                requested = (field_code, subject_key, period_key)
+                if dimensions != requested:
+                    raise ValueError(
+                        "a fact revision must keep field, subject and period identity unchanged"
+                    )
+                version = int(latest["version"]) + 1
+
             conn.execute(
                 "INSERT INTO asset_review_fact_versions "
                 "(fact_version_id, project_id, fact_key, version, field_code, subject_key, "
                 "period_key, value_json, unit, source_document_id, source_locator_json, "
                 "created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (version_id, project_id, fact_key, version, field_code, subject_key,
-                 period_key, json.dumps(value, ensure_ascii=False), unit,
-                 source_document_id, json.dumps(source_locator or {}, ensure_ascii=False),
-                 created_by, ts),
+                (
+                    version_id,
+                    project_id,
+                    fact_key,
+                    version,
+                    field_code,
+                    subject_key,
+                    period_key,
+                    json.dumps(value, ensure_ascii=False),
+                    unit,
+                    source_document_id,
+                    json.dumps(source_locator or {}, ensure_ascii=False),
+                    created_by,
+                    ts,
+                ),
             )
         return self.get_fact_version(version_id) or {}
 
@@ -161,10 +191,10 @@ class AssetReviewRepo:
 
     def get_document(self, document_id: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM asset_review_documents WHERE document_id = ?",
-                (document_id,),
-            ).fetchone()
+            select_sql = "SELECT * FROM asset_review_documents WHERE document_id = ?"
+            if self._db.dialect == "postgresql":
+                select_sql += " FOR UPDATE"
+            row = conn.execute(select_sql, (document_id,)).fetchone()
         return self._dict(row)
 
     def list_documents(self, project_id: str) -> list[dict[str, Any]]:
@@ -213,12 +243,29 @@ class AssetReviewRepo:
     ) -> dict[str, Any] | None:
         ts = now_ts()
         with self._db.transaction() as conn:
-            exists = conn.execute(
-                "SELECT 1 FROM asset_review_fact_versions WHERE fact_version_id = ?",
-                (fact_version_id,),
-            ).fetchone()
-            if exists is None:
+            fact_sql = (
+                "SELECT project_id, fact_key, version FROM asset_review_fact_versions "
+                "WHERE fact_version_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                fact_sql += " FOR UPDATE"
+            fact = conn.execute(fact_sql, (fact_version_id,)).fetchone()
+            if fact is None:
                 return None
+
+            latest_sql = (
+                "SELECT version FROM asset_review_fact_versions "
+                "WHERE project_id = ? AND fact_key = ? "
+                "ORDER BY version DESC LIMIT 1"
+            )
+            if self._db.dialect == "postgresql":
+                latest_sql += " FOR UPDATE"
+            latest = conn.execute(
+                latest_sql, (fact["project_id"], fact["fact_key"])
+            ).fetchone()
+            if latest is None or int(fact["version"]) != int(latest["version"]):
+                raise ValueError("only the current fact version can be reviewed")
+
             conn.execute(
                 "INSERT INTO asset_review_fact_reviews "
                 "(review_id, fact_version_id, decision, comment, reviewed_by, reviewed_at) "

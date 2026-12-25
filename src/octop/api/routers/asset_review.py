@@ -305,12 +305,15 @@ async def create_project_fact(
 ) -> dict[str, Any]:
     repo = _repo(server)
     _project_or_404(repo, project_id, user)
-    fact = repo.create_fact_version(
-        project_id=project_id, field_code=body.field_code, subject_key=body.subject_key,
-        period_key=body.period_key, value=body.value, unit=body.unit,
-        source_document_id=body.source_document_id, source_locator=body.source_locator,
-        created_by=user.id, fact_key=body.fact_key,
-    )
+    try:
+        fact = repo.create_fact_version(
+            project_id=project_id, field_code=body.field_code, subject_key=body.subject_key,
+            period_key=body.period_key, value=body.value, unit=body.unit,
+            source_document_id=body.source_document_id, source_locator=body.source_locator,
+            created_by=user.id, fact_key=body.fact_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"fact": fact}
 
 
@@ -327,8 +330,11 @@ async def review_fact(
     current_ids = {row["fact_version_id"] for row in repo.list_current_facts(str(fact["project_id"]))}
     if fact_version_id not in current_ids:
         raise HTTPException(status_code=409, detail="only the current fact version can be reviewed")
-    reviewed = repo.review_fact(
-        fact_version_id=fact_version_id, decision=body.decision,
-        comment=body.comment, reviewed_by=user.id,
-    )
+    try:
+        reviewed = repo.review_fact(
+            fact_version_id=fact_version_id, decision=body.decision,
+            comment=body.comment, reviewed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"fact": reviewed}
