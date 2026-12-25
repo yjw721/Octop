@@ -494,6 +494,11 @@ def _standard_package_or_404(repo: AssetReviewRepo, package_id: str, user: User)
     return package
 
 
+def _standard_item_or_404(repo: AssetReviewRepo, item_id: str, user: User) -> dict[str, Any]:
+    item = _standard_item_or_404(repo, item_id, user)
+    return item
+
+
 @router.post("/standards/packages/import", status_code=201)
 async def import_standard_workbook(
     request: Request,
