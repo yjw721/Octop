@@ -126,6 +126,7 @@ class ChapterDraftReview(BaseModel):
     decision: str = Field(pattern="^(accepted|rejected)$")
     comment: str = Field(default="", max_length=4000)
 
+
 class ReportSubmit(BaseModel):
     reviewer_user_id: int = Field(gt=0)
     comment: str = Field(default="", max_length=4000)
