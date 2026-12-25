@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
+  AutoComplete,
   Button,
   Card,
   Descriptions,
@@ -407,17 +408,16 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
           <Form.Item noStyle shouldUpdate={(previous, current) => previous.mapping_status !== current.mapping_status}>
             {({ getFieldValue }) => getFieldValue("mapping_status") === "mapped" ? (
               <Form.Item name="field_code" label="标准字段编码" rules={[{ required: true, whitespace: true }]}>
-                <Select
-                  showSearch
+                <AutoComplete
                   allowClear
-                  mode={undefined}
-                  optionFilterProp="label"
                   options={(activeVariable ? suggestions[activeVariable.variable_name] ?? [] : []).map((code) => ({
                     value: code,
                     label: code,
                   }))}
-                  dropdownRender={(menu) => menu}
-                  placeholder="选择精确匹配建议；也可输入字段编码"
+                  placeholder="选择精确匹配建议，或手动输入字段编码"
+                  filterOption={(input, option) =>
+                    String(option?.value ?? "").toLowerCase().includes(input.toLowerCase())
+                  }
                 />
               </Form.Item>
             ) : null}
