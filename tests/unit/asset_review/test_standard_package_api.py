@@ -144,7 +144,9 @@ async def test_item_event_api_returns_history_and_enforces_owner_scope(tmp_path:
         pool.close()
 
 @pytest.mark.asyncio
-async def test_review_activation_and_package_event_api_enforce_owner_scope(tmp_path: Path) -> None:
+async def test_review_activation_and_package_event_api_enforce_owner_scope(
+    tmp_path: Path,
+) -> None:
     pool = SqlitePool(tmp_path / "standard-package-lifecycle.sqlite3")
     try:
         run_migrations(pool)
