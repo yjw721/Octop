@@ -498,7 +498,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                         {issue.response_text ? (
                           <Typography.Text type="secondary">答复：{issue.response_text}</Typography.Text>
                         ) : null}
-                        {issue.status === "open" || issue.status === "responded" ? (
+                        {issue.status === "open" || (issue.status === "responded" && detail.workflow_status === "drafting") ? (
                           <Space.Compact style={{ width: "100%", marginTop: 8 }}>
                             <Input
                               size="small"
