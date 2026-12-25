@@ -56,6 +56,9 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
   const [saving, setSaving] = useState(false);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [mappingOpen, setMappingOpen] = useState(false);
+  const [testOpen, setTestOpen] = useState(false);
+  const [testValuesText, setTestValuesText] = useState("{}");
+  const [testResult, setTestResult] = useState<{ test_passed: boolean; unresolved_variables: string[]; message: string } | null>(null);
   const [activeVariable, setActiveVariable] = useState<AssetReviewTemplateVariable | null>(null);
   const [registerForm] = Form.useForm<RegisterForm>();
   const [mappingForm] = Form.useForm<MappingForm>();
@@ -152,6 +155,35 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
       message.success("变量处理结果已保存");
     } catch (error) {
       message.error(error instanceof Error ? error.message : "变量映射保存失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runTemplateTest = async () => {
+    if (!detail) return;
+    let values: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(testValuesText);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("测试值必须是 JSON 对象");
+      }
+      values = parsed as Record<string, unknown>;
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "测试值 JSON 格式错误");
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await assetReviewApi.testReportTemplate(detail.template_id, values);
+      setTestResult(result);
+      if (result.test_passed) {
+        message.success("模板试渲染检查通过");
+      } else {
+        message.warning("模板试渲染存在未解析变量");
+      }
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "模板试渲染失败");
     } finally {
       setSaving(false);
     }
@@ -341,9 +373,14 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
         width={860}
         extra={
           detail?.status === "draft" ? (
-            <Button type="primary" disabled={detail.pending_count > 0} onClick={publishTemplate}>
-              发布模板
-            </Button>
+            <Space>
+              <Button onClick={() => { setTestResult(null); setTestValuesText("{}"); setTestOpen(true); }}>
+                试渲染检查
+              </Button>
+              <Button type="primary" disabled={detail.pending_count > 0} onClick={publishTemplate}>
+                发布模板
+              </Button>
+            </Space>
           ) : null
         }
       >
@@ -389,6 +426,41 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
           </Space>
         ) : null}
       </Drawer>
+
+      <Modal
+        title="模板试渲染检查"
+        open={testOpen}
+        onCancel={() => setTestOpen(false)}
+        onOk={() => void runTemplateTest()}
+        confirmLoading={saving}
+        okText="运行检查"
+        cancelText="关闭"
+        destroyOnClose
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="输入临时测试值，键为标准字段编码。测试值只用于内存试渲染，不会写入项目事实或正式报告。"
+        />
+        <Input.TextArea
+          rows={8}
+          value={testValuesText}
+          onChange={(event) => setTestValuesText(event.target.value)}
+          placeholder={'例如：{\n  "VALUATION_DATE": "2026-12-31"\n}'}
+        />
+        {testResult ? (
+          <Alert
+            style={{ marginTop: 12 }}
+            type={testResult.test_passed ? "success" : "warning"}
+            showIcon
+            message={testResult.message}
+            description={testResult.unresolved_variables.length
+              ? `未解析变量：${testResult.unresolved_variables.join("、")}`
+              : "所有模板变量均已解析。"}
+          />
+        ) : null}
+      </Modal>
 
       <Modal
         title={activeVariable ? `处理变量：${activeVariable.variable_name}` : "变量映射"}

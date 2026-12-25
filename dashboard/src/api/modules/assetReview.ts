@@ -188,6 +188,17 @@ export const assetReviewApi = {
       `/asset-review/templates/${encodeURIComponent(templateId)}/publish`,
       { method: "POST" },
     ),
+  testReportTemplate: (templateId: string, fieldValues: Record<string, unknown>) =>
+    request<{
+      test_passed: boolean;
+      unresolved_variables: string[];
+      rendered_size?: number;
+      rendered_sha256?: string;
+      message: string;
+    }>(`/asset-review/templates/${encodeURIComponent(templateId)}/test`, {
+      method: "POST",
+      body: JSON.stringify({ field_values: fieldValues }),
+    }),
   downloadReportTemplate: (templateId: string) =>
     requestBlob(`/asset-review/templates/${encodeURIComponent(templateId)}/source`),
   reviewFact: (
