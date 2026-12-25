@@ -462,9 +462,7 @@ def parse_standard_workbook(
             "excluded_sheets": [
                 name for name in workbook.sheetnames if _is_meta_sheet(name, import_profile)
             ],
-            "sheet_roles": {
-                name: role for name, role in sheet_roles.items() if role is not None
-            },
+            "sheet_roles": {name: role for name, role in sheet_roles.items() if role is not None},
         }
         return {"summary": summary, "items": items}
     finally:
