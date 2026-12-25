@@ -184,6 +184,24 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
                     if header
                 }
                 key = _item_key(headers, payload, row_index + 1, key_indices)
+                if title == "02_数据字典":
+                    canonical_code = next(
+                        (
+                            _text(payload.get(column))
+                            for column in (
+                                "标准字段编码（Field Code）",
+                                "标准字段编码",
+                                "字段编码",
+                                "Field Code",
+                            )
+                            if _text(payload.get(column))
+                        ),
+                        "",
+                    )
+                    if canonical_code:
+                        # Dictionary identity is the canonical field code, not an
+                        # auxiliary mapping ID or another descriptive identifier.
+                        key = f"字段编码={canonical_code}"
                 if key.startswith("row:"):
                     warnings.append(
                         {
