@@ -40,6 +40,8 @@ class WorkbookImportProfile:
     )
     key_column_tokens: tuple[str, ...] = ("id", "编码", "编号", "code")
     header_scan_rows: int = 8
+    minimum_header_columns: int = 3
+    minimum_data_columns: int = 2
     max_workbook_bytes: int = 20 * 1024 * 1024
     max_sheets: int = 80
     max_rows_per_sheet: int = 20_000
@@ -81,8 +83,8 @@ class WorkbookImportProfile:
             limits = {
                 name: int(raw.get(name, getattr(defaults, name)))
                 for name in (
-                    "header_scan_rows", "max_workbook_bytes", "max_sheets",
-                    "max_rows_per_sheet", "max_total_items"
+                    "header_scan_rows", "minimum_header_columns", "minimum_data_columns",
+                    "max_workbook_bytes", "max_sheets", "max_rows_per_sheet", "max_total_items"
                 )
             }
         except (TypeError, ValueError) as exc:
@@ -266,7 +268,11 @@ def parse_standard_workbook(
             headers = [_text(value) for value in rows[header_index]]
             while headers and not headers[-1]:
                 headers.pop()
-            if not headers or sum(bool(header) for header in headers) < 2:
+            if (
+                not headers
+                or sum(bool(header) for header in headers)
+                < import_profile.minimum_data_columns
+            ):
                 warnings.append(
                     {
                         "sheet_name": title,
