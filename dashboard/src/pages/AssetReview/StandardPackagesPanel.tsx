@@ -226,7 +226,7 @@ export default function StandardPackagesPanel() {
         extra={
           <Button
             type="primary"
-            disabled={!selected || selected.status !== "draft" || selected.confirmed_count < 1}
+            disabled={!selected || selected.status !== "draft" || selected.confirmed_dictionary_count < 1}
             loading={activating}
             onClick={() => void activatePackage()}
           >

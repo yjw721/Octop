@@ -161,6 +161,7 @@ export interface AssetReviewStandardPackage {
   summary: Record<string, unknown>;
   item_count: number;
   confirmed_count: number;
+  confirmed_dictionary_count: number;
   pending_count: number;
   created_at: number;
   activated_at?: number | null;

@@ -455,6 +455,8 @@ async def import_standard_workbook(
         parsed = parse_standard_workbook(content, filename)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="workbook parsing failed") from exc
 
     package_id = allocate_document_id()
     storage_key = write_source(package_id, content)
