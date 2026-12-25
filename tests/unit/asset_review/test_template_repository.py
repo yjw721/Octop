@@ -132,3 +132,56 @@ def test_dictionary_creation_rejects_read_only_project_member(tmp_path: Path) ->
             )
     finally:
         db.close()
+
+
+
+def test_chapter_mapping_is_template_scoped_and_checks_dictionary_references(tmp_path: Path) -> None:
+    db = _database(tmp_path)
+    try:
+        projects = AssetReviewProjectRepository(db)
+        project = projects.create(owner_user_id=1, values={"name": "商誉减值测试项目"})
+        repo = AssetReviewTemplateRepository(db)
+        repo.create_dictionary_field(
+            project_id=project["project_id"], user_id=1,
+            values={"field_code": "GOODWILL_BOOK_BALANCE", "field_name": "商誉账面余额"},
+        )
+        with db.transaction() as conn:
+            conn.execute(
+                """INSERT INTO ar_report_templates
+                   (template_id, project_id, template_name, asset_category, status,
+                    created_by_user_id, created_at, updated_at)
+                   VALUES ('tpl-chapter', ?, '商誉减值报告', '商誉减值测试', 'draft', 1, 1, 1)""",
+                (project["project_id"],),
+            )
+            conn.execute(
+                """INSERT INTO ar_report_template_versions
+                   (template_version_id, template_id, version_no, structure_json,
+                    field_mapping_json, validation_rules_json, created_by_user_id, created_at)
+                   VALUES ('tplv-chapter', 'tpl-chapter', 1, '{}', '{}', '[]', 1, 1)"""
+            )
+        result = repo.replace_chapter_mappings(
+            project_id=project["project_id"], template_id="tpl-chapter", user_id=1,
+            chapter_mappings=[{
+                "chapter_code": "GW-01",
+                "chapter_name": "商誉及相关资产组概况",
+                "chapter_attribute": "必备",
+                "required_field_codes": ["GOODWILL_BOOK_BALANCE"],
+                "evidence_source": "经审计财务资料",
+                "generation_mode": "辅助生成",
+            }],
+        )
+        assert result["chapter_mapping_status"] == "matched"
+        template = repo.get_for_user(project["project_id"], "tpl-chapter", 1)
+        assert template is not None
+        assert template["structure"]["structure"]["chapter_mappings"][0]["chapter_code"] == "GW-01"
+
+        with pytest.raises(ValueError):
+            repo.replace_chapter_mappings(
+                project_id=project["project_id"], template_id="tpl-chapter", user_id=1,
+                chapter_mappings=[{
+                    "chapter_code": "GW-02", "chapter_name": "现金流预测",
+                    "required_field_codes": ["NOT_DEFINED"],
+                }],
+            )
+    finally:
+        db.close()
