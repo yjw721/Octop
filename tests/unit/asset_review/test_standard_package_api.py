@@ -10,9 +10,9 @@ import pytest
 from fastapi import HTTPException
 
 from octop.api.routers.asset_review import (
-    StandardItemReview,
     _standard_item_or_404,
     _standard_package_or_404,
+    StandardItemReview,
     activate_standard_package as activate_standard_package_api,
     list_report_template_events as list_report_template_events_api,
     list_standard_item_events,
