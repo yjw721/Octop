@@ -105,6 +105,11 @@ export default function StandardPackagesPanel() {
         decision,
         decision === "confirmed" ? "机构专业人员确认" : "退回机构补充或修订",
       );
+      setItemEvents((current) => {
+        const next = { ...current };
+        delete next[item.item_id];
+        return next;
+      });
       if (selected) await loadPackage(selected.package_id);
       await loadPackages();
       message.success(decision === "confirmed" ? "数据项已确认" : "数据项已退回");
