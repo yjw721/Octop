@@ -200,7 +200,7 @@ class TemplateImportBody(BaseModel):
     template_document_id: str = Field(min_length=10, max_length=40)
     dictionary_document_id: str = Field(min_length=10, max_length=40)
     template_name: str = Field(min_length=2, max_length=200)
-    template_code: str = Field(min_length=2, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+    template_code: str = Field(min_length=2, max_length=80, pattern=r"^[A-Za-z][A-Za-z0-9_-]{1,79}$")
     business_type: str = Field(min_length=2, max_length=120)
     import_profile: dict[str, Any] | None = None
 
