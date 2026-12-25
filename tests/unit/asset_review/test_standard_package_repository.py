@@ -297,3 +297,56 @@ def test_activation_rolls_back_archive_when_lifecycle_event_insert_fails(
         assert repo.list_standard_package_events("pkg-new") == []
     finally:
         pool.close()
+
+
+def test_standard_package_persists_and_filters_semantic_sheet_roles(
+    tmp_path: Path,
+) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        repo.create_standard_package(
+            package_id="pkg-configured",
+            owner_user_id=7,
+            name="Configured standards",
+            source_filename="institution.xlsx",
+            source_sha256="hash",
+            source_storage_key="source.xlsx",
+            summary={},
+            items=[
+                {
+                    "sheet_name": "Institution Field Catalog",
+                    "sheet_role": "dictionary",
+                    "canonical_field_code": "ASSET_VALUE",
+                    "row_number": 7,
+                    "item_key": "字段编码=ASSET_VALUE",
+                    "payload": {"Canonical Code": "ASSET_VALUE"},
+                    "responsibility": [],
+                    "source_status": "",
+                },
+                {
+                    "sheet_name": "Mapping Register",
+                    "sheet_role": "field_mapping",
+                    "canonical_field_code": "",
+                    "row_number": 8,
+                    "item_key": "MAP-001",
+                    "payload": {"Target Code": "ASSET_VALUE"},
+                    "responsibility": [],
+                    "source_status": "",
+                },
+            ],
+            created_by=7,
+        )
+
+        dictionary = repo.list_standard_package_items(
+            "pkg-configured", sheet_role="dictionary"
+        )
+        mappings = repo.list_standard_package_items(
+            "pkg-configured", sheet_role="field_mapping"
+        )
+
+        assert len(dictionary) == 1
+        assert dictionary[0]["canonical_field_code"] == "ASSET_VALUE"
+        assert len(mappings) == 1
+        assert mappings[0]["sheet_name"] == "Mapping Register"
+    finally:
+        pool.close()
