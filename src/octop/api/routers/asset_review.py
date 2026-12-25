@@ -22,7 +22,11 @@ from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 from octop.infra.agents.providers.model_flags import is_chat_eligible_model
 from octop.infra.agents.providers.probe import build_probe_chat_model
-from octop.infra.asset_review.chapter_writer import (\n    build_chapter_prompt,\n    parse_chapter_response,\n    resolve_prompt_profile,\n)
+from octop.infra.asset_review.chapter_writer import (
+    build_chapter_prompt,
+    parse_chapter_response,
+    resolve_prompt_profile,
+)
 from octop.infra.asset_review.report_generation import (
     build_chapter_context,
     build_generation_summary,
