@@ -461,6 +461,8 @@ export interface AssetReviewReportIssue {
 export interface AssetReviewReport {
   report_id: string;
   project_id: string;
+  project_name?: string;
+  project_type?: string;
   template_id: string;
   template_name: string;
   template_code: string;
