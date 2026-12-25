@@ -318,4 +318,219 @@ class AssetReviewRepo:
             )
         return self.get_fact_version(fact_version_id)
 
-// END_STANDARD_PACKAGE_METHODS
+
+    def create_standard_package(
+        self,
+        *,
+        package_id: str,
+        owner_user_id: int,
+        name: str,
+        source_filename: str,
+        source_sha256: str,
+        source_storage_key: str,
+        summary: dict[str, Any],
+        items: list[dict[str, Any]],
+        created_by: int,
+    ) -> dict[str, Any]:
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO asset_review_standard_packages "
+                "(package_id, owner_user_id, name, source_filename, source_sha256, "
+                "source_storage_key, status, summary_json, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)",
+                (
+                    package_id,
+                    owner_user_id,
+                    name,
+                    source_filename,
+                    source_sha256,
+                    source_storage_key,
+                    json.dumps(summary, ensure_ascii=False),
+                    created_by,
+                    ts,
+                ),
+            )
+            for item in items:
+                conn.execute(
+                    "INSERT INTO asset_review_standard_items "
+                    "(item_id, package_id, sheet_name, row_number, item_key, payload_json, "
+                    "responsibility_json, source_status, review_state, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+                    (
+                        new_ulid(),
+                        package_id,
+                        item["sheet_name"],
+                        item["row_number"],
+                        item["item_key"],
+                        json.dumps(item["payload"], ensure_ascii=False),
+                        json.dumps(item.get("responsibility") or [], ensure_ascii=False),
+                        item.get("source_status", ""),
+                        ts,
+                    ),
+                )
+        return self.get_standard_package(package_id) or {}
+
+    def list_standard_packages(
+        self, *, user_id: int, is_admin: bool = False
+    ) -> list[dict[str, Any]]:
+        sql = (
+            "SELECT p.*, "
+            "(SELECT COUNT(*) FROM asset_review_standard_items i "
+            "WHERE i.package_id = p.package_id) AS item_count, "
+            "(SELECT COUNT(*) FROM asset_review_standard_items i "
+            "WHERE i.package_id = p.package_id AND i.review_state = 'confirmed') "
+            "AS confirmed_count, "
+            "(SELECT COUNT(*) FROM asset_review_standard_items i "
+            "WHERE i.package_id = p.package_id AND i.review_state = 'pending') "
+            "AS pending_count "
+            "FROM asset_review_standard_packages p"
+        )
+        params: tuple[Any, ...] = ()
+        if not is_admin:
+            sql += " WHERE p.owner_user_id = ?"
+            params = (user_id,)
+        sql += " ORDER BY p.created_at DESC, p.package_id"
+        with self._db.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["summary"] = json.loads(item.pop("summary_json") or "{}")
+            result.append(item)
+        return result
+
+    def get_standard_package(self, package_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT p.*, "
+                "(SELECT COUNT(*) FROM asset_review_standard_items i "
+                "WHERE i.package_id = p.package_id) AS item_count, "
+                "(SELECT COUNT(*) FROM asset_review_standard_items i "
+                "WHERE i.package_id = p.package_id AND i.review_state = 'confirmed') "
+                "AS confirmed_count, "
+                "(SELECT COUNT(*) FROM asset_review_standard_items i "
+                "WHERE i.package_id = p.package_id AND i.review_state = 'pending') "
+                "AS pending_count "
+                "FROM asset_review_standard_packages p WHERE p.package_id = ?",
+                (package_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["summary"] = json.loads(result.pop("summary_json") or "{}")
+        return result
+
+    def list_standard_package_items(
+        self, package_id: str, *, sheet_name: str | None = None, limit: int = 5000
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM asset_review_standard_items WHERE package_id = ?"
+        params: list[Any] = [package_id]
+        if sheet_name:
+            sql += " AND sheet_name = ?"
+            params.append(sheet_name)
+        sql += " ORDER BY sheet_name, row_number LIMIT ?"
+        params.append(max(1, min(limit, 10000)))
+        with self._db.connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["payload"] = json.loads(item.pop("payload_json") or "{}")
+            item["responsibility"] = json.loads(item.pop("responsibility_json") or "[]")
+            result.append(item)
+        return result
+
+    def get_standard_item(self, item_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_standard_items WHERE item_id = ?",
+                (item_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["payload"] = json.loads(result.pop("payload_json") or "{}")
+        result["responsibility"] = json.loads(result.pop("responsibility_json") or "[]")
+        return result
+
+    def review_standard_item(
+        self,
+        *,
+        item_id: str,
+        decision: str,
+        comment: str,
+        reviewed_by: int,
+    ) -> dict[str, Any] | None:
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            sql = (
+                "SELECT i.review_state, p.status AS package_status "
+                "FROM asset_review_standard_items i "
+                "JOIN asset_review_standard_packages p ON p.package_id = i.package_id "
+                "WHERE i.item_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                sql += " FOR UPDATE"
+            row = conn.execute(sql, (item_id,)).fetchone()
+            if row is None:
+                return None
+            if row["package_status"] != "draft":
+                raise ValueError("only draft standard packages can be reviewed")
+            previous = str(row["review_state"])
+            conn.execute(
+                "UPDATE asset_review_standard_items SET review_state = ?, review_comment = ?, "
+                "reviewed_by = ?, reviewed_at = ? WHERE item_id = ?",
+                (decision, comment, reviewed_by, ts, item_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_standard_events "
+                "(event_id, item_id, from_state, to_state, comment, actor_user_id, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (new_ulid(), item_id, previous, decision, comment, reviewed_by, ts),
+            )
+        return self.get_standard_item(item_id)
+
+    def activate_standard_package(self, package_id: str) -> dict[str, Any] | None:
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            package_sql = (
+                "SELECT owner_user_id, status FROM asset_review_standard_packages "
+                "WHERE package_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                package_sql += " FOR UPDATE"
+            package = conn.execute(package_sql, (package_id,)).fetchone()
+            if package is None:
+                return None
+            if package["status"] != "draft":
+                raise ValueError("only draft standard packages can be activated")
+            dictionary = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_standard_items "
+                "WHERE package_id = ? AND sheet_name = '02_数据字典' "
+                "AND review_state = 'confirmed'",
+                (package_id,),
+            ).fetchone()
+            if int(dictionary["total"]) < 1:
+                raise ValueError(
+                    "at least one dictionary field must be professionally confirmed"
+                )
+            duplicates = conn.execute(
+                "SELECT item_key FROM asset_review_standard_items "
+                "WHERE package_id = ? AND sheet_name = '02_数据字典' "
+                "AND review_state = 'confirmed' GROUP BY item_key HAVING COUNT(*) > 1 LIMIT 1",
+                (package_id,),
+            ).fetchone()
+            if duplicates is not None:
+                raise ValueError("confirmed dictionary field codes must be unique")
+            conn.execute(
+                "UPDATE asset_review_standard_packages SET status = 'archived' "
+                "WHERE owner_user_id = ? AND status = 'active'",
+                (package["owner_user_id"],),
+            )
+            conn.execute(
+                "UPDATE asset_review_standard_packages SET status = 'active', activated_at = ? "
+                "WHERE package_id = ?",
+                (ts, package_id),
+            )
+        return self.get_standard_package(package_id)

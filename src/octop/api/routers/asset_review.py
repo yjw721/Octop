@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 from octop.infra.asset_review.report_pipeline import extract_source_blocks
+from octop.infra.asset_review.standard_workbook import parse_standard_workbook
 from octop.infra.asset_review.storage import (
     allocate_document_id,
     delete_document_files,
@@ -370,6 +371,177 @@ async def review_fact(
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"fact": reviewed}
+
+
+@router.get("/standards/packages/{package_id}/source")
+async def download_standard_workbook(
+    package_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> FileResponse:
+    package = _standard_package_or_404(_repo(server), package_id, user)
+    try:
+        path = source_path(package_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="source workbook not found") from exc
+    with path.open("rb") as source:
+        actual_hash = hashlib.file_digest(source, "sha256").hexdigest()
+    if actual_hash != package["source_sha256"]:
+        raise HTTPException(status_code=500, detail="source workbook integrity check failed")
+    return FileResponse(
+        path,
+        filename=package["source_filename"],
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+class StandardItemReview(BaseModel):
+    decision: str = Field(pattern="^(confirmed|rejected)$")
+    comment: str = Field(default="", max_length=4000)
+
+
+def _validate_standard_workbook(filename: str, content: bytes) -> None:
+    if Path(filename).suffix.lower() != ".xlsx":
+        raise HTTPException(status_code=415, detail="institution workbook must be .xlsx")
+    if not zipfile.is_zipfile(BytesIO(content)):
+        raise HTTPException(status_code=415, detail="invalid Excel workbook container")
+    try:
+        with zipfile.ZipFile(BytesIO(content)) as archive:
+            entries = archive.infolist()
+            expanded_size = sum(item.file_size for item in entries)
+            if len(entries) > 2000 or expanded_size > 100 * 1024 * 1024:
+                raise HTTPException(
+                    status_code=413, detail="workbook expands beyond the safety limit"
+                )
+            names = set(archive.namelist())
+            if not {"[Content_Types].xml", "xl/workbook.xml"}.issubset(names):
+                raise HTTPException(status_code=415, detail="invalid Excel workbook structure")
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=415, detail="invalid Excel workbook container") from exc
+
+
+def _standard_package_or_404(
+    repo: AssetReviewRepo, package_id: str, user: User
+) -> dict[str, Any]:
+    package = repo.get_standard_package(package_id)
+    if package is None or (
+        not user.is_admin and int(package["owner_user_id"]) != user.id
+    ):
+        raise HTTPException(status_code=404, detail="standard package not found")
+    return package
+
+
+@router.post("/standards/packages/import", status_code=201)
+async def import_standard_workbook(
+    request: Request,
+    filename_header: str = Header(..., alias="X-Asset-Review-Filename"),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    config = getattr(server.services, "config", None)
+    configured_limit = getattr(config, "max_upload_bytes", None)
+    max_bytes = (
+        configured_limit
+        if isinstance(configured_limit, int) and configured_limit > 0
+        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+    )
+    content = await _read_request_capped(request, min(max_bytes, 20 * 1024 * 1024))
+    if not content:
+        raise HTTPException(status_code=400, detail="uploaded workbook is empty")
+    filename = Path(unquote(filename_header).replace(chr(92), "/")).name
+    _validate_standard_workbook(filename, content)
+    try:
+        parsed = parse_standard_workbook(content, filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    package_id = allocate_document_id()
+    storage_key = write_source(package_id, content)
+    try:
+        package = repo.create_standard_package(
+            package_id=package_id,
+            owner_user_id=user.id,
+            name=Path(filename).stem[:200],
+            source_filename=filename,
+            source_sha256=parsed["summary"]["sha256"],
+            source_storage_key=storage_key,
+            summary=parsed["summary"],
+            items=parsed["items"],
+            created_by=user.id,
+        )
+    except Exception:
+        delete_document_files(package_id)
+        raise
+    return {"package": package}
+
+
+@router.get("/standards/packages")
+async def list_standard_packages(
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    return {
+        "items": _repo(server).list_standard_packages(
+            user_id=user.id, is_admin=user.is_admin
+        )
+    }
+
+
+@router.get("/standards/packages/{package_id}")
+async def get_standard_package(
+    package_id: str,
+    sheet_name: str | None = None,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    package = _standard_package_or_404(repo, package_id, user)
+    return {
+        "package": package,
+        "items": repo.list_standard_package_items(
+            package_id, sheet_name=sheet_name, limit=10000
+        ),
+    }
+
+
+@router.post("/standards/items/{item_id}/review")
+async def review_standard_item(
+    item_id: str,
+    body: StandardItemReview,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    item = repo.get_standard_item(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="standard item not found")
+    _standard_package_or_404(repo, str(item["package_id"]), user)
+    try:
+        reviewed = repo.review_standard_item(
+            item_id=item_id,
+            decision=body.decision,
+            comment=body.comment,
+            reviewed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"item": reviewed}
+
+
+@router.post("/standards/packages/{package_id}/activate")
+async def activate_standard_package(
+    package_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _standard_package_or_404(repo, package_id, user)
+    try:
+        package = repo.activate_standard_package(package_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"package": package}
 
 
 @router.get("/standards/packages/{package_id}/source")
