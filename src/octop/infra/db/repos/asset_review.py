@@ -1369,7 +1369,9 @@ class AssetReviewRepo:
                 return None
             if int(report["created_by"]) == reviewer_user_id:
                 raise ValueError("report preparer and reviewer must be different users")
-            reviewer = conn.execute("SELECT id FROM users WHERE id = ?", (reviewer_user_id,)).fetchone()
+            reviewer = conn.execute(
+                "SELECT id FROM users WHERE id = ?", (reviewer_user_id,)
+            ).fetchone()
             if reviewer is None:
                 raise ValueError("assigned reviewer does not exist")
             if str(report["workflow_status"]) not in {"drafting", "rectification"}:
@@ -1382,7 +1384,9 @@ class AssetReviewRepo:
             total = int(sections["total"] or 0)
             reviewed = int(sections["reviewed"] or 0)
             if total == 0 or reviewed != total:
-                raise ValueError("all report sections must be professionally reviewed before submission")
+                raise ValueError(
+                    "all report sections must be professionally reviewed before submission"
+                )
             unresolved = conn.execute(
                 "SELECT COUNT(*) AS total FROM asset_review_report_issues "
                 "WHERE report_id = ? AND status NOT IN ('resolved', 'closed')",
@@ -1400,7 +1404,10 @@ class AssetReviewRepo:
                 "INSERT INTO asset_review_report_workflow_events "
                 "(event_id, report_id, event_type, from_status, to_status, comment, actor_user_id, "
                 "reviewer_user_id, payload_json, created_at) VALUES (?, ?, 'submitted', ?, 'submitted', ?, ?, ?, '{}', ?)",
-                (new_ulid(), report_id, previous, comment.strip(), submitted_by, reviewer_user_id, ts),
+                (
+                    new_ulid(), report_id, previous, comment.strip(),
+                    submitted_by, reviewer_user_id, ts,
+                ),
             )
         return self.get_report(report_id)
 
@@ -1435,7 +1442,10 @@ class AssetReviewRepo:
                     "FROM asset_review_report_sections WHERE report_id = ?",
                     (report_id,),
                 ).fetchone()
-                if int(sections["total"] or 0) == 0 or int(sections["reviewed"] or 0) != int(sections["total"]):
+                if (
+                    int(sections["total"] or 0) == 0
+                    or int(sections["reviewed"] or 0) != int(sections["total"])
+                ):
                     raise ValueError("all report sections must be reviewed before approval")
                 unresolved = conn.execute(
                     "SELECT COUNT(*) AS total FROM asset_review_report_issues "
@@ -1459,7 +1469,9 @@ class AssetReviewRepo:
             )
         return self.get_report(report_id)
 
-    def finalize_report(self, *, report_id: str, finalized_by: int, comment: str = "") -> dict[str, Any] | None:
+    def finalize_report(
+        self, *, report_id: str, finalized_by: int, comment: str = ""
+    ) -> dict[str, Any] | None:
         """Finalize an approved report by its project owner; keep finalization auditable."""
         ts = now_ts()
         with self._db.transaction() as conn:
@@ -1483,7 +1495,10 @@ class AssetReviewRepo:
                 "FROM asset_review_report_sections WHERE report_id = ?",
                 (report_id,),
             ).fetchone()
-            if int(sections["total"] or 0) == 0 or int(sections["reviewed"] or 0) != int(sections["total"]):
+            if (
+                int(sections["total"] or 0) == 0
+                or int(sections["reviewed"] or 0) != int(sections["total"])
+            ):
                 raise ValueError("all report sections must remain reviewed before finalization")
             unresolved = conn.execute(
                 "SELECT COUNT(*) AS total FROM asset_review_report_issues "
@@ -1502,7 +1517,10 @@ class AssetReviewRepo:
                 "(event_id, report_id, event_type, from_status, to_status, comment, actor_user_id, "
                 "reviewer_user_id, payload_json, created_at) VALUES (?, ?, 'finalized', 'approved', "
                 "'finalized', ?, ?, ?, '{}', ?)",
-                (new_ulid(), report_id, comment.strip(), finalized_by, report["reviewer_user_id"], ts),
+                (
+                    new_ulid(), report_id, comment.strip(), finalized_by,
+                    report["reviewer_user_id"], ts,
+                ),
             )
         return self.get_report(report_id)
 
@@ -1546,7 +1564,9 @@ class AssetReviewRepo:
             if str(report["workflow_status"]) in {"approved", "finalized"}:
                 raise ValueError("approved or finalized reports cannot accept new issues")
             if assigned_to is not None:
-                assignee = conn.execute("SELECT id FROM users WHERE id = ?", (assigned_to,)).fetchone()
+                assignee = conn.execute(
+                    "SELECT id FROM users WHERE id = ?", (assigned_to,)
+                ).fetchone()
                 if assignee is None:
                     raise ValueError("assigned issue user does not exist")
             if section_code is not None:
@@ -1626,7 +1646,11 @@ class AssetReviewRepo:
                 "(event_id, issue_id, event_type, from_status, to_status, comment, actor_user_id, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (new_ulid(), issue_id, decision, expected, target,
-                 response_text.strip() if decision == "respond" else comment.strip(), actor_user_id, ts),
+                (
+                    response_text.strip() if decision == "respond" else comment.strip(),
+                    actor_user_id,
+                    ts,
+                ),
             )
         return self.get_report_issue(issue_id)
 
