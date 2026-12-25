@@ -10,9 +10,9 @@ export default function TemplateManagement() {
   const [projectId, setProjectId] = useState<string>();
   const [documents, setDocuments] = useState<AssetReviewDocument[]>([]);
   const [templates, setTemplates] = useState<AssetReviewReportTemplate[]>([]);
-  const [name, setName] = useState("商誉减值测试资产评估报告");
-  const [code, setCode] = useState("GOODWILL_IMPAIRMENT_REPORT");
-  const [businessType, setBusinessType] = useState("商誉减值测试");
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [businessType, setBusinessType] = useState("");
   const [templateDocumentId, setTemplateDocumentId] = useState<string>();
   const [dictionaryDocumentId, setDictionaryDocumentId] = useState<string>();
   const [loading, setLoading] = useState(false);
@@ -85,15 +85,15 @@ export default function TemplateManagement() {
           </Col>
           <Col xs={24} md={12}>
             <Text strong>模板名称</Text>
-            <Input value={name} onChange={(event) => setName(event.target.value)} style={{ marginTop: 6 }} maxLength={200} />
+            <Input value={name} onChange={(event) => setName(event.target.value)} style={{ marginTop: 6 }} maxLength={200} placeholder="输入机构报告模板名称" />
           </Col>
           <Col xs={24} md={12}>
             <Text strong>模板编码</Text>
-            <Input value={code} onChange={(event) => setCode(event.target.value)} style={{ marginTop: 6 }} maxLength={80} />
+            <Input value={code} onChange={(event) => setCode(event.target.value)} style={{ marginTop: 6 }} maxLength={80} placeholder="输入稳定的模板编码" />
           </Col>
           <Col xs={24} md={12}>
             <Text strong>业务类型</Text>
-            <Input value={businessType} onChange={(event) => setBusinessType(event.target.value)} style={{ marginTop: 6 }} maxLength={120} />
+            <Input value={businessType} onChange={(event) => setBusinessType(event.target.value)} style={{ marginTop: 6 }} maxLength={120} placeholder="输入业务类型或业务分类编码" />
           </Col>
           <Col xs={24} md={12}>
             <Text strong>Word 报告模板（DOCX）</Text>
