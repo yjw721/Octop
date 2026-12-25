@@ -14,11 +14,14 @@ def parse_document(filename: str, content: bytes, *, enable_ocr: bool = False) -
 
         reader = PdfReader(io.BytesIO(content), strict=False)
         pages = [page.extract_text() or "" for page in reader.pages]
-        text = "\n\n".join(f"[第 {index + 1} 页]\n{page}" for index, page in enumerate(pages))
         ocr_used = False
-        if enable_ocr and not text.strip():
-            text = _ocr_pdf(content)
-            ocr_used = bool(text.strip())
+        if enable_ocr and any(not page.strip() for page in pages):
+            ocr_pages = _ocr_pdf_pages(content)
+            for index, page_text in enumerate(pages):
+                if not page_text.strip() and index < len(ocr_pages) and ocr_pages[index].strip():
+                    pages[index] = ocr_pages[index]
+                    ocr_used = True
+        text = "\n\n".join(f"[第 {index + 1} 页]\n{page}" for index, page in enumerate(pages))
         return {"text": text, "page_count": len(pages), "parser": "pypdf", "ocr_used": ocr_used}
     if suffix == ".docx":
         from docx import Document
@@ -62,8 +65,8 @@ def parse_document(filename: str, content: bytes, *, enable_ocr: bool = False) -
     raise ValueError(f"unsupported document type: {suffix}")
 
 
-def _ocr_pdf(content: bytes) -> str:
-    """Optional RapidOCR adapter. OCR dependencies are installed via [knowledge-ocr]."""
+def _ocr_pdf_pages(content: bytes) -> list[str]:
+    """OCR each page, including image-only pages inside mixed text/image PDFs."""
     try:
         import fitz
         from rapidocr import RapidOCR
@@ -74,13 +77,13 @@ def _ocr_pdf(content: bytes) -> str:
     document = fitz.open(stream=content, filetype="pdf")
     output: list[str] = []
     try:
-        for page_number, page in enumerate(document, start=1):
+        for page in document:
             pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
             result = engine(pixmap.tobytes("png"))
             lines: list[str] = []
             if result and result[0]:
                 lines = [str(item[1]) for item in result[0] if len(item) > 1]
-            output.append(f"[第 {page_number} 页]\n" + "\n".join(lines))
+            output.append("\\n".join(lines))
     finally:
         document.close()
-    return "\n\n".join(output)
+    return output
