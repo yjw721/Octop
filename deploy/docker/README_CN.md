@@ -121,3 +121,14 @@ docker exec -it octop octop --version
 docker compose -f deploy/docker/docker-compose.yml down
 docker compose -f deploy/docker/docker-compose.yml up -d --build
 ```
+
+
+### 资产评估项目资料存储
+
+资产评估项目上传的 PDF、DOCX、XLSX/XLSM、CSV、TXT 和 Markdown 文件不会写入 Agent 会话目录或数据库大字段。原始文件与解析片段默认保存在：
+
+`/data/.octop/asset-review/documents`
+
+Compose 已将该目录放在 `/data/.octop` 持久化挂载范围内。可通过 `OCTOP_ASSET_REVIEW_STORAGE_DIR` 修改目录；如果改到挂载范围之外，必须为该路径另行配置持久卷，并纳入备份、恢复和权限管理。
+
+当前资料存储适用于单实例部署。实验性多实例集群若要使用资产评估资料功能，必须让所有实例访问同一个共享文件存储；仅共享 PostgreSQL 数据库而各实例使用独立本地卷，不满足文件一致性要求。
