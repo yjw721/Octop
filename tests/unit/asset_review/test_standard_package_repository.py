@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -282,7 +283,7 @@ def test_activation_rolls_back_archive_when_lifecycle_event_insert_fails(tmp_pat
                 "BEGIN SELECT RAISE(ABORT, 'simulated audit failure'); END"
             )
 
-        with pytest.raises(Exception, match="simulated audit failure"):
+        with pytest.raises(sqlite3.IntegrityError, match="simulated audit failure"):
             repo.activate_standard_package("pkg-new", activated_by=7)
 
         assert repo.get_standard_package("pkg-old")["status"] == "active"
