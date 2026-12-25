@@ -603,7 +603,7 @@ def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
         ).fetchone()
         version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
 
-    assert version == 41
+    assert version == 42
     assert row["sheet_role"] == "dictionary"
     assert row["canonical_field_code"] == "LEGACY_FIELD"
 
