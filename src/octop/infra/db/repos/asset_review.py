@@ -65,8 +65,9 @@ class AssetReviewRepo:
         self, *, project_id: str, field_code: str, subject_key: str,
         period_key: str, value: Any, unit: str, source_document_id: str | None,
         source_locator: dict[str, Any] | None, created_by: int,
+        fact_key: str | None = None,
     ) -> dict[str, Any]:
-        fact_key = new_ulid()
+        fact_key = fact_key or new_ulid()
         version_id = new_ulid()
         ts = now_ts()
         with self._db.transaction() as conn:
