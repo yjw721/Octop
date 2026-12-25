@@ -94,6 +94,14 @@ def test_template_mapping_update_requires_project_field_and_writes_audit(tmp_pat
                    VALUES ('map-1', 'tplv-1', 'SUGGESTED_VALUATION_DATE',
                            'valuation_date', '{}', 'manual_or_ai', 1, 1, 'pending', 1)"""
             )
+            conn.execute(
+                """INSERT INTO ar_template_field_mappings
+                   (mapping_record_id, template_version_id, field_code, placeholder_key,
+                    source_location_json, extraction_strategy, required,
+                    human_review_required, confirmation_status, created_at)
+                   VALUES ('map-2', 'tplv-1', 'SUGGESTED_GOODWILL_BALANCE',
+                           'goodwill_book_balance', '{}', 'manual_or_ai', 0, 1, 'pending', 1)"""
+            )
 
         result = repo.update_mapping(
             project_id=project["project_id"], template_id="tpl-1", user_id=1,
@@ -105,6 +113,7 @@ def test_template_mapping_update_requires_project_field_and_writes_audit(tmp_pat
         assert template is not None
         assert template["field_mapping"]["mappings"][0]["field_code"] == "VALUATION_DATE"
         assert template["field_mapping"]["mapped_count"] == 1
+        assert template["field_mapping"]["unmapped_count"] == 1
 
         with db.connect() as conn:
             audit = conn.execute(
