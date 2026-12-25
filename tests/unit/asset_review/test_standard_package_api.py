@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi import HTTPException
 
-from octop.api.routers.asset_review import _standard_item_or_404, _standard_package_or_404
+from octop.api.routers.asset_review import (
+    _standard_item_or_404,
+    _standard_package_or_404,
+)
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.users.identity import User
 
 
-class _Repo(AssetReviewRepo):
+class _Repo:
     def __init__(self) -> None:
         self.packages = {
             "pkg-owner-7": {"package_id": "pkg-owner-7", "owner_user_id": 7},
@@ -39,7 +42,7 @@ def _user(user_id: int, role: str = "user") -> User:
 
 
 def test_standard_package_access_is_owner_scoped() -> None:
-    repo = _Repo()
+    repo = cast(AssetReviewRepo, _Repo())
 
     assert _standard_package_or_404(repo, "pkg-owner-7", _user(7))["owner_user_id"] == 7
     with pytest.raises(HTTPException) as error:
