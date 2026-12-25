@@ -38,6 +38,16 @@ export interface AssetReviewTemplateVariable {
   mapping_comment: string;
 }
 
+export interface AssetReviewTemplateEvent {
+  event_id: string;
+  template_id: string;
+  variable_id?: string | null;
+  event_type: string;
+  payload: Record<string, unknown>;
+  actor_user_id: number;
+  created_at: number;
+}
+
 export interface AssetReviewReportTemplate {
   template_id: string;
   project_id: string;
@@ -226,6 +236,10 @@ export const assetReviewApi = {
       template: AssetReviewReportTemplate;
       mapping_suggestions: Record<string, string[]>;
     }>(`/asset-review/templates/${encodeURIComponent(templateId)}`),
+  listReportTemplateEvents: (templateId: string) =>
+    request<{ items: AssetReviewTemplateEvent[] }>(
+      `/asset-review/templates/${encodeURIComponent(templateId)}/events`,
+    ),
   mapReportTemplateVariable: (
     templateId: string,
     variableName: string,
