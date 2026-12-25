@@ -185,3 +185,63 @@ def test_chapter_mapping_is_template_scoped_and_checks_dictionary_references(tmp
             )
     finally:
         db.close()
+
+
+
+def test_template_publish_requires_confirmed_fields_mappings_and_chapters(tmp_path: Path) -> None:
+    db = _database(tmp_path)
+    try:
+        projects = AssetReviewProjectRepository(db)
+        project = projects.create(owner_user_id=1, values={"name": "模板发布验证项目"})
+        repo = AssetReviewTemplateRepository(db)
+        repo.create_dictionary_field(
+            project_id=project["project_id"], user_id=1,
+            values={"field_code": "VALUATION_DATE", "field_name": "评估基准日",
+                    "data_type": "Date", "confirmation_status": "confirmed"},
+        )
+        with db.transaction() as conn:
+            conn.execute(
+                """INSERT INTO ar_report_templates
+                   (template_id, project_id, template_name, asset_category, status,
+                    created_by_user_id, created_at, updated_at)
+                   VALUES ('tpl-publish', ?, '报告模板', '通用评估', 'draft', 1, 1, 1)""",
+                (project["project_id"],),
+            )
+            conn.execute(
+                """INSERT INTO ar_report_template_versions
+                   (template_version_id, template_id, version_no, structure_json,
+                    field_mapping_json, validation_rules_json, created_by_user_id, created_at)
+                   VALUES ('tplv-publish', 'tpl-publish', 1,
+                           '{"chapter_mappings":[{"chapter_code":"C1","chapter_name":"基本事项","required_field_codes":["VALUATION_DATE"]}]}',
+                           '{"mappings":[{"placeholder_key":"valuation_date","field_code":"VALUATION_DATE","confirmation_status":"confirmed"}]}',
+                           '[]', 1, 1)"""
+            )
+            conn.execute(
+                """INSERT INTO ar_template_field_mappings
+                   (mapping_record_id, template_version_id, field_code, placeholder_key,
+                    source_location_json, extraction_strategy, required,
+                    human_review_required, confirmation_status, created_at)
+                   VALUES ('map-publish', 'tplv-publish', 'VALUATION_DATE',
+                           'valuation_date', '{}', 'manual_or_ai', 1, 1, 'confirmed', 1)"""
+            )
+
+        validation = repo.validate_for_publish(
+            project_id=project["project_id"], template_id="tpl-publish", user_id=1
+        )
+        assert validation is not None
+        assert validation["publishable"] is True
+        published = repo.publish_template(
+            project_id=project["project_id"], template_id="tpl-publish", user_id=1
+        )
+        assert published["status"] == "published"
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT status FROM ar_report_templates WHERE template_id = 'tpl-publish'"
+            ).fetchone()
+            version = conn.execute(
+                "SELECT published_at FROM ar_report_template_versions WHERE template_version_id = 'tplv-publish'"
+            ).fetchone()
+        assert row["status"] == "published"
+        assert version["published_at"] is not None
+    finally:
+        db.close()
