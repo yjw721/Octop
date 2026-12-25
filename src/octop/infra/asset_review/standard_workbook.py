@@ -21,6 +21,7 @@ class WorkbookImportProfile:
         default_factory=lambda: {
             "dictionary": ("02_数据字典",),
             "field_mapping": ("03_字段映射",),
+            "report_section_mapping": ("09_报告章节映射",),
         }
     )
     required_sheet_roles: tuple[str, ...] = ("dictionary",)
@@ -308,8 +309,9 @@ def parse_standard_workbook(
                 }
                 key = _item_key(headers, payload, row_index + 1, key_indices)
                 role = sheet_roles.get(worksheet.title)
+                canonical_field_code = ""
                 if role == "dictionary":
-                    canonical_code = next(
+                    canonical_field_code = next(
                         (
                             _text(payload.get(column))
                             for column in import_profile.field_code_columns
@@ -317,10 +319,10 @@ def parse_standard_workbook(
                         ),
                         "",
                     )
-                    if canonical_code:
+                    if canonical_field_code:
                         # Dictionary identity is the canonical field code, not an
                         # auxiliary mapping ID or another descriptive identifier.
-                        key = f"字段编码={canonical_code}"
+                        key = f"字段编码={canonical_field_code}"
                 if key.startswith("row:"):
                     warnings.append(
                         {
@@ -344,6 +346,7 @@ def parse_standard_workbook(
                     {
                         "sheet_name": title,
                         "sheet_role": role,
+                        "canonical_field_code": canonical_field_code,
                         "row_number": row_index + 1,
                         "item_key": key,
                         "payload": payload,
