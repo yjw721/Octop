@@ -1,5 +1,6 @@
 """Evidence-bounded chapter writing prompts and response validation."""
 from __future__ import annotations
+
 import json
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -56,7 +57,7 @@ def _response_text(content: Any) -> str:
     if isinstance(content, list):
         return "\n".join(
             item if isinstance(item, str) else item.get("text", "")
-            for item in content if isinstance(item, str) or isinstance(item, Mapping)
+            for item in content if isinstance(item, (str, Mapping))
         ).strip()
     return str(content or "").strip()
 

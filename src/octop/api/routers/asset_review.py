@@ -15,14 +15,13 @@ from urllib.parse import unquote, urlsplit
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, Field
 from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, Field
 
 from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 from octop.infra.agents.providers.model_flags import is_chat_eligible_model
 from octop.infra.agents.providers.probe import build_probe_chat_model
-from octop.infra.users.groups import model_ref_allowed
 from octop.infra.asset_review.chapter_writer import build_chapter_prompt, parse_chapter_response
 from octop.infra.asset_review.report_generation import (
     build_chapter_context,
@@ -53,6 +52,7 @@ from octop.infra.asset_review.template_registry import (
 )
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.server import OctopServer
+from octop.infra.users.groups import model_ref_allowed
 from octop.infra.users.identity import User
 
 router = APIRouter(prefix="/asset-review")
