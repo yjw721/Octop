@@ -318,6 +318,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
           const detail = reportDetails[row.report_id];
           if (!detail) return <Typography.Text type="secondary">正在加载章节信息…</Typography.Text>;
           const canEditReport = ["drafting", "rectification"].includes(detail.workflow_status);
+          const reviewerIdValue = reviewerInputs[row.report_id] ?? String(detail.reviewer_user_id ?? "");
           const statusLabels: Record<string, string> = {
             drafting: "编写中",
             submitted: "已报送",
@@ -358,7 +359,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                         size="small"
                         style={{ width: 150 }}
                         placeholder="审核人用户 ID"
-                        value={reviewerInputs[row.report_id] ?? ""}
+                        value={reviewerIdValue}
                         onChange={(event) => setReviewerInputs((current) => ({
                           ...current, [row.report_id]: event.target.value,
                         }))}
@@ -367,14 +368,14 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                         size="small"
                         type="primary"
                         loading={transitioningReport === row.report_id}
-                        disabled={!/^\d+$/.test(reviewerInputs[row.report_id] ?? "")}
+                        disabled={!/^\d+$/.test(reviewerIdValue)}
                         onClick={() => {
                           void (async () => {
                             setTransitioningReport(row.report_id);
                             try {
                               await assetReviewApi.submitReportForReview(
                                 row.report_id,
-                                Number(reviewerInputs[row.report_id]),
+                                Number(reviewerIdValue),
                                 workflowComments[row.report_id] ?? "",
                               );
                               message.success("报告已提交独立审核");
