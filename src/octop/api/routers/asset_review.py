@@ -120,7 +120,7 @@ async def upload_project_document(
     max_upload = getattr(config, "max_upload_bytes", None)
     max_bytes = max_upload if isinstance(max_upload, int) and max_upload > 0 else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
     content = await read_upload_capped(file, max_bytes=max_bytes)
-    filename = Path(file.filename or "upload").name
+    filename = Path((file.filename or "upload").replace("\\\\", "/")).name
     _validate_document(filename, content)
     document_id = allocate_document_id()
     storage_key = write_source(document_id, content)
@@ -134,8 +134,9 @@ async def upload_project_document(
             sha256=hashlib.sha256(content).hexdigest(),
             storage_key=storage_key,
             created_by=user.id,
+            document_id=document_id,
         )
-        # The repository owns the public id; use the preallocated id in the storage path.
+        # The repository and storage layer share this opaque document identifier.
         if document["document_id"] != document_id:
             raise RuntimeError("document id allocation mismatch")
     except Exception:

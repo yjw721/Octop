@@ -35,8 +35,9 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_projects",
         "asset_review_fact_versions",
         "asset_review_fact_reviews",
+        "asset_review_documents",
     }.issubset(tables)
-    assert version == 33
+    assert version == 34
 
 
 def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: int) -> None:
@@ -91,3 +92,51 @@ def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: in
     assert current[0]["version"] == 2
     assert current[0]["value"] == "1250000"
     assert current[0]["status"] == "confirmed"
+
+
+
+def test_project_document_metadata_and_fact_source_scope(db: SqlitePool, owner_id: int) -> None:
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Source-linked project",
+        project_type="custom",
+    )
+    document = repo.create_document(
+        project_id=project["project_id"],
+        filename="source.csv",
+        media_type="text/csv",
+        byte_size=10,
+        sha256="a" * 64,
+        storage_key="opaque/source.bin",
+        created_by=owner_id,
+        document_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    )
+    assert document["document_id"] == "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    assert len(repo.list_documents(project["project_id"])) == 1
+
+    fact = repo.create_fact_version(
+        project_id=project["project_id"],
+        field_code="SOURCE_TOTAL",
+        subject_key="",
+        period_key="2025",
+        value=100,
+        unit="CNY",
+        source_document_id=document["document_id"],
+        source_locator={"row": 2},
+        created_by=owner_id,
+    )
+    assert fact["source_document_id"] == document["document_id"]
+
+    with pytest.raises(ValueError, match="same project"):
+        repo.create_fact_version(
+            project_id="another-project",
+            field_code="SOURCE_TOTAL",
+            subject_key="",
+            period_key="2025",
+            value=100,
+            unit="CNY",
+            source_document_id=document["document_id"],
+            source_locator={"row": 2},
+            created_by=owner_id,
+        )

@@ -71,6 +71,14 @@ class AssetReviewRepo:
         fact_key: str | None = None,
     ) -> dict[str, Any]:
         fact_key = fact_key or new_ulid()
+        if source_document_id is not None:
+            with self._db.connect() as conn:
+                source = conn.execute(
+                    "SELECT project_id FROM asset_review_documents WHERE document_id = ?",
+                    (source_document_id,),
+                ).fetchone()
+            if source is None or str(source["project_id"]) != project_id:
+                raise ValueError("source document must belong to the same project")
         version_id = new_ulid()
         ts = now_ts()
         with self._db.transaction() as conn:
@@ -135,8 +143,9 @@ class AssetReviewRepo:
     def create_document(
         self, *, project_id: str, filename: str, media_type: str,
         byte_size: int, sha256: str, storage_key: str, created_by: int,
+        document_id: str | None = None,
     ) -> dict[str, Any]:
-        document_id = new_ulid()
+        document_id = document_id or new_ulid()
         ts = now_ts()
         with self._db.transaction() as conn:
             conn.execute(
