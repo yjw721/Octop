@@ -337,10 +337,14 @@ def test_parser_uses_institution_profile_for_sheet_roles_and_field_aliases() -> 
 
 def test_profile_configures_dictionary_field_name_columns() -> None:
     profile = WorkbookImportProfile.from_mapping(
-        {"field_name_columns": ["Institution Variable", "Legacy Variable"]}
+        {
+            "field_name_columns": ["Institution Variable", "Legacy Variable"],
+            "chapter_field_code_columns": ["Required Codes", "Chapter Fields"],
+        }
     )
 
     assert profile.field_name_columns == ("Institution Variable", "Legacy Variable")
+    assert profile.chapter_field_code_columns == ("Required Codes", "Chapter Fields")
 
 
 def test_parser_rejects_profile_with_unknown_required_sheet_role() -> None:
