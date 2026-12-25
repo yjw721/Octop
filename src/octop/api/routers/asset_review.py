@@ -1142,13 +1142,18 @@ async def generate_report_section(
             status_code=502, detail="chapter generation failed at model provider"
         ) from exc
 
-    allowed_ids = {
-        str(item.get("fact_version_id") or item.get("fact_id"))
+    allowed_fact_fields = {
+        str(item.get("fact_version_id") or item.get("fact_id")): str(item.get("field_code") or "")
         for item in facts
-        if item.get("fact_version_id") or item.get("fact_id")
+        if (item.get("fact_version_id") or item.get("fact_id")) and item.get("field_code")
     }
+    allowed_ids = set(allowed_fact_fields)
     try:
-        parsed = parse_chapter_response(response.content, allowed_fact_ids=allowed_ids)
+        parsed = parse_chapter_response(
+            response.content,
+            allowed_fact_ids=allowed_ids,
+            allowed_fact_fields=allowed_fact_fields,
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=502, detail="model returned an invalid chapter response"
