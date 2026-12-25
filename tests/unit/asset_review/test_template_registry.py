@@ -69,6 +69,7 @@ def test_inspect_docx_collects_placeholders_from_nested_tables() -> None:
     variables = {item["name"] for item in result["variables"]}
     assert "nested_value" in variables
 
+
 def test_variable_suggestions_use_canonical_codes_and_configured_name_columns() -> None:
     result = suggest_variable_mappings(
         ["impairment_rate", "FIELD_IMPAIRMENT_RATE"],
