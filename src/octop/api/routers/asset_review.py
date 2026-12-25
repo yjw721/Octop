@@ -1036,7 +1036,9 @@ def _choose_chapter_model(
             if not request.allow_remote_model or classification not in {"public", "non_sensitive"}:
                 raise HTTPException(
                     status_code=403,
-                    detail="remote model use requires explicit opt-in and a public/non_sensitive project",
+                    detail=(
+                        "remote model use requires explicit opt-in and a public/non_sensitive project"
+                    ),
                 )
     else:
         for provider in providers:
@@ -1063,7 +1065,10 @@ def _choose_chapter_model(
         if chosen_provider is None:
             raise HTTPException(
                 status_code=409,
-                detail="no enabled local chat model is configured; remote use requires explicit opt-in for a public/non-sensitive project",
+                detail=(
+                    "no enabled local chat model is configured; remote use requires explicit opt-in "
+                    "for a public/non-sensitive project"
+                ),
             )
 
     model_entry = next(
