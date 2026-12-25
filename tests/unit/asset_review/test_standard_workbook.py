@@ -200,3 +200,82 @@ def test_parser_rejects_oversized_worksheet_before_reading_all_rows() -> None:
 
     with pytest.raises(ValueError, match="数据行超过限制"):
         parse_standard_workbook(output.getvalue(), "institution.xlsx")
+
+
+
+def test_parser_uses_institution_profile_for_sheet_roles_and_field_aliases() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "Institution Field Catalog"
+    for row in [
+        ["说明"],
+        ["Owner", "Institution", "Developer"],
+        ["Canonical Code", "Field Name", "Professional State"],
+        ["EXAMPLE", "Sample", "Approved"],
+        ["ASSET_001", "Asset value", "Pending"],
+    ]:
+        dictionary.append(row)
+
+    mappings = workbook.create_sheet("Mapping Register")
+    for row in [
+        ["说明"],
+        ["Owner", "Institution", "Developer"],
+        ["Mapping Key", "Target Code", "Source Name"],
+        ["MAP-001", "ASSET_001", "Asset amount"],
+    ]:
+        mappings.append(row)
+
+    profile = {
+        "sheet_roles": {
+            "dictionary": ["Institution Field Catalog"],
+            "field_mapping": ["Mapping Register"],
+        },
+        "required_sheet_roles": ["dictionary"],
+        "metadata_sheet_tokens": ["说明"],
+        "responsibility_header": "Owner",
+        "field_code_columns": ["Canonical Code"],
+        "mapping_target_columns": ["Target Code"],
+        "status_column_priority": ["Professional State"],
+        "key_column_tokens": ["code", "key"],
+    }
+    output = BytesIO()
+    workbook.save(output)
+
+    result = parse_standard_workbook(
+        output.getvalue(), "institution.xlsx", profile=profile
+    )
+
+    assert result["summary"]["sheet_roles"] == {
+        "Institution Field Catalog": "dictionary",
+        "Mapping Register": "field_mapping",
+    }
+    dictionary_item = next(
+        item for item in result["items"] if item["sheet_role"] == "dictionary"
+    )
+    assert dictionary_item["item_key"] == "字段编码=ASSET_001"
+    assert dictionary_item["source_status"] == "Pending"
+    assert not any(
+        warning["code"] == "unknown_dictionary_reference"
+        for warning in result["summary"]["warnings"]
+    )
+
+
+def test_parser_rejects_profile_with_unknown_required_sheet_role() -> None:
+    with pytest.raises(ValueError, match="unknown roles"):
+        parse_standard_workbook(
+            _workbook_bytes(),
+            "institution.xlsx",
+            profile={
+                "sheet_roles": {"dictionary": ["Field Catalog"]},
+                "required_sheet_roles": ["missing_role"],
+            },
+        )
+
+
+def test_parser_applies_profile_specific_row_limit() -> None:
+    with pytest.raises(ValueError, match="配置的限制"):
+        parse_standard_workbook(
+            _workbook_bytes(),
+            "institution.xlsx",
+            profile={"max_rows_per_sheet": 2},
+        )
