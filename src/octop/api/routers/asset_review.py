@@ -487,7 +487,9 @@ def _validate_standard_workbook(filename: str, content: bytes) -> None:
         raise HTTPException(status_code=415, detail="invalid Excel workbook container") from exc
 
 
-def _standard_package_or_404(repo: AssetReviewRepo, package_id: str, user: User) -> dict[str, Any]:
+def _standard_package_or_404(
+    repo: AssetReviewRepo, package_id: str, user: User
+) -> dict[str, Any]:
     package = repo.get_standard_package(package_id)
     if package is None or (not user.is_admin and int(package["owner_user_id"]) != user.id):
         raise HTTPException(status_code=404, detail="standard package not found")
@@ -561,7 +563,11 @@ async def list_standard_packages(
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
-    return {"items": _repo(server).list_standard_packages(user_id=user.id, is_admin=user.is_admin)}
+    return {
+        "items": _repo(server).list_standard_packages(
+            user_id=user.id, is_admin=user.is_admin
+        )
+    }
 
 
 @router.get("/standards/packages/{package_id}")
