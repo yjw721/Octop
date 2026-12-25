@@ -9,16 +9,7 @@ from typing import Any, cast
 import pytest
 from fastapi import HTTPException
 
-from octop.api.routers.asset_review import (
-    _standard_item_or_404,
-    _standard_package_or_404,
-    StandardItemReview,
-    activate_standard_package as activate_standard_package_api,
-    list_report_template_events as list_report_template_events_api,
-    list_standard_item_events,
-    list_standard_package_events as list_standard_package_events_api,
-    review_standard_item as review_standard_item_api,
-)
+from octop.api.routers import asset_review
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.asset_review import AssetReviewRepo
@@ -53,10 +44,10 @@ def _user(user_id: int, role: str = "user") -> User:
 def test_standard_package_access_is_owner_scoped() -> None:
     repo = cast(AssetReviewRepo, _Repo())
 
-    package = _standard_package_or_404(repo, "pkg-owner-7", _user(7))
+    package = asset_review._standard_package_or_404(repo, "pkg-owner-7", _user(7))
     assert package["owner_user_id"] == 7
     with pytest.raises(HTTPException) as error:
-        _standard_package_or_404(repo, "pkg-owner-8", _user(7))
+        asset_review._standard_package_or_404(repo, "pkg-owner-8", _user(7))
 
     assert error.value.status_code == 404
     assert error.value.detail == "standard package not found"
@@ -69,7 +60,7 @@ def test_cross_owner_and_unknown_items_have_identical_not_found_response(
     repo = cast(AssetReviewRepo, _Repo())
 
     with pytest.raises(HTTPException) as error:
-        _standard_item_or_404(repo, item_id, _user(7))
+        asset_review._standard_item_or_404(repo, item_id, _user(7))
 
     assert error.value.status_code == 404
     assert error.value.detail == "standard item not found"
@@ -78,7 +69,7 @@ def test_cross_owner_and_unknown_items_have_identical_not_found_response(
 def test_admin_can_access_another_owners_standard_item() -> None:
     repo = cast(AssetReviewRepo, _Repo())
 
-    item = _standard_item_or_404(repo, "item-owner-8", _user(99, role="admin"))
+    item = asset_review._standard_item_or_404(repo, "item-owner-8", _user(99, role="admin"))
 
     assert item["package_id"] == "pkg-owner-8"
 
@@ -124,7 +115,7 @@ async def test_item_event_api_returns_history_and_enforces_owner_scope(tmp_path:
         )
         server = SimpleNamespace(services=SimpleNamespace(db=pool))
 
-        response = await list_standard_item_events(
+        response = await asset_review.list_standard_item_events(
             item["item_id"],
             server=server,
             user=_user(owner_id),
@@ -134,7 +125,7 @@ async def test_item_event_api_returns_history_and_enforces_owner_scope(tmp_path:
         assert response["items"][0]["comment"] == "API audit test"
 
         with pytest.raises(HTTPException) as error:
-            await list_standard_item_events(
+            await asset_review.list_standard_item_events(
                 item["item_id"],
                 server=server,
                 user=_user(owner_id + 100),
@@ -181,13 +172,13 @@ async def test_review_activation_and_package_event_api_enforce_owner_scope(
         )
         item = repo.list_standard_package_items(package["package_id"])[0]
         server = SimpleNamespace(services=SimpleNamespace(db=pool))
-        review_body = StandardItemReview(
+        review_body = asset_review.StandardItemReview(
             decision="confirmed",
             comment="字段定义和适用口径已确认",
         )
 
         with pytest.raises(HTTPException) as review_error:
-            await review_standard_item_api(
+            await asset_review.review_standard_item(
                 item["item_id"],
                 review_body,
                 server=server,
@@ -195,7 +186,7 @@ async def test_review_activation_and_package_event_api_enforce_owner_scope(
             )
         assert review_error.value.status_code == 404
 
-        reviewed = await review_standard_item_api(
+        reviewed = await asset_review.review_standard_item(
             item["item_id"],
             review_body,
             server=server,
@@ -204,7 +195,7 @@ async def test_review_activation_and_package_event_api_enforce_owner_scope(
         assert reviewed["item"]["review_state"] == "confirmed"
 
         with pytest.raises(HTTPException) as activate_error:
-            await activate_standard_package_api(
+            await asset_review.activate_standard_package(
                 package["package_id"],
                 server=server,
                 user=_user(owner_id + 100),
@@ -212,21 +203,21 @@ async def test_review_activation_and_package_event_api_enforce_owner_scope(
         assert activate_error.value.status_code == 404
 
         with pytest.raises(HTTPException) as events_error:
-            await list_standard_package_events_api(
+            await asset_review.list_standard_package_events(
                 package["package_id"],
                 server=server,
                 user=_user(owner_id + 100),
             )
         assert events_error.value.status_code == 404
 
-        activated = await activate_standard_package_api(
+        activated = await asset_review.activate_standard_package(
             package["package_id"],
             server=server,
             user=_user(owner_id),
         )
         assert activated["package"]["status"] == "active"
 
-        events = await list_standard_package_events_api(
+        events = await asset_review.list_standard_package_events(
             package["package_id"],
             server=server,
             user=_user(owner_id),
@@ -237,9 +228,9 @@ async def test_review_activation_and_package_event_api_enforce_owner_scope(
         ]
 
         with pytest.raises(HTTPException) as immutable_error:
-            await review_standard_item_api(
+            await asset_review.review_standard_item(
                 item["item_id"],
-                StandardItemReview(decision="rejected", comment="不应再修改"),
+                asset_review.StandardItemReview(decision="rejected", comment="不应再修改"),
                 server=server,
                 user=_user(owner_id),
             )
@@ -290,7 +281,7 @@ async def test_template_event_api_returns_history_and_enforces_project_owner(
         )
         server = SimpleNamespace(services=SimpleNamespace(db=pool))
 
-        response = await list_report_template_events_api(
+        response = await asset_review.list_report_template_events(
             template["template_id"],
             server=server,
             user=_user(owner_id),
@@ -299,7 +290,7 @@ async def test_template_event_api_returns_history_and_enforces_project_owner(
         assert response["items"][0]["payload"]["variable_count"] == 0
 
         with pytest.raises(HTTPException) as error:
-            await list_report_template_events_api(
+            await asset_review.list_report_template_events(
                 template["template_id"],
                 server=server,
                 user=_user(owner_id + 100),
