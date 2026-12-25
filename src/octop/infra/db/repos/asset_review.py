@@ -862,6 +862,16 @@ class AssetReviewRepo:
         result["responsibility"] = json.loads(result.pop("responsibility_json") or "[]")
         return result
 
+    def list_standard_item_events(self, item_id: str) -> list[dict[str, Any]]:
+        """Return append-only review decisions for one standard item."""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_standard_events "
+                "WHERE item_id = ? ORDER BY created_at, id",
+                (item_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def review_standard_item(
         self,
         *,
