@@ -401,4 +401,3 @@ def test_item_review_events_are_queryable_in_transition_order(tmp_path: Path) ->
         assert events[0]["comment"] == "已核验规则依据"
     finally:
         pool.close()
-
