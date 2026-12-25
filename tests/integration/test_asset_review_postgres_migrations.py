@@ -27,9 +27,7 @@ def test_asset_review_postgres_migrations_033_through_042() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path)
-                for version, path in _discover("postgresql")
-                if 33 <= version <= 42
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 42
             ]
             assert [version for version, _ in migrations] == list(range(33, 43))
 
@@ -90,9 +88,7 @@ def test_asset_review_postgres_migrations_033_through_042() -> None:
             )
 
             with pytest.raises(psycopg.errors.ForeignKeyViolation), conn.transaction():
-                conn.execute(
-                    "DELETE FROM asset_review_standard_items WHERE item_id = 'item-a'"
-                )
+                conn.execute("DELETE FROM asset_review_standard_items WHERE item_id = 'item-a'")
 
             event_count = conn.execute(
                 "SELECT COUNT(*) FROM asset_review_standard_events WHERE item_id = 'item-a'"
