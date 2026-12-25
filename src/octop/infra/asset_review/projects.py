@@ -1,0 +1,97 @@
+"""Project-scoped asset appraisal data access.
+
+This module deliberately owns appraisal records separately from OCTOP agent,
+thread and session persistence. Every read is scoped by project membership.
+"""
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+from octop.infra.db.pool import DatabasePool
+from octop.infra.utils.ulid import new_ulid
+
+
+def _dump(value: dict[str, Any]) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _project_payload(row: Any, member_role: str | None = None) -> dict[str, Any]:
+    result = {key: row[key] for key in row.keys()}
+    result["member_role"] = member_role
+    return result
+
+
+class AssetReviewProjectRepository:
+    def __init__(self, db: DatabasePool) -> None:
+        self._db = db
+
+    def list_for_user(self, user_id: int, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT p.*, m.member_role
+                FROM ar_projects p
+                JOIN ar_project_members m ON m.project_id = p.project_id
+                WHERE m.user_id = ?
+                ORDER BY p.updated_at DESC, p.id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (user_id, limit, offset),
+            ).fetchall()
+        return [_project_payload(row, row["member_role"]) for row in rows]
+
+    def get_for_user(self, project_id: str, user_id: int) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT p.*, m.member_role
+                FROM ar_projects p
+                JOIN ar_project_members m ON m.project_id = p.project_id
+                WHERE p.project_id = ? AND m.user_id = ?
+                """,
+                (project_id, user_id),
+            ).fetchone()
+        return _project_payload(row, row["member_role"]) if row is not None else None
+
+    def create(self, *, owner_user_id: int, values: dict[str, Any]) -> dict[str, Any]:
+        now = int(time.time())
+        project_id = new_ulid()
+        with self._db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO ar_projects (
+                    project_id, project_code, name, valuation_purpose, valuation_type,
+                    client_name, appraised_entity_name, benchmark_date, description,
+                    owner_user_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    project_id, values.get("project_code"), values["name"],
+                    values.get("valuation_purpose"), values.get("valuation_type"),
+                    values.get("client_name"), values.get("appraised_entity_name"),
+                    values.get("benchmark_date"), values.get("description"),
+                    owner_user_id, now, now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO ar_project_members (
+                    project_id, user_id, member_role, added_by_user_id, created_at
+                ) VALUES (?, ?, 'owner', ?, ?)
+                """,
+                (project_id, owner_user_id, owner_user_id, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO ar_audit_logs (
+                    event_id, project_id, actor_user_id, action, target_type,
+                    target_id, details_json, created_at
+                ) VALUES (?, ?, ?, 'project.created', 'project', ?, ?, ?)
+                """,
+                (new_ulid(), project_id, owner_user_id, project_id, _dump({"name": values["name"]}), now),
+            )
+        result = self.get_for_user(project_id, owner_user_id)
+        assert result is not None
+        return result
