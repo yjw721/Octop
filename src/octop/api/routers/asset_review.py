@@ -345,6 +345,48 @@ async def update_template_mapping(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+class ChapterMappingItem(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    chapter_code: str = Field(min_length=1, max_length=120)
+    chapter_name: str = Field(min_length=1, max_length=300)
+    chapter_attribute: str | None = Field(default=None, max_length=80)
+    required_field_codes: list[str] = Field(default_factory=list)
+    evidence_source: str | None = Field(default=None, max_length=1000)
+    generation_mode: str | None = Field(default=None, max_length=80)
+
+
+class ChapterMappingUpdateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapter_mappings: list[ChapterMappingItem] = Field(default_factory=list, max_length=300)
+
+
+@router.put(
+    "/projects/{project_id}/templates/{template_id}/chapters",
+    summary="Replace configurable chapter mappings for a report template",
+)
+async def replace_template_chapters(
+    project_id: str,
+    template_id: str,
+    body: ChapterMappingUpdateBody,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return _template_repository(server).replace_chapter_mappings(
+            project_id=project_id, template_id=template_id, user_id=user.id,
+            chapter_mappings=[item.model_dump() for item in body.chapter_mappings],
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get(
     "/projects/{project_id}/templates/{template_id}",
     summary="Get an appraisal report template and field mappings",
