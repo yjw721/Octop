@@ -10,9 +10,25 @@
 {
   "asset_review_workbook": {
     "sheet_roles": {
-      "dictionary": ["数据字典", "字段字典", "Institution Field Catalog"],
-      "field_mapping": ["字段映射", "Mapping Register"],
-      "report_section_mapping": ["报告章节映射", "Report Section Mapping"]
+      "project_scope": ["01_项目范围"],
+      "dictionary": ["02_数据字典", "数据字典", "字段字典", "Institution Field Catalog"],
+      "field_mapping": ["03_字段映射", "字段映射", "Mapping Register"],
+      "field_relation": ["04_字段关系"],
+      "cel_rule": ["05_CEL审核规则"],
+      "calculation_rule": ["06_计算校验规则"],
+      "gold_standard_project": ["07_金标准项目"],
+      "review_issue_annotation": ["08_审核问题标注"],
+      "report_section_mapping": ["09_报告章节映射", "Report Section Mapping"],
+      "knowledge_base_catalog": ["10_知识库目录"],
+      "workflow_permission": ["11_流程与权限"],
+      "issue_state_machine": ["12_审核问题状态机"],
+      "file_sample": ["13_文件样本清单"],
+      "acceptance_metric": ["14_验收指标"],
+      "exception": ["15_例外事项"],
+      "version_change": ["16_版本变更"],
+      "delivery_checklist": ["17_交付检查清单"],
+      "controlled_vocabulary": ["19_受控词表"],
+      "standard_rule": ["20_准则规则表"]
     },
     "required_sheet_roles": ["dictionary"],
     "metadata_sheet_tokens": ["总览", "说明", "填写样例"],
@@ -70,10 +86,31 @@
 
 ## 稳定角色
 
-- `dictionary`：规范字段字典。解析器从配置指定的字段编码列提取 `canonical_field_code`，供模板映射和激活校验使用。
-- `field_mapping`：机构字段映射表。解析器使用配置指定的目标字段编码列进行字典引用校验。
-- `report_section_mapping`：报告章节映射。报告初稿和章节撰写流程通过角色查询，不依赖具体工作表名称。
-- 其他角色：可在 `sheet_roles` 中增加，如专业规则、计算规则、金标准、字段关系等；新增角色无需改变通用 Excel 行解析流程。
+默认配置覆盖机构工作簿 V2.2 的全部业务工作表；`00_总览` 与 `18_填写样例` 由元数据名称规则排除。内置角色如下：
+
+| 角色标识 | 默认工作表 | 用途 |
+|---|---|---|
+| `project_scope` | `01_项目范围` | 业务范围与试点项目 |
+| `dictionary` | `02_数据字典` | 规范字段字典、规范字段编码 |
+| `field_mapping` | `03_字段映射` | 源文件字段到规范字段映射 |
+| `field_relation` | `04_字段关系` | 字段勾稽、计算关系与数据血缘 |
+| `cel_rule` | `05_CEL审核规则` | 自然语言审核规则及 CEL 实现信息 |
+| `calculation_rule` | `06_计算校验规则` | 计算公式、精度、容差和样例 |
+| `gold_standard_project` | `07_金标准项目` | 金标准项目及样本信息 |
+| `review_issue_annotation` | `08_审核问题标注` | 审核问题、非问题与漏报样例 |
+| `report_section_mapping` | `09_报告章节映射` | 报告章节、字段和生成方式 |
+| `knowledge_base_catalog` | `10_知识库目录` | 准则、制度、案例知识目录 |
+| `workflow_permission` | `11_流程与权限` | 业务阶段、角色和权限定义 |
+| `issue_state_machine` | `12_审核问题状态机` | 审核问题状态与流转条件 |
+| `file_sample` | `13_文件样本清单` | 文件样本、脱敏和授权信息 |
+| `acceptance_metric` | `14_验收指标` | 项目验收指标 |
+| `exception` | `15_例外事项` | 专业例外及处理口径 |
+| `version_change` | `16_版本变更` | 规则和标准版本变更 |
+| `delivery_checklist` | `17_交付检查清单` | 交付资料和验收检查 |
+| `controlled_vocabulary` | `19_受控词表` | 受控词汇和枚举值 |
+| `standard_rule` | `20_准则规则表` | 准则条款与专业规则依据 |
+
+其中，`dictionary` 从配置指定的字段编码列提取 `canonical_field_code`；`field_mapping` 使用配置指定的目标字段编码列进行字典引用校验；其他角色先按统一行结构导入并保留原始数据，后续规则引擎和报告流程按稳定角色读取，不依赖机构工作表名称。
 
 角色标识是程序内部稳定契约；机构可以修改角色对应的工作表别名，但不要随意修改已被业务流程引用的角色标识。显式配置 `sheet_roles` 时，应列出该机构实际需要的全部业务角色；未列出的旧工作表名称不会被自动识别为该角色。
 
