@@ -74,9 +74,6 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
     try {
       const result = await assetReviewApi.listReportTemplates(projectId);
       setTemplates(result.items);
-      setSelected((current) =>
-        current ? result.items.find((item) => item.template_id === current.template_id) ?? null : null,
-      );
     } catch (error) {
       message.error(error instanceof Error ? error.message : "报告模板列表加载失败");
     } finally {
