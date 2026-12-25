@@ -212,6 +212,55 @@ export const assetReviewApi = {
     request<{ items: Array<Record<string, unknown>> }>(
       `/asset-review/chapter-drafts/${encodeURIComponent(draftId)}/events`,
     ),
+  submitReportForReview: (reportId: string, reviewerUserId: number, comment = "") =>
+    request<{ report: AssetReviewReport; events: AssetReviewReportWorkflowEvent[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/submit`,
+      { method: "POST", body: JSON.stringify({ reviewer_user_id: reviewerUserId, comment }) },
+    ),
+  reviewReportSubmission: (
+    reportId: string,
+    decision: "approve" | "request_changes",
+    comment = "",
+  ) =>
+    request<{ report: AssetReviewReport; events: AssetReviewReportWorkflowEvent[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/review`,
+      { method: "POST", body: JSON.stringify({ decision, comment }) },
+    ),
+  finalizeReport: (reportId: string, comment = "") =>
+    request<{ report: AssetReviewReport; events: AssetReviewReportWorkflowEvent[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/finalize`,
+      { method: "POST", body: JSON.stringify({ comment }) },
+    ),
+  listReportWorkflowEvents: (reportId: string) =>
+    request<{ items: AssetReviewReportWorkflowEvent[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/workflow-events`,
+    ),
+  listReportIssues: (reportId: string) =>
+    request<{ items: AssetReviewReportIssue[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/issues`,
+    ),
+  createReportIssue: (
+    reportId: string,
+    body: {
+      title: string;
+      description: string;
+      severity: "low" | "major" | "critical";
+      section_code?: string;
+      assigned_to?: number;
+    },
+  ) =>
+    request<{ issue: AssetReviewReportIssue }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/issues`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  updateReportIssue: (
+    issueId: string,
+    body: { decision: "respond" | "resolve"; response_text?: string; comment?: string },
+  ) =>
+    request<{ issue: AssetReviewReportIssue }>(
+      `/asset-review/report-issues/${encodeURIComponent(issueId)}/update`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
   downloadReport: (reportId: string) =>
     requestBlob(`/asset-review/reports/${encodeURIComponent(reportId)}/download`),
   getReport: (reportId: string) =>
@@ -377,6 +426,36 @@ export interface AssetReviewReportSection {
   status: "pending_content" | "drafted" | "reviewed";
 }
 
+export interface AssetReviewReportWorkflowEvent {
+  event_id: string;
+  report_id: string;
+  event_type: string;
+  from_status: string;
+  to_status: string;
+  comment: string;
+  actor_user_id: number;
+  reviewer_user_id?: number | null;
+  payload: Record<string, unknown>;
+  created_at: number;
+}
+
+export interface AssetReviewReportIssue {
+  issue_id: string;
+  report_id: string;
+  section_code?: string | null;
+  title: string;
+  description: string;
+  severity: "low" | "major" | "critical";
+  status: "open" | "responded" | "resolved" | "closed";
+  response_text: string;
+  created_by: number;
+  assigned_to?: number | null;
+  resolved_by?: number | null;
+  created_at: number;
+  updated_at: number;
+  resolved_at?: number | null;
+}
+
 export interface AssetReviewReport {
   report_id: string;
   project_id: string;
@@ -387,6 +466,12 @@ export interface AssetReviewReport {
   standard_package_id?: string | null;
   version: number;
   status: "draft" | "finalized" | "archived";
+  workflow_status: "drafting" | "submitted" | "in_review" | "rectification" | "approved" | "finalized";
+  reviewer_user_id?: number | null;
+  submitted_by?: number | null;
+  submitted_at?: number | null;
+  finalized_by?: number | null;
+  finalized_at?: number | null;
   subject_key?: string | null;
   period_key?: string | null;
   file_sha256: string;
