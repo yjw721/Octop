@@ -388,6 +388,48 @@ async def replace_template_chapters(
 
 
 @router.get(
+    "/projects/{project_id}/templates/{template_id}/validation",
+    summary="Validate report template mappings and chapter configuration",
+)
+async def validate_report_template(
+    project_id: str,
+    template_id: str,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, Any]:
+    result = _template_repository(server).validate_for_publish(
+        project_id=project_id, template_id=template_id, user_id=user.id
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="template not found")
+    return result
+
+
+@router.post(
+    "/projects/{project_id}/templates/{template_id}/publish",
+    summary="Publish a validated appraisal report template",
+)
+async def publish_report_template(
+    project_id: str,
+    template_id: str,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return _template_repository(server).publish_template(
+            project_id=project_id, template_id=template_id, user_id=user.id
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get(
     "/projects/{project_id}/templates/{template_id}",
     summary="Get an appraisal report template and field mappings",
 )
