@@ -1,10 +1,18 @@
 """Project fact API: sourced facts, immutable versions and human review."""
 from __future__ import annotations
 
+import base64
+import binascii
+
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
+
+from octop.infra.asset_review.report_pipeline import (
+    assemble_report_context, build_render_values, detect_fact_conflicts,
+    extract_source_blocks, propose_field_matches, render_docx_template,
+)
 
 from octop.api.deps import current_user, get_server, require_permission
 from octop.infra.asset_review.facts import AssetReviewFactRepository
@@ -99,4 +107,103 @@ async def review_project_fact(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class ExtractionPreviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    filename: str = Field(min_length=1, max_length=255)
+    content_base64: str = Field(min_length=4, max_length=16_000_000)
+    dictionary_fields: list[dict[str, Any]] = Field(default_factory=list, max_length=2000)
+
+
+class ChapterAssemblyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    chapters: list[dict[str, Any]] = Field(default_factory=list, max_length=300)
+
+
+class DocxRenderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    template_base64: str = Field(min_length=4, max_length=16_000_000)
+    variable_mapping: dict[str, str] = Field(default_factory=dict, max_length=2000)
+
+
+@router.post("/projects/{project_id}/extraction/preview", summary="Preview source extraction proposals")
+async def preview_project_extraction(
+    project_id: str,
+    body: ExtractionPreviewBody,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, Any]:
+    if _repo(server).list_for_user(project_id, user.id, limit=1) is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    try:
+        raw = base64.b64decode(body.content_base64, validate=True)
+        if len(raw) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="document exceeds 10 MiB limit")
+        blocks = extract_source_blocks(body.filename, raw)
+        proposals = propose_field_matches(blocks, body.dictionary_fields)
+        return {
+            "block_count": len(blocks),
+            "proposal_count": len(proposals),
+            "proposals": [
+                {"field_code": p.field_code, "value": p.value,
+                 "source_location": p.source_locator, "matched_alias": p.matched_alias,
+                 "confidence": p.confidence, "status": "pending"}
+                for p in proposals
+            ],
+        }
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/facts/conflicts", summary="Detect current fact conflicts")
+async def get_project_fact_conflicts(
+    project_id: str,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, Any]:
+    facts = _repo(server).list_for_user(project_id, user.id, limit=500)
+    if facts is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    conflicts = detect_fact_conflicts(facts)
+    return {"conflict_count": len(conflicts), "conflicts": conflicts}
+
+
+@router.post("/projects/{project_id}/reports/assemble-context", summary="Assemble confirmed facts by report chapter")
+async def assemble_project_report_context(
+    project_id: str,
+    body: ChapterAssemblyBody,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, Any]:
+    facts = _repo(server).list_for_user(project_id, user.id, limit=500)
+    if facts is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    return assemble_report_context(facts, body.chapters, require_confirmed=True)
+
+
+@router.post("/projects/{project_id}/reports/render-docx", summary="Render DOCX from confirmed project facts")
+async def render_project_docx(
+    project_id: str,
+    body: DocxRenderBody,
+    user: User = Depends(current_user),
+    _permission: User = Depends(require_permission("asset_review")),
+    server: OctopServer = Depends(get_server),
+) -> dict[str, Any]:
+    facts = _repo(server).list_for_user(project_id, user.id, limit=500)
+    if facts is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    try:
+        template = base64.b64decode(body.template_base64, validate=True)
+        if len(template) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="template exceeds 10 MiB limit")
+        values = build_render_values(facts)
+        rendered = render_docx_template(template, values, body.variable_mapping)
+        return {"content_base64": base64.b64encode(rendered).decode("ascii"),
+                "rendered_field_count": len(values), "unresolved_variables": []}
+    except (binascii.Error, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
