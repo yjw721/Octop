@@ -71,9 +71,11 @@ def test_chapter_config_is_scoped_to_exact_template_and_business_type() -> None:
             },
         },
     ]
-    sections = build_chapter_context(template=template, standard_items=items, facts=[
-        {"field_code": "VALUATION_DATE", "status": "confirmed"},
-    ])
+    sections = build_chapter_context(
+        template=template,
+        standard_items=items,
+        facts=[{"field_code": "VALUATION_DATE", "status": "confirmed"}],
+    )
     assert len(sections) == 1
     assert sections[0]["section_name"] == "基本事项"
     assert sections[0]["available_field_codes"] == ["VALUATION_DATE"]
