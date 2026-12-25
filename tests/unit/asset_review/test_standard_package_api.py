@@ -231,8 +231,8 @@ async def test_review_activation_and_package_event_api_enforce_owner_scope(
             user=_user(owner_id),
         )
         assert [event["event_type"] for event in events["items"]] == [
-            "imported",
             "activated",
+            "imported",
         ]
 
         with pytest.raises(HTTPException) as immutable_error:
