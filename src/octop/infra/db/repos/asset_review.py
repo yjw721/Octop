@@ -461,13 +461,21 @@ class AssetReviewRepo:
         return result
 
     def _has_confirmed_dictionary_field(
-        self, conn: Any, owner_user_id: int, field_code: str
+        self,
+        conn: Any,
+        owner_user_id: int,
+        field_code: str,
+        package_id: str | None = None,
     ) -> bool:
-        packages = conn.execute(
+        sql = (
             "SELECT package_id FROM asset_review_standard_packages "
-            "WHERE owner_user_id = ? AND status = 'active'",
-            (owner_user_id,),
-        ).fetchall()
+            "WHERE owner_user_id = ? AND status = 'active'"
+        )
+        params: tuple[Any, ...] = (owner_user_id,)
+        if package_id is not None:
+            sql += " AND package_id = ?"
+            params = (owner_user_id, package_id)
+        packages = conn.execute(sql, params).fetchall()
         for package in packages:
             rows = conn.execute(
                 "SELECT payload_json FROM asset_review_standard_items "
@@ -503,7 +511,8 @@ class AssetReviewRepo:
         ts = now_ts()
         with self._db.transaction() as conn:
             template_sql = (
-                "SELECT t.status, p.owner_user_id FROM asset_review_report_templates t "
+                "SELECT t.status, t.project_id, t.template_code, p.owner_user_id "
+                "FROM asset_review_report_templates t "
                 "JOIN asset_review_projects p ON p.project_id = t.project_id "
                 "WHERE t.template_id = ?"
             )
@@ -592,19 +601,52 @@ class AssetReviewRepo:
             pending = [row for row in variables if row["mapping_status"] == "pending"]
             if pending:
                 raise ValueError("all template variables must be mapped or explicitly ignored")
+            active_package = conn.execute(
+                "SELECT package_id FROM asset_review_standard_packages "
+                "WHERE owner_user_id = ? AND status = 'active' LIMIT 1",
+                (template["owner_user_id"],),
+            ).fetchone()
+            has_mapped_variables = any(variable["mapping_status"] == "mapped" for variable in variables)
+            if has_mapped_variables and active_package is None:
+                raise ValueError("a professionally confirmed active dictionary is required to publish mapped variables")
+            active_package_id = str(active_package["package_id"]) if active_package is not None else None
             for variable in variables:
-                if variable[
-                    "mapping_status"
-                ] == "mapped" and not self._has_confirmed_dictionary_field(
-                    conn, int(template["owner_user_id"]), str(variable["field_code"] or "")
+                if variable["mapping_status"] == "mapped" and not self._has_confirmed_dictionary_field(
+                    conn,
+                    int(template["owner_user_id"]),
+                    str(variable["field_code"] or ""),
+                    active_package_id,
                 ):
                     raise ValueError(
                         "mapped field code is no longer in the active confirmed dictionary"
                     )
+            previous_versions = conn.execute(
+                "SELECT template_id FROM asset_review_report_templates "
+                "WHERE project_id = ? AND template_code = ? AND status = 'published'",
+                (template["project_id"], template["template_code"]),
+            ).fetchall()
+            for previous in previous_versions:
+                previous_id = str(previous["template_id"])
+                conn.execute(
+                    "UPDATE asset_review_report_templates SET status = 'retired' WHERE template_id = ?",
+                    (previous_id,),
+                )
+                conn.execute(
+                    "INSERT INTO asset_review_template_events "
+                    "(event_id, template_id, event_type, payload_json, actor_user_id, created_at) "
+                    "VALUES (?, ?, 'retired_by_new_version', ?, ?, ?)",
+                    (
+                        new_ulid(),
+                        previous_id,
+                        json.dumps({"replaced_by": template_id}, ensure_ascii=False),
+                        published_by,
+                        ts,
+                    ),
+                )
             conn.execute(
                 "UPDATE asset_review_report_templates SET status = 'published', "
-                "published_by = ?, published_at = ? WHERE template_id = ?",
-                (published_by, ts, template_id),
+                "standard_package_id = ?, published_by = ?, published_at = ? WHERE template_id = ?",
+                (active_package_id, published_by, ts, template_id),
             )
             conn.execute(
                 "INSERT INTO asset_review_template_events "

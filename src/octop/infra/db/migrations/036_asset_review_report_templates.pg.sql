@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS asset_review_report_templates (
   template_id TEXT NOT NULL UNIQUE,
   project_id TEXT NOT NULL REFERENCES asset_review_projects(project_id) ON DELETE CASCADE,
   source_document_id TEXT NOT NULL REFERENCES asset_review_documents(document_id) ON DELETE RESTRICT,
+  standard_package_id TEXT REFERENCES asset_review_standard_packages(package_id) ON DELETE RESTRICT,
   template_code TEXT NOT NULL,
   name TEXT NOT NULL,
   business_type TEXT NOT NULL,
