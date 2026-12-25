@@ -2,20 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import ipaddress
+import json
 import mimetypes
 import zipfile
 from io import BytesIO
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
+from octop.infra.agents.providers.model_flags import is_chat_eligible_model
+from octop.infra.agents.providers.probe import build_probe_chat_model
+from octop.infra.users.groups import model_ref_allowed
+from octop.infra.asset_review.chapter_writer import build_chapter_prompt, parse_chapter_response
 from octop.infra.asset_review.report_generation import (
     build_chapter_context,
     build_generation_summary,
@@ -95,6 +103,11 @@ class ReportGenerate(BaseModel):
     template_id: str = Field(min_length=1, max_length=64)
     subject_key: str | None = Field(default=None, max_length=256)
     period_key: str | None = Field(default=None, max_length=128)
+
+
+class ChapterGenerate(BaseModel):
+    model_ref: str | None = Field(default=None, max_length=256)
+    allow_remote_model: bool = False
 
 
 def _repo(server: OctopServer) -> AssetReviewRepo:
@@ -920,6 +933,202 @@ async def generate_report_draft(
         raise
     return {"report": report}
 
+
+
+def _is_local_model_endpoint(provider: Any) -> bool:
+    """Recognize local Ollama or loopback/private-network model endpoints."""
+    if str(getattr(provider, "kind", "")).lower() == "ollama":
+        return True
+    base_url = str(getattr(provider, "base_url", "") or "").strip()
+    if not base_url:
+        return False
+    try:
+        host = (urlsplit(base_url).hostname or "").lower()
+    except ValueError:
+        return False
+    if host in {"localhost", "host.docker.internal"} or host.endswith((".local", ".internal")):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+        return address.is_private or address.is_loopback
+    except ValueError:
+        return False
+
+
+def _choose_chapter_model(server: OctopServer, user: User, project: dict[str, Any],
+                          request: ChapterGenerate) -> tuple[Any, str]:
+    providers = server.services.provider_repo.list_all()
+    chosen_provider = None
+    chosen_model_id = ""
+    if request.model_ref:
+        provider_name, separator, model_id = request.model_ref.partition("/")
+        if not separator or not provider_name or not model_id:
+            raise HTTPException(status_code=422, detail="model_ref must use provider/model format")
+        chosen_provider = next(
+            (item for item in providers if item.name.casefold() == provider_name.casefold()), None
+        )
+        chosen_model_id = model_id
+        if chosen_provider is None or not chosen_provider.enabled or not chosen_provider.api_key:
+            raise HTTPException(status_code=404, detail="requested model provider is unavailable")
+        if not _is_local_model_endpoint(chosen_provider):
+            metadata = project.get("metadata") or {}
+            if isinstance(metadata, str):
+                try:
+                    metadata = json.loads(metadata)
+                except json.JSONDecodeError:
+                    metadata = {}
+            classification = (
+                str(metadata.get("data_classification") or metadata.get("sensitivity") or "")
+                .strip().lower() if isinstance(metadata, dict) else ""
+            )
+            if not request.allow_remote_model or classification not in {"public", "non_sensitive"}:
+                raise HTTPException(
+                    status_code=403,
+                    detail="remote model use requires explicit opt-in and a public/non_sensitive project",
+                )
+    else:
+        for provider in providers:
+            if not provider.enabled or not provider.api_key or not _is_local_model_endpoint(provider):
+                continue
+            candidate = next(
+                (item for item in provider.get_models()
+                 if isinstance(item, dict) and is_chat_eligible_model(
+                     item, provider_name=provider.name, provider_api_key=provider.api_key
+                 )), None
+            )
+            if candidate is not None:
+                chosen_provider, chosen_model_id = provider, str(candidate["id"])
+                break
+        if chosen_provider is None:
+            raise HTTPException(
+                status_code=409,
+                detail="no enabled local chat model is configured; remote use requires explicit opt-in for a public/non-sensitive project",
+            )
+
+    model_entry = next(
+        (item for item in chosen_provider.get_models()
+         if isinstance(item, dict) and str(item.get("id") or "") == chosen_model_id), None
+    )
+    if model_entry is None or not is_chat_eligible_model(
+        model_entry, provider_name=chosen_provider.name, provider_api_key=chosen_provider.api_key
+    ):
+        raise HTTPException(status_code=404, detail="chat model is unavailable or disabled")
+    model_ref = f"{chosen_provider.name}/{chosen_model_id}"
+    if not model_ref_allowed(server.services.repos, user_id=user.id,
+                             is_admin=user.is_admin, model_ref=model_ref):
+        raise HTTPException(status_code=403, detail="user is not allowed to use this model")
+    try:
+        model = build_probe_chat_model(chosen_provider, model_id=chosen_model_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="configured model could not be initialized") from exc
+    return model, model_ref
+
+
+@router.post("/reports/{report_id}/sections/{section_code}/generate", status_code=201)
+async def generate_report_section(
+    report_id: str,
+    section_code: str,
+    body: ChapterGenerate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    project = _project_or_404(repo, str(report["project_id"]), user)
+    if report.get("status") != "draft":
+        raise HTTPException(status_code=409, detail="only draft reports can generate chapter content")
+    section = next(
+        (item for item in report.get("sections", []) if item.get("section_code") == section_code), None
+    )
+    if section is None:
+        raise HTTPException(status_code=404, detail="report section not found")
+    template = repo.get_report_template(str(report["template_id"]))
+    if template is None:
+        raise HTTPException(status_code=409, detail="report template is unavailable")
+
+    standard_items = (
+        repo.list_standard_package_items(str(report["standard_package_id"]),
+                                         sheet_name="09_报告章节映射")
+        if report.get("standard_package_id") else []
+    )
+    guidance: dict[str, Any] = {}
+    for item in standard_items:
+        if item.get("review_state") != "confirmed":
+            continue
+        payload = item.get("payload") or {}
+        if not isinstance(payload, dict):
+            continue
+        if (
+            str(payload.get("模板ID") or payload.get("模板编码") or "") == str(report.get("template_code") or "")
+            and str(payload.get("业务类型") or "") == str(template.get("business_type") or "")
+            and str(payload.get("章节编码") or "") == section_code
+        ):
+            guidance = payload
+            break
+
+    required_codes = set(section.get("required_field_codes") or [])
+    facts = [
+        item for item in (report.get("facts_snapshot") or [])
+        if isinstance(item, dict) and item.get("status") == "confirmed"
+        and (not required_codes or str(item.get("field_code") or "") in required_codes)
+        and (report.get("subject_key") is None
+             or str(item.get("subject_key") or "") == str(report.get("subject_key")))
+        and (report.get("period_key") is None
+             or str(item.get("period_key") or "") == str(report.get("period_key")))
+    ]
+    prompt = build_chapter_prompt(report=report, section=section, facts=facts, guidance=guidance)
+    model, model_ref = _choose_chapter_model(server, user, project, body)
+    try:
+        response = await asyncio.wait_for(
+            model.ainvoke([SystemMessage(content=prompt["system"]),
+                           HumanMessage(content=prompt["user"])]),
+            timeout=150,
+        )
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="chapter generation timed out") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="chapter generation failed at model provider") from exc
+
+    allowed_ids = {
+        str(item.get("fact_version_id") or item.get("fact_id"))
+        for item in facts if item.get("fact_version_id") or item.get("fact_id")
+    }
+    try:
+        parsed = parse_chapter_response(response.content, allowed_fact_ids=allowed_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="model returned an invalid chapter response") from exc
+    draft = repo.create_chapter_draft(
+        report_id=report_id, section_code=section_code,
+        content_markdown=parsed["content_markdown"], citations=parsed["citations"],
+        missing_data=parsed["missing_data"], warnings=parsed["warnings"],
+        model_ref=model_ref, prompt_version=prompt["prompt_version"],
+        input_snapshot={
+            "section": {"section_code": section_code, "section_name": section.get("section_name"),
+                        "required_field_codes": section.get("required_field_codes") or []},
+            "fact_version_ids": sorted(allowed_ids), "guidance": guidance,
+        },
+        created_by=user.id,
+    )
+    return {"draft": draft}
+
+
+@router.get("/reports/{report_id}/sections/{section_code}/drafts")
+async def list_report_section_drafts(
+    report_id: str,
+    section_code: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _project_or_404(repo, str(report["project_id"]), user)
+    if not any(item.get("section_code") == section_code for item in report.get("sections", [])):
+        raise HTTPException(status_code=404, detail="report section not found")
+    return {"items": repo.list_chapter_drafts(report_id, section_code)}
 
 @router.get("/reports/{report_id}")
 async def get_project_report(

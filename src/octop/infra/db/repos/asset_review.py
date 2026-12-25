@@ -978,6 +978,72 @@ class AssetReviewRepo:
             ).fetchall()
         return [self._decode_report(row) or {} for row in rows]
 
+    @staticmethod
+    def _decode_chapter_draft(row: Any) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        result = dict(row)
+        result["citations"] = json.loads(result.pop("citations_json") or "[]")
+        result["missing_data"] = json.loads(result.pop("missing_data_json") or "[]")
+        result["warnings"] = json.loads(result.pop("warnings_json") or "[]")
+        result["input_snapshot"] = json.loads(result.pop("input_snapshot_json") or "{}")
+        return result
+
+    def create_chapter_draft(
+        self,
+        *,
+        report_id: str,
+        section_code: str,
+        content_markdown: str,
+        citations: list[dict[str, Any]],
+        missing_data: list[str],
+        warnings: list[str],
+        model_ref: str,
+        prompt_version: str,
+        input_snapshot: dict[str, Any],
+        created_by: int,
+    ) -> dict[str, Any]:
+        draft_id = new_ulid()
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            version_row = conn.execute(
+                "SELECT COALESCE(MAX(version), 0) + 1 AS next_version "
+                "FROM asset_review_chapter_drafts WHERE report_id = ? AND section_code = ?",
+                (report_id, section_code),
+            ).fetchone()
+            version = int(version_row["next_version"])
+            conn.execute(
+                "INSERT INTO asset_review_chapter_drafts "
+                "(draft_id, report_id, section_code, version, status, content_markdown, "
+                "citations_json, missing_data_json, warnings_json, model_ref, prompt_version, "
+                "input_snapshot_json, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    draft_id, report_id, section_code, version, content_markdown,
+                    json.dumps(citations, ensure_ascii=False),
+                    json.dumps(missing_data, ensure_ascii=False),
+                    json.dumps(warnings, ensure_ascii=False),
+                    model_ref, prompt_version,
+                    json.dumps(input_snapshot, ensure_ascii=False), created_by, ts,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM asset_review_chapter_drafts WHERE draft_id = ?",
+                (draft_id,),
+            ).fetchone()
+        return self._decode_chapter_draft(row) or {}
+
+    def list_chapter_drafts(
+        self, report_id: str, section_code: str
+    ) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_chapter_drafts "
+                "WHERE report_id = ? AND section_code = ? ORDER BY version DESC",
+                (report_id, section_code),
+            ).fetchall()
+        return [self._decode_chapter_draft(row) or {} for row in rows]
+
     def get_report(self, report_id: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:
             row = conn.execute(
