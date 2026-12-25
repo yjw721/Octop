@@ -1318,6 +1318,271 @@ class AssetReviewRepo:
             ).fetchall()
         return [self._decode_chapter_draft(row) or {} for row in rows]
 
+    def submit_report_for_review(
+        self,
+        *,
+        report_id: str,
+        reviewer_user_id: int,
+        submitted_by: int,
+        comment: str = "",
+    ) -> dict[str, Any] | None:
+        """Submit a completed report to a distinct reviewer and retain the transition."""
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            query = "SELECT * FROM asset_review_reports WHERE report_id = ?"
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE"
+            report = conn.execute(query, (report_id,)).fetchone()
+            if report is None:
+                return None
+            if int(report["created_by"]) == reviewer_user_id:
+                raise ValueError("report preparer and reviewer must be different users")
+            if str(report["workflow_status"]) not in {"drafting", "rectification"}:
+                raise ValueError("only drafting or rectification reports can be submitted")
+            sections = conn.execute(
+                "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed "
+                "FROM asset_review_report_sections WHERE report_id = ?",
+                (report_id,),
+            ).fetchone()
+            total = int(sections["total"] or 0)
+            reviewed = int(sections["reviewed"] or 0)
+            if total == 0 or reviewed != total:
+                raise ValueError("all report sections must be professionally reviewed before submission")
+            unresolved = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_report_issues "
+                "WHERE report_id = ? AND status NOT IN ('resolved', 'closed')",
+                (report_id,),
+            ).fetchone()
+            if int(unresolved["total"] or 0):
+                raise ValueError("all report issues must be resolved before resubmission")
+            previous = str(report["workflow_status"])
+            conn.execute(
+                "UPDATE asset_review_reports SET workflow_status = 'submitted', reviewer_user_id = ?, "
+                "submitted_by = ?, submitted_at = ? WHERE report_id = ?",
+                (reviewer_user_id, submitted_by, ts, report_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_report_workflow_events "
+                "(event_id, report_id, event_type, from_status, to_status, comment, actor_user_id, "
+                "reviewer_user_id, payload_json, created_at) VALUES (?, ?, 'submitted', ?, 'submitted', ?, ?, ?, '{}', ?)",
+                (new_ulid(), report_id, previous, comment.strip(), submitted_by, reviewer_user_id, ts),
+            )
+        return self.get_report(report_id)
+
+    def review_report_submission(
+        self,
+        *,
+        report_id: str,
+        decision: str,
+        comment: str,
+        reviewed_by: int,
+    ) -> dict[str, Any] | None:
+        """Record an independent review decision for a submitted report."""
+        if decision not in {"request_changes", "approve"}:
+            raise ValueError("report review decision must be request_changes or approve")
+        if decision == "request_changes" and not comment.strip():
+            raise ValueError("a review comment is required when requesting rectification")
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            query = "SELECT * FROM asset_review_reports WHERE report_id = ?"
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE"
+            report = conn.execute(query, (report_id,)).fetchone()
+            if report is None:
+                return None
+            if int(report["reviewer_user_id"] or 0) != reviewed_by:
+                raise ValueError("only the assigned reviewer can review this report")
+            if str(report["workflow_status"]) not in {"submitted", "in_review"}:
+                raise ValueError("report is not awaiting independent review")
+            if decision == "approve":
+                sections = conn.execute(
+                    "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed "
+                    "FROM asset_review_report_sections WHERE report_id = ?",
+                    (report_id,),
+                ).fetchone()
+                if int(sections["total"] or 0) == 0 or int(sections["reviewed"] or 0) != int(sections["total"]):
+                    raise ValueError("all report sections must be reviewed before approval")
+                unresolved = conn.execute(
+                    "SELECT COUNT(*) AS total FROM asset_review_report_issues "
+                    "WHERE report_id = ? AND status NOT IN ('resolved', 'closed')",
+                    (report_id,),
+                ).fetchone()
+                if int(unresolved["total"] or 0):
+                    raise ValueError("report issues must be resolved before approval")
+            previous = str(report["workflow_status"])
+            target = "approved" if decision == "approve" else "rectification"
+            conn.execute(
+                "UPDATE asset_review_reports SET workflow_status = ? WHERE report_id = ?",
+                (target, report_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_report_workflow_events "
+                "(event_id, report_id, event_type, from_status, to_status, comment, actor_user_id, "
+                "reviewer_user_id, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)",
+                (new_ulid(), report_id, decision, previous, target, comment.strip(), reviewed_by,
+                 int(report["reviewer_user_id"]), ts),
+            )
+        return self.get_report(report_id)
+
+    def finalize_report(self, *, report_id: str, finalized_by: int, comment: str = "") -> dict[str, Any] | None:
+        """Finalize an approved report by its project owner; keep finalization auditable."""
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            query = (
+                "SELECT r.*, p.owner_user_id FROM asset_review_reports r "
+                "JOIN asset_review_projects p ON p.project_id = r.project_id WHERE r.report_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE OF r, p"
+            report = conn.execute(query, (report_id,)).fetchone()
+            if report is None:
+                return None
+            if int(report["owner_user_id"]) != finalized_by:
+                raise ValueError("only the project owner can finalize the report")
+            if int(report["reviewer_user_id"] or 0) == finalized_by:
+                raise ValueError("the independent reviewer cannot finalize the same report")
+            if str(report["workflow_status"]) != "approved":
+                raise ValueError("only an approved report can be finalized")
+            conn.execute(
+                "UPDATE asset_review_reports SET workflow_status = 'finalized', status = 'finalized', "
+                "finalized_by = ?, finalized_at = ? WHERE report_id = ?",
+                (finalized_by, ts, report_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_report_workflow_events "
+                "(event_id, report_id, event_type, from_status, to_status, comment, actor_user_id, "
+                "reviewer_user_id, payload_json, created_at) VALUES (?, ?, 'finalized', 'approved', "
+                "'finalized', ?, ?, ?, '{}', ?)",
+                (new_ulid(), report_id, comment.strip(), finalized_by, report["reviewer_user_id"], ts),
+            )
+        return self.get_report(report_id)
+
+    def list_report_workflow_events(self, report_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_report_workflow_events WHERE report_id = ? ORDER BY id DESC LIMIT 500",
+                (report_id,),
+            ).fetchall()
+        events = []
+        for row in rows:
+            item = dict(row)
+            item["payload"] = json.loads(item.pop("payload_json") or "{}")
+            events.append(item)
+        return events
+
+    def create_report_issue(
+        self,
+        *,
+        report_id: str,
+        title: str,
+        description: str,
+        severity: str,
+        created_by: int,
+        section_code: str | None = None,
+        assigned_to: int | None = None,
+    ) -> dict[str, Any]:
+        if severity not in {"low", "major", "critical"}:
+            raise ValueError("unsupported report issue severity")
+        issue_id = new_ulid()
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            report_query = "SELECT workflow_status FROM asset_review_reports WHERE report_id = ?"
+            if self._db.dialect == "postgresql":
+                report_query += " FOR UPDATE"
+            report = conn.execute(report_query, (report_id,)).fetchone()
+            if report is None:
+                raise ValueError("report not found")
+            if str(report["workflow_status"]) == "finalized":
+                raise ValueError("finalized reports cannot accept new issues")
+            if section_code is not None:
+                section = conn.execute(
+                    "SELECT 1 FROM asset_review_report_sections WHERE report_id = ? AND section_code = ?",
+                    (report_id, section_code),
+                ).fetchone()
+                if section is None:
+                    raise ValueError("issue section does not belong to report")
+            conn.execute(
+                "INSERT INTO asset_review_report_issues "
+                "(issue_id, report_id, section_code, title, description, severity, status, "
+                "response_text, created_by, assigned_to, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'open', '', ?, ?, ?, ?)",
+                (issue_id, report_id, section_code, title.strip(), description.strip(), severity,
+                 created_by, assigned_to, ts, ts),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_report_issue_events "
+                "(event_id, issue_id, event_type, from_status, to_status, comment, actor_user_id, created_at) "
+                "VALUES (?, ?, 'created', '', 'open', ?, ?, ?)",
+                (new_ulid(), issue_id, description.strip(), created_by, ts),
+            )
+        return self.get_report_issue(issue_id) or {}
+
+    def get_report_issue(self, issue_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_report_issues WHERE issue_id = ?", (issue_id,)
+            ).fetchone()
+        return self._dict(row)
+
+    def list_report_issues(self, report_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_report_issues WHERE report_id = ? ORDER BY created_at DESC, issue_id",
+                (report_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def update_report_issue(
+        self,
+        *,
+        issue_id: str,
+        decision: str,
+        response_text: str,
+        comment: str,
+        actor_user_id: int,
+    ) -> dict[str, Any] | None:
+        transitions = {"respond": ("open", "responded"), "resolve": ("responded", "resolved")}
+        if decision not in transitions:
+            raise ValueError("issue decision must be respond or resolve")
+        expected, target = transitions[decision]
+        if decision == "respond" and not response_text.strip():
+            raise ValueError("a substantive response is required")
+        if decision == "resolve" and not comment.strip():
+            raise ValueError("a resolution comment is required")
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            query = "SELECT * FROM asset_review_report_issues WHERE issue_id = ?"
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE"
+            issue = conn.execute(query, (issue_id,)).fetchone()
+            if issue is None:
+                return None
+            if str(issue["status"]) != expected:
+                raise ValueError(f"only {expected} issues can be {decision}d")
+            conn.execute(
+                "UPDATE asset_review_report_issues SET status = ?, response_text = ?, "
+                "resolved_by = ?, resolved_at = ?, updated_at = ? WHERE issue_id = ?",
+                (target, response_text.strip() if decision == "respond" else issue["response_text"],
+                 actor_user_id if decision == "resolve" else None,
+                 ts if decision == "resolve" else None, ts, issue_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_report_issue_events "
+                "(event_id, issue_id, event_type, from_status, to_status, comment, actor_user_id, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (new_ulid(), issue_id, decision, expected, target,
+                 response_text.strip() if decision == "respond" else comment.strip(), actor_user_id, ts),
+            )
+        return self.get_report_issue(issue_id)
+
+    def list_report_issue_events(self, issue_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_report_issue_events WHERE issue_id = ? ORDER BY id DESC LIMIT 500",
+                (issue_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def get_report(self, report_id: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:
             row = conn.execute(
