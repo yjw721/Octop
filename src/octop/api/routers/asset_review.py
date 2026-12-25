@@ -69,8 +69,6 @@ def _project_or_404(repo: AssetReviewRepo, project_id: str, user: User) -> dict[
     return project
 
 
-
-
 async def _read_request_capped(request: Request, max_bytes: int) -> bytes:
     declared_size = request.headers.get("content-length")
     if declared_size:
@@ -104,8 +102,12 @@ def _validate_document(filename: str, content: bytes) -> None:
         try:
             with zipfile.ZipFile(BytesIO(content)) as archive:
                 entries = archive.infolist()
-                if len(entries) > 1000 or sum(item.file_size for item in entries) > 200 * 1024 * 1024:
-                    raise HTTPException(status_code=413, detail="Office document expands beyond the safety limit")
+                expanded_size = sum(item.file_size for item in entries)
+                if len(entries) > 1000 or expanded_size > 200 * 1024 * 1024:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Office document expands beyond the safety limit",
+                    )
                 names = set(archive.namelist())
                 required = (
                     {"[Content_Types].xml", "word/document.xml"}
@@ -115,7 +117,9 @@ def _validate_document(filename: str, content: bytes) -> None:
                 if not required.issubset(names):
                     raise HTTPException(status_code=415, detail="invalid Office document structure")
         except zipfile.BadZipFile as exc:
-            raise HTTPException(status_code=415, detail="invalid Office document container") from exc
+            raise HTTPException(
+                status_code=415, detail="invalid Office document container"
+            ) from exc
 
 
 def _document_or_404(repo: AssetReviewRepo, document_id: str, user: User) -> dict[str, Any]:
@@ -138,7 +142,11 @@ async def upload_project_document(
     _project_or_404(repo, project_id, user)
     config = getattr(server.services, "config", None)
     max_upload = getattr(config, "max_upload_bytes", None)
-    max_bytes = max_upload if isinstance(max_upload, int) and max_upload > 0 else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+    max_bytes = (
+        max_upload
+        if isinstance(max_upload, int) and max_upload > 0
+        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+    )
     content = await _read_request_capped(request, max_bytes)
     if not content:
         raise HTTPException(status_code=400, detail="uploaded file is empty")
@@ -218,7 +226,11 @@ async def parse_project_document(
             block_count=len(serialized),
             extracted_key=extracted_key,
         )
-        return {"document_id": document_id, "parse_status": "parsed", "block_count": len(serialized)}
+        return {
+            "document_id": document_id,
+            "parse_status": "parsed",
+            "block_count": len(serialized),
+        }
     except Exception as exc:
         repo.update_document_parse(
             document_id=document_id,
@@ -269,7 +281,8 @@ async def list_projects(
 
 @router.post("/projects", status_code=201)
 async def create_project(
-    body: ProjectCreate, server: OctopServer = Depends(get_server),
+    body: ProjectCreate,
+    server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     project = _repo(server).create_project(
@@ -281,7 +294,8 @@ async def create_project(
 
 @router.get("/projects/{project_id}")
 async def get_project(
-    project_id: str, server: OctopServer = Depends(get_server),
+    project_id: str,
+    server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
@@ -290,7 +304,8 @@ async def get_project(
 
 @router.get("/projects/{project_id}/facts")
 async def list_project_facts(
-    project_id: str, server: OctopServer = Depends(get_server),
+    project_id: str,
+    server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
@@ -300,7 +315,9 @@ async def list_project_facts(
 
 @router.post("/projects/{project_id}/facts", status_code=201)
 async def create_project_fact(
-    project_id: str, body: FactCreate, server: OctopServer = Depends(get_server),
+    project_id: str,
+    body: FactCreate,
+    server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
@@ -319,7 +336,9 @@ async def create_project_fact(
 
 @router.post("/facts/{fact_version_id}/review")
 async def review_fact(
-    fact_version_id: str, body: FactReview, server: OctopServer = Depends(get_server),
+    fact_version_id: str,
+    body: FactReview,
+    server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
@@ -327,7 +346,10 @@ async def review_fact(
     if fact is None:
         raise HTTPException(status_code=404, detail="fact not found")
     _project_or_404(repo, str(fact["project_id"]), user)
-    current_ids = {row["fact_version_id"] for row in repo.list_current_facts(str(fact["project_id"]))}
+    current_ids = {
+        row["fact_version_id"]
+        for row in repo.list_current_facts(str(fact["project_id"]))
+    }
     if fact_version_id not in current_ids:
         raise HTTPException(status_code=409, detail="only the current fact version can be reviewed")
     try:

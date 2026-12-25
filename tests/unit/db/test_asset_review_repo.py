@@ -115,7 +115,6 @@ def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: in
     assert current[0]["status"] == "confirmed"
 
 
-
 def test_project_document_metadata_and_fact_source_scope(db: SqlitePool, owner_id: int) -> None:
     repo = AssetReviewRepo(db)
     project = repo.create_project(
@@ -161,7 +160,6 @@ def test_project_document_metadata_and_fact_source_scope(db: SqlitePool, owner_i
             source_locator={"row": 2},
             created_by=owner_id,
         )
-
 
 
 def test_referenced_project_document_cannot_be_deleted(db: SqlitePool, owner_id: int) -> None:

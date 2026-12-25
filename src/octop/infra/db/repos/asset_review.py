@@ -21,8 +21,13 @@ class AssetReviewRepo:
         return dict(row) if row is not None else None
 
     def create_project(
-        self, *, owner_user_id: int, name: str, project_type: str,
-        valuation_subject: str = "", metadata: dict[str, Any] | None = None,
+        self,
+        *,
+        owner_user_id: int,
+        name: str,
+        project_type: str,
+        valuation_subject: str = "",
+        metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         project_id = new_ulid()
         ts = now_ts()
@@ -32,15 +37,25 @@ class AssetReviewRepo:
                 "(project_id, owner_user_id, name, project_type, valuation_subject, "
                 "status, metadata_json, created_at, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?)",
-                (project_id, owner_user_id, name, project_type, valuation_subject,
-                 json.dumps(metadata or {}, ensure_ascii=False), ts, ts),
+                (
+                    project_id,
+                    owner_user_id,
+                    name,
+                    project_type,
+                    valuation_subject,
+                    json.dumps(metadata or {}, ensure_ascii=False),
+                    ts,
+                    ts,
+                ),
             )
         row = self.get_project(project_id)
         if row is None:
             raise RuntimeError("asset review project insert failed")
         return row
 
-    def list_projects(self, *, user_id: int, is_admin: bool = False) -> list[dict[str, Any]]:
+    def list_projects(
+        self, *, user_id: int, is_admin: bool = False
+    ) -> list[dict[str, Any]]:
         sql = "SELECT * FROM asset_review_projects"
         params: tuple[Any, ...] = ()
         if not is_admin:
@@ -57,7 +72,8 @@ class AssetReviewRepo:
     def get_project(self, project_id: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:
             row = conn.execute(
-                "SELECT * FROM asset_review_projects WHERE project_id = ?", (project_id,)
+                "SELECT * FROM asset_review_projects WHERE project_id = ?",
+                (project_id,),
             ).fetchone()
         result = self._dict(row)
         if result is not None:
@@ -65,9 +81,17 @@ class AssetReviewRepo:
         return result
 
     def create_fact_version(
-        self, *, project_id: str, field_code: str, subject_key: str,
-        period_key: str, value: Any, unit: str, source_document_id: str | None,
-        source_locator: dict[str, Any] | None, created_by: int,
+        self,
+        *,
+        project_id: str,
+        field_code: str,
+        subject_key: str,
+        period_key: str,
+        value: Any,
+        unit: str,
+        source_document_id: str | None,
+        source_locator: dict[str, Any] | None,
+        created_by: int,
         fact_key: str | None = None,
     ) -> dict[str, Any]:
         fact_key = fact_key or new_ulid()
@@ -169,10 +193,16 @@ class AssetReviewRepo:
             ).fetchall()
         return [self._decode_fact(row) or {} for row in rows]
 
-
     def create_document(
-        self, *, project_id: str, filename: str, media_type: str,
-        byte_size: int, sha256: str, storage_key: str, created_by: int,
+        self,
+        *,
+        project_id: str,
+        filename: str,
+        media_type: str,
+        byte_size: int,
+        sha256: str,
+        storage_key: str,
+        created_by: int,
         document_id: str | None = None,
     ) -> dict[str, Any]:
         document_id = document_id or new_ulid()
@@ -184,17 +214,27 @@ class AssetReviewRepo:
                 "storage_key, parse_status, parse_error, block_count, extracted_key, "
                 "created_by, created_at, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', '', 0, NULL, ?, ?, ?)",
-                (document_id, project_id, filename, media_type, byte_size, sha256,
-                 storage_key, created_by, ts, ts),
+                (
+                    document_id,
+                    project_id,
+                    filename,
+                    media_type,
+                    byte_size,
+                    sha256,
+                    storage_key,
+                    created_by,
+                    ts,
+                    ts,
+                ),
             )
         return self.get_document(document_id) or {}
 
     def get_document(self, document_id: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:
-            select_sql = "SELECT * FROM asset_review_documents WHERE document_id = ?"
-            if self._db.dialect == "postgresql":
-                select_sql += " FOR UPDATE"
-            row = conn.execute(select_sql, (document_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM asset_review_documents WHERE document_id = ?",
+                (document_id,),
+            ).fetchone()
         return self._dict(row)
 
     def list_documents(self, project_id: str) -> list[dict[str, Any]]:
@@ -207,8 +247,13 @@ class AssetReviewRepo:
         return [dict(row) for row in rows]
 
     def update_document_parse(
-        self, *, document_id: str, status: str, error: str = "",
-        block_count: int = 0, extracted_key: str | None = None,
+        self,
+        *,
+        document_id: str,
+        status: str,
+        error: str = "",
+        block_count: int = 0,
+        extracted_key: str | None = None,
     ) -> None:
         with self._db.transaction() as conn:
             conn.execute(
@@ -219,15 +264,16 @@ class AssetReviewRepo:
 
     def delete_document(self, document_id: str) -> dict[str, Any] | None:
         with self._db.transaction() as conn:
-            row = conn.execute(
-                "SELECT * FROM asset_review_documents WHERE document_id = ?",
-                (document_id,),
-            ).fetchone()
+            select_sql = "SELECT * FROM asset_review_documents WHERE document_id = ?"
+            if self._db.dialect == "postgresql":
+                select_sql += " FOR UPDATE"
+            row = conn.execute(select_sql, (document_id,)).fetchone()
             if row is None:
                 return None
             payload = dict(row)
             referenced = conn.execute(
-                "SELECT 1 FROM asset_review_fact_versions WHERE source_document_id = ? LIMIT 1",
+                "SELECT 1 FROM asset_review_fact_versions "
+                "WHERE source_document_id = ? LIMIT 1",
                 (document_id,),
             ).fetchone()
             if referenced is not None:
@@ -239,7 +285,12 @@ class AssetReviewRepo:
         return payload
 
     def review_fact(
-        self, *, fact_version_id: str, decision: str, comment: str, reviewed_by: int
+        self,
+        *,
+        fact_version_id: str,
+        decision: str,
+        comment: str,
+        reviewed_by: int,
     ) -> dict[str, Any] | None:
         ts = now_ts()
         with self._db.transaction() as conn:

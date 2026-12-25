@@ -74,9 +74,7 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
                                 "sheet": worksheet.title,
                                 "row": row[0].row,
                                 "cells": [
-                                    cell.coordinate
-                                    for cell in row
-                                    if cell.value is not None
+                                    cell.coordinate for cell in row if cell.value is not None
                                 ],
                             },
                             "row",
@@ -91,19 +89,13 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
         blocks = []
         for index, paragraph in enumerate(document.paragraphs, 1):
             if paragraph.text.strip():
-                blocks.append(
-                    SourceBlock(paragraph.text, {"paragraph": index}, "paragraph")
-                )
+                blocks.append(SourceBlock(paragraph.text, {"paragraph": index}, "paragraph"))
         for table_index, table in enumerate(document.tables, 1):
             for row_index, row in enumerate(table.rows, 1):
                 value = " | ".join(cell.text.strip() for cell in row.cells)
                 if value.strip(" |"):
                     blocks.append(
-                        SourceBlock(
-                            value,
-                            {"table": table_index, "row": row_index},
-                            "table_row",
-                        )
+                        SourceBlock(value, {"table": table_index, "row": row_index}, "table_row")
                     )
         return blocks
     if suffix == ".pdf":
@@ -154,12 +146,7 @@ def propose_field_matches(
                 )
                 if match:
                     proposals.append(
-                        ExtractionProposal(
-                            code,
-                            match.group(1).strip(),
-                            dict(block.locator),
-                            alias,
-                        )
+                        ExtractionProposal(code, match.group(1).strip(), dict(block.locator), alias)
                     )
                     break
     return proposals

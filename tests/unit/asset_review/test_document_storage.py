@@ -29,7 +29,9 @@ def test_document_storage_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert not (tmp_path / "private" / document_id).exists()
 
 
-def test_document_storage_rejects_path_traversal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_document_storage_rejects_path_traversal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("OCTOP_ASSET_REVIEW_STORAGE_DIR", str(tmp_path / "private"))
     with pytest.raises(ValueError):
         write_source("../outside", b"not allowed")
