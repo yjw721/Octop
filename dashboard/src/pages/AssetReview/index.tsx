@@ -22,6 +22,8 @@ import type {
   AssetReviewDocument,
   AssetReviewFact,
   AssetReviewProject,
+  AssetReviewReport,
+  AssetReviewReportIssue,
   AssetReviewSourceBlock,
 } from "../../api/modules/assetReview";
 import PageShell from "../../layouts/PageShell";
@@ -58,6 +60,13 @@ function parseSourceLocator(raw?: string): Record<string, unknown> {
 
 export default function AssetReviewPage() {
   const [projects, setProjects] = useState<AssetReviewProject[]>([]);
+  const [reviewInbox, setReviewInbox] = useState<AssetReviewReport[]>([]);
+  const [reviewInboxLoading, setReviewInboxLoading] = useState(false);
+  const [reviewInboxComments, setReviewInboxComments] = useState<Record<string, string>>({});
+  const [reviewDetails, setReviewDetails] = useState<AssetReviewReport | null>(null);
+  const [reviewDetailIssues, setReviewDetailIssues] = useState<AssetReviewReportIssue[]>([]);
+  const [reviewDetailOpen, setReviewDetailOpen] = useState(false);
+  const [reviewActionLoading, setReviewActionLoading] = useState<string>();
   const [selected, setSelected] = useState<AssetReviewProject | null>(null);
   const [facts, setFacts] = useState<AssetReviewFact[]>([]);
   const [documents, setDocuments] = useState<AssetReviewDocument[]>([]);
@@ -72,6 +81,53 @@ export default function AssetReviewPage() {
   const [projectForm] = Form.useForm<ProjectForm>();
   const [factForm] = Form.useForm<FactForm>();
   const uploadInput = useRef<HTMLInputElement>(null);
+
+  const loadReviewInbox = useCallback(async () => {
+    setReviewInboxLoading(true);
+    try {
+      const result = await assetReviewApi.listAssignedReportReviewInbox();
+      setReviewInbox(result.items);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "待审核报告加载失败");
+    } finally {
+      setReviewInboxLoading(false);
+    }
+  }, []);
+
+  const openReviewDetails = async (report: AssetReviewReport) => {
+    try {
+      const [detail, issues] = await Promise.all([
+        assetReviewApi.getReport(report.report_id),
+        assetReviewApi.listReportIssues(report.report_id),
+      ]);
+      setReviewDetails(detail.report);
+      setReviewDetailIssues(issues.items);
+      setReviewDetailOpen(true);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "报告审核详情加载失败");
+    }
+  };
+
+  const reviewInboxAction = async (
+    report: AssetReviewReport,
+    decision: "approve" | "request_changes",
+  ) => {
+    const comment = reviewInboxComments[report.report_id] ?? "";
+    if (decision === "request_changes" && !comment.trim()) {
+      message.warning("退回整改必须填写审核意见。");
+      return;
+    }
+    setReviewActionLoading(report.report_id);
+    try {
+      await assetReviewApi.reviewReportSubmission(report.report_id, decision, comment);
+      message.success(decision === "approve" ? "报告已审核通过" : "报告已退回整改");
+      await loadReviewInbox();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "报告审核操作失败");
+    } finally {
+      setReviewActionLoading(undefined);
+    }
+  };
 
   const loadProjects = useCallback(async () => {
     setLoading(true);
@@ -110,7 +166,8 @@ export default function AssetReviewPage() {
 
   useEffect(() => {
     void loadProjects();
-  }, [loadProjects]);
+    void loadReviewInbox();
+  }, [loadProjects, loadReviewInbox]);
 
   useEffect(() => {
     if (selected) {
@@ -290,6 +347,88 @@ export default function AssetReviewPage() {
     },
   ];
 
+  const reviewInboxColumns: ColumnsType<AssetReviewReport> = [
+    {
+      title: "项目",
+      dataIndex: "project_name",
+      render: (value: string | undefined, row) => value || row.project_id,
+    },
+    { title: "报告模板", dataIndex: "template_name" },
+    { title: "版本", dataIndex: "version", width: 80, render: (value: number) => "v" + value },
+    {
+      title: "状态",
+      dataIndex: "workflow_status",
+      width: 100,
+      render: (value: string) => {
+        const labels: Record<string, string> = {
+          submitted: "已报送",
+          in_review: "审核中",
+          rectification: "整改中",
+          approved: "审核通过",
+        };
+        return <Tag color={value === "approved" ? "success" : value === "rectification" ? "warning" : "processing"}>{labels[value] ?? value}</Tag>;
+      },
+    },
+    {
+      title: "操作",
+      width: 390,
+      render: (_, row) => (
+        <Space wrap>
+          <Button size="small" onClick={() => void openReviewDetails(row)}>查看报告</Button>
+          <Button
+            size="small"
+            icon={<Download size={13} />}
+            onClick={() => {
+              void (async () => {
+                try {
+                  const blob = await assetReviewApi.downloadReport(row.report_id);
+                  await saveBlobAsFile(blob, row.template_code + "-review-v" + row.version + ".docx");
+                } catch (error) {
+                  message.error(error instanceof Error ? error.message : "报告下载失败");
+                }
+              })();
+            }}
+          >
+            下载
+          </Button>
+        </Space>
+      ),
+    },
+    {
+      title: "审核意见",
+      width: 380,
+      render: (_, row) => (
+        <Space.Compact style={{ width: "100%" }}>
+          <Input
+            size="small"
+            placeholder="退回整改时必填"
+            value={reviewInboxComments[row.report_id] ?? ""}
+            onChange={(event) => setReviewInboxComments((current) => ({
+              ...current, [row.report_id]: event.target.value,
+            }))}
+            maxLength={4000}
+          />
+          <Button
+            size="small"
+            danger
+            loading={reviewActionLoading === row.report_id}
+            onClick={() => void reviewInboxAction(row, "request_changes")}
+          >
+            退回
+          </Button>
+          <Button
+            size="small"
+            type="primary"
+            loading={reviewActionLoading === row.report_id}
+            onClick={() => void reviewInboxAction(row, "approve")}
+          >
+            通过
+          </Button>
+        </Space.Compact>
+      ),
+    },
+  ];
+
   const documentColumns: ColumnsType<AssetReviewDocument> = [
     { title: "文件名", dataIndex: "filename" },
     {
@@ -366,6 +505,22 @@ export default function AssetReviewPage() {
         </Space>
       }
     >
+      <Card
+        title="分配给我的报告审核"
+        extra={<Button size="small" icon={<RefreshCw size={14} />} loading={reviewInboxLoading} onClick={() => void loadReviewInbox()}>刷新</Button>}
+        style={{ marginBottom: 16 }}
+      >
+        <Table
+          rowKey="report_id"
+          size="small"
+          loading={reviewInboxLoading}
+          columns={reviewInboxColumns}
+          dataSource={reviewInbox}
+          pagination={{ pageSize: 6 }}
+          scroll={{ x: 1100 }}
+          locale={{ emptyText: "当前没有分配给你的待审核报告" }}
+        />
+      </Card>
       <StandardPackagesPanel />
       {selected ? (
         <>
@@ -479,6 +634,46 @@ export default function AssetReviewPage() {
           )}
         </Card>
       </div>
+      <Modal
+        title="独立审核报告详情"
+        open={reviewDetailOpen}
+        onCancel={() => setReviewDetailOpen(false)}
+        footer={<Button onClick={() => setReviewDetailOpen(false)}>关闭</Button>}
+        width={900}
+      >
+        {reviewDetails ? (
+          <Space direction="vertical" style={{ width: "100%" }} size={12}>
+            <Space wrap>
+              <Typography.Text strong>{reviewDetails.template_name}</Typography.Text>
+              <Tag>{reviewDetails.workflow_status}</Tag>
+              <Typography.Text type="secondary">版本 v{reviewDetails.version}</Typography.Text>
+            </Space>
+            {(reviewDetails.sections ?? []).map((section) => (
+              <Card key={section.section_id} size="small" title={section.section_name}>
+                <Space wrap>
+                  <Tag>{section.status === "reviewed" ? "章节已审核" : section.status}</Tag>
+                  <Typography.Text type="secondary">必需字段：{section.required_field_codes.join("、") || "未配置"}</Typography.Text>
+                </Space>
+                {section.missing_field_codes.length ? (
+                  <Alert type="warning" showIcon message={"缺失字段：" + section.missing_field_codes.join("、")} style={{ marginTop: 8 }} />
+                ) : null}
+              </Card>
+            ))}
+            <Typography.Title level={5}>报告级审核问题</Typography.Title>
+            {reviewDetailIssues.length ? reviewDetailIssues.map((issue) => (
+              <Card key={issue.issue_id} size="small" title={issue.title}>
+                <Space wrap>
+                  <Tag color={issue.severity === "critical" ? "error" : issue.severity === "major" ? "warning" : "default"}>{issue.severity}</Tag>
+                  <Tag>{issue.status}</Tag>
+                  {issue.section_code ? <Tag>{issue.section_code}</Tag> : null}
+                </Space>
+                <Typography.Paragraph style={{ marginTop: 6 }}>{issue.description}</Typography.Paragraph>
+                {issue.response_text ? <Typography.Text type="secondary">答复：{issue.response_text}</Typography.Text> : null}
+              </Card>
+            )) : <Typography.Text type="secondary">没有报告级审核问题。</Typography.Text>}
+          </Space>
+        ) : null}
+      </Modal>
       <Modal
         title="新建评估项目"
         open={projectModalOpen}
