@@ -31,6 +31,58 @@ def _workbook_bytes() -> bytes:
     return output.getvalue()
 
 
+def test_default_profile_maps_all_institution_workbook_v22_roles() -> None:
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    expected_roles = {
+        "01_项目范围": "project_scope",
+        "02_数据字典": "dictionary",
+        "03_字段映射": "field_mapping",
+        "04_字段关系": "field_relation",
+        "05_CEL审核规则": "cel_rule",
+        "06_计算校验规则": "calculation_rule",
+        "07_金标准项目": "gold_standard_project",
+        "08_审核问题标注": "review_issue_annotation",
+        "09_报告章节映射": "report_section_mapping",
+        "10_知识库目录": "knowledge_base_catalog",
+        "11_流程与权限": "workflow_permission",
+        "12_审核问题状态机": "issue_state_machine",
+        "13_文件样本清单": "file_sample",
+        "14_验收指标": "acceptance_metric",
+        "15_例外事项": "exception",
+        "16_版本变更": "version_change",
+        "17_交付检查清单": "delivery_checklist",
+        "19_受控词表": "controlled_vocabulary",
+        "20_准则规则表": "standard_rule",
+    }
+    workbook.create_sheet("00_总览").append(["总览"])
+    workbook.create_sheet("18_填写样例").append(["示例"])
+    for sheet_name in expected_roles:
+        sheet = workbook.create_sheet(sheet_name)
+        if sheet_name == "02_数据字典":
+            sheet.append(["标准字段编码（Field Code）", "字段中文名称", "数据类型"])
+            sheet.append(["FIELD_A", "评估基准日", "日期"])
+        elif sheet_name == "03_字段映射":
+            sheet.append(["映射ID", "目标标准字段编码（Field Code）", "源字段名称"])
+            sheet.append(["MAP_A", "FIELD_A", "基准日"])
+        else:
+            sheet.append(["记录ID", "名称", "说明"])
+            sheet.append([f"{sheet_name}_001", "测试记录", "测试数据"])
+
+    output = BytesIO()
+    workbook.save(output)
+    result = parse_standard_workbook(output.getvalue(), "institution-v2.2.xlsx")
+
+    assert result["summary"]["sheet_roles"] == expected_roles
+    assert result["summary"]["sheet_count"] == len(expected_roles)
+    assert result["summary"]["item_count"] == len(expected_roles)
+    assert result["summary"]["excluded_sheets"] == ["00_总览", "18_填写样例"]
+    assert not any(
+        warning["code"] == "unknown_dictionary_reference"
+        for warning in result["summary"]["warnings"]
+    )
+
+
 def test_parser_skips_metadata_and_example_rows_and_keeps_source_status() -> None:
     result = parse_standard_workbook(_workbook_bytes(), "institution.xlsx")
     assert result["summary"]["sheet_count"] == 1
