@@ -1027,6 +1027,27 @@ class AssetReviewRepo:
                     json.dumps(input_snapshot, ensure_ascii=False), created_by, ts,
                 ),
             )
+            conn.execute(
+                "UPDATE asset_review_report_sections SET content_text = ?, status = 'drafted' "
+                "WHERE report_id = ? AND section_code = ?",
+                (content_markdown, report_id, section_code),
+            )
+            summary_row = conn.execute(
+                "SELECT generation_summary_json FROM asset_review_reports WHERE report_id = ?",
+                (report_id,),
+            ).fetchone()
+            if summary_row is not None:
+                summary = json.loads(summary_row["generation_summary_json"] or "{}")
+                pending_row = conn.execute(
+                    "SELECT COUNT(*) AS pending_count FROM asset_review_report_sections "
+                    "WHERE report_id = ? AND status = 'pending_content'",
+                    (report_id,),
+                ).fetchone()
+                summary["sections_pending_content"] = int(pending_row["pending_count"])
+                conn.execute(
+                    "UPDATE asset_review_reports SET generation_summary_json = ? WHERE report_id = ?",
+                    (json.dumps(summary, ensure_ascii=False), report_id),
+                )
             row = conn.execute(
                 "SELECT * FROM asset_review_chapter_drafts WHERE draft_id = ?",
                 (draft_id,),
