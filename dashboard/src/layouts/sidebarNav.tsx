@@ -31,6 +31,7 @@ import {
   Gauge,
   Globe,
   ClipboardList,
+  ClipboardCheck,
   Radar,
 } from "lucide-react";
 import type { OctopUser } from "../api/modules/auth";
@@ -188,6 +189,7 @@ export const SIDEBAR_NAV_KEYS = [
   "channels",
   "connectors",
   "knowledge-bases",
+  "asset-review",
   "skill-packages",
   "bridge",
   "workbench",
@@ -306,6 +308,15 @@ export function buildNavSections(
       path: "/token-usage",
       icon: <Activity size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.tokenUsage",
+    });
+  }
+  if (user) {
+    topItems.push({
+      key: "asset-review",
+      path: "/asset-review",
+      icon: <ClipboardCheck size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.assetReview",
+      label: "资产评估",
     });
   }
   const sections: NavSection[] = [{ items: topItems }];
