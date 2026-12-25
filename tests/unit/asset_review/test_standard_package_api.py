@@ -8,10 +8,11 @@ import pytest
 from fastapi import HTTPException
 
 from octop.api.routers.asset_review import _standard_item_or_404, _standard_package_or_404
+from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.users.identity import User
 
 
-class _Repo:
+class _Repo(AssetReviewRepo):
     def __init__(self) -> None:
         self.packages = {
             "pkg-owner-7": {"package_id": "pkg-owner-7", "owner_user_id": 7},
