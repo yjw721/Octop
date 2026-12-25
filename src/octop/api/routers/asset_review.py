@@ -8,12 +8,12 @@ import zipfile
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from octop.api.common.upload_limit import read_upload_capped
 from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 from octop.infra.asset_review.report_pipeline import extract_source_blocks
@@ -70,6 +70,25 @@ def _project_or_404(repo: AssetReviewRepo, project_id: str, user: User) -> dict[
 
 
 
+
+async def _read_request_capped(request: Request, max_bytes: int) -> bytes:
+    declared_size = request.headers.get("content-length")
+    if declared_size:
+        try:
+            if int(declared_size) > max_bytes:
+                raise HTTPException(status_code=413, detail="uploaded file exceeds size limit")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="invalid content length")
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail="uploaded file exceeds size limit")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 _ALLOWED_DOCUMENT_SUFFIXES = {".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md"}
 
 
@@ -110,7 +129,8 @@ def _document_or_404(repo: AssetReviewRepo, document_id: str, user: User) -> dic
 @router.post("/projects/{project_id}/documents", status_code=201)
 async def upload_project_document(
     project_id: str,
-    file: UploadFile = File(...),
+    request: Request,
+    filename_header: str = Header(..., alias="X-Asset-Review-Filename"),
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
@@ -119,12 +139,14 @@ async def upload_project_document(
     config = getattr(server.services, "config", None)
     max_upload = getattr(config, "max_upload_bytes", None)
     max_bytes = max_upload if isinstance(max_upload, int) and max_upload > 0 else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
-    content = await read_upload_capped(file, max_bytes=max_bytes)
-    filename = Path((file.filename or "upload").replace(chr(92), "/")).name
+    content = await _read_request_capped(request, max_bytes)
+    if not content:
+        raise HTTPException(status_code=400, detail="uploaded file is empty")
+    filename = Path(unquote(filename_header).replace(chr(92), "/")).name
     _validate_document(filename, content)
     document_id = allocate_document_id()
     storage_key = write_source(document_id, content)
-    media_type = file.content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     try:
         document = repo.create_document(
             project_id=project_id,

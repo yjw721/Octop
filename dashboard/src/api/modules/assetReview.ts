@@ -1,4 +1,4 @@
-import { request, requestBlob, requestUpload } from "../request";
+import { request, requestBlob } from "../request";
 
 export interface AssetReviewProject {
   project_id: string;
@@ -61,14 +61,18 @@ export const assetReviewApi = {
     request<{ items: AssetReviewDocument[] }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/documents`,
     ),
-  uploadDocument: (projectId: string, file: File) => {
-    const form = new FormData();
-    form.append("file", file);
-    return requestUpload<{ document: AssetReviewDocument }>(
+  uploadDocument: (projectId: string, file: File) =>
+    request<{ document: AssetReviewDocument }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/documents`,
-      form,
-    );
-  },
+      {
+        method: "POST",
+        body: file,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Asset-Review-Filename": encodeURIComponent(file.name),
+        },
+      },
+    ),
   parseDocument: (documentId: string) =>
     request<{ document_id: string; parse_status: string; block_count: number }>(
       `/asset-review/documents/${encodeURIComponent(documentId)}/parse`,
