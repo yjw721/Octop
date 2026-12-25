@@ -661,7 +661,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
           <Select
             style={{ width: "100%" }}
             value={issueSeverity}
-            onChange={setIssueSeverity}
+            onChange={(value: "low" | "major" | "critical") => setIssueSeverity(value)}
             options={[
               { value: "low", label: "提示" },
               { value: "major", label: "一般问题" },
