@@ -1478,6 +1478,20 @@ class AssetReviewRepo:
                 raise ValueError("the independent reviewer cannot finalize the same report")
             if str(report["workflow_status"]) != "approved":
                 raise ValueError("only an approved report can be finalized")
+            sections = conn.execute(
+                "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed "
+                "FROM asset_review_report_sections WHERE report_id = ?",
+                (report_id,),
+            ).fetchone()
+            if int(sections["total"] or 0) == 0 or int(sections["reviewed"] or 0) != int(sections["total"]):
+                raise ValueError("all report sections must remain reviewed before finalization")
+            unresolved = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_report_issues "
+                "WHERE report_id = ? AND status NOT IN ('resolved', 'closed')",
+                (report_id,),
+            ).fetchone()
+            if int(unresolved["total"] or 0):
+                raise ValueError("report issues must be resolved before finalization")
             conn.execute(
                 "UPDATE asset_review_reports SET workflow_status = 'finalized', status = 'finalized', "
                 "finalized_by = ?, finalized_at = ? WHERE report_id = ?",
@@ -1529,8 +1543,8 @@ class AssetReviewRepo:
             report = conn.execute(report_query, (report_id,)).fetchone()
             if report is None:
                 raise ValueError("report not found")
-            if str(report["workflow_status"]) == "finalized":
-                raise ValueError("finalized reports cannot accept new issues")
+            if str(report["workflow_status"]) in {"approved", "finalized"}:
+                raise ValueError("approved or finalized reports cannot accept new issues")
             if assigned_to is not None:
                 assignee = conn.execute("SELECT id FROM users WHERE id = ?", (assigned_to,)).fetchone()
                 if assignee is None:
