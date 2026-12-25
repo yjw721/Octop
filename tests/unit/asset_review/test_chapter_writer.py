@@ -47,3 +47,42 @@ def test_non_json_model_output_is_retained_as_unverified_draft() -> None:
     assert result["content_markdown"] == "这是一段模型输出。"
     assert result["citations"] == []
     assert result["warnings"]
+
+
+
+def test_chapter_response_rejects_field_code_mismatch_and_duplicate_citations() -> None:
+    result = parse_chapter_response(
+        '{"content_markdown":"测试正文","citations":['
+        '{"fact_version_id":"FACT-V1","field_code":"WRONG_FIELD"},'
+        '{"fact_version_id":"FACT-V1","field_code":"SUBJECT_NAME"}],'
+        '"missing_data":[],"warnings":[]}',
+        allowed_fact_ids={"FACT-V1"},
+        allowed_fact_fields={"FACT-V1": "SUBJECT_NAME"},
+    )
+    assert result["citations"] == []
+    assert any("无法验证" in warning for warning in result["warnings"])
+
+
+def test_chapter_response_keeps_only_unique_field_matched_citations() -> None:
+    result = parse_chapter_response(
+        '{"content_markdown":"测试正文","citations":['
+        '{"fact_version_id":"FACT-V1","field_code":"SUBJECT_NAME"},'
+        '{"fact_version_id":"FACT-V2","field_code":"VALUATION_DATE"}],'
+        '"missing_data":[],"warnings":[]}',
+        allowed_fact_ids={"FACT-V1", "FACT-V2"},
+        allowed_fact_fields={"FACT-V1": "SUBJECT_NAME", "FACT-V2": "VALUATION_DATE"},
+    )
+    assert result["citations"] == [
+        {"fact_version_id": "FACT-V1", "field_code": "SUBJECT_NAME"},
+        {"fact_version_id": "FACT-V2", "field_code": "VALUATION_DATE"},
+    ]
+
+
+def test_chapter_response_ignores_non_string_metadata_entries() -> None:
+    result = parse_chapter_response(
+        '{"content_markdown":"测试正文","citations":[],"missing_data":[{}, "缺少权属资料"],'
+        '"warnings":[null, "需要专业判断"]}',
+        allowed_fact_ids=set(),
+    )
+    assert result["missing_data"] == ["缺少权属资料"]
+    assert result["warnings"] == ["需要专业判断"]
