@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Button,
   Card,
+  Drawer,
   Empty,
   Form,
   Input,
@@ -15,12 +16,15 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Download, Eye, FileUp, Plus, RefreshCw, Trash2 } from "lucide-react";
-import PageShell from "../../layouts/PageShell";\nimport { saveBlobAsFile } from "../../utils/saveBlobAsFile";
-import {
-  assetReviewApi,
-  type AssetReviewFact,
-  type AssetReviewProject,
+import { assetReviewApi } from "../../api/modules/assetReview";
+import type {
+  AssetReviewDocument,
+  AssetReviewFact,
+  AssetReviewProject,
+  AssetReviewSourceBlock,
 } from "../../api/modules/assetReview";
+import PageShell from "../../layouts/PageShell";
+import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
 
 type ProjectForm = {
   name: string;
@@ -39,13 +43,19 @@ type FactForm = {
 export default function AssetReviewPage() {
   const [projects, setProjects] = useState<AssetReviewProject[]>([]);
   const [selected, setSelected] = useState<AssetReviewProject | null>(null);
-  const [facts, setFacts] = useState<AssetReviewFact[]>([]);\n  const [documents, setDocuments] = useState<AssetReviewDocument[]>([]);\n  const [previewBlocks, setPreviewBlocks] = useState<AssetReviewSourceBlock[]>([]);\n  const [previewTitle, setPreviewTitle] = useState("");\n  const [previewOpen, setPreviewOpen] = useState(false);\n  const [uploading, setUploading] = useState(false);\n  const uploadInput = useRef<HTMLInputElement>(null);
+  const [facts, setFacts] = useState<AssetReviewFact[]>([]);
+  const [documents, setDocuments] = useState<AssetReviewDocument[]>([]);
+  const [previewBlocks, setPreviewBlocks] = useState<AssetReviewSourceBlock[]>([]);
+  const [previewTitle, setPreviewTitle] = useState("");
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [factModalOpen, setFactModalOpen] = useState(false);
   const [projectForm] = Form.useForm<ProjectForm>();
   const [factForm] = Form.useForm<FactForm>();
+  const uploadInput = useRef<HTMLInputElement>(null);
 
   const loadProjects = useCallback(async () => {
     setLoading(true);
@@ -64,7 +74,7 @@ export default function AssetReviewPage() {
     }
   }, []);
 
-  const loadDocuments = useCallback(async (projectId: string) => {\n    try {\n      const result = await assetReviewApi.listDocuments(projectId);\n      setDocuments(result.items);\n    } catch (error) {\n      message.error(error instanceof Error ? error.message : "资料列表加载失败");\n    }\n  }, []);\n\n  const loadFacts = useCallback(async (projectId: string) => {
+  const loadFacts = useCallback(async (projectId: string) => {
     try {
       const result = await assetReviewApi.listFacts(projectId);
       setFacts(result.items);
@@ -73,13 +83,27 @@ export default function AssetReviewPage() {
     }
   }, []);
 
+  const loadDocuments = useCallback(async (projectId: string) => {
+    try {
+      const result = await assetReviewApi.listDocuments(projectId);
+      setDocuments(result.items);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "资料列表加载失败");
+    }
+  }, []);
+
   useEffect(() => {
     void loadProjects();
   }, [loadProjects]);
 
   useEffect(() => {
-    if (selected) void loadFacts(selected.project_id);
-    else setFacts([]);
+    if (selected) {
+      void loadFacts(selected.project_id);
+      void loadDocuments(selected.project_id);
+    } else {
+      setFacts([]);
+      setDocuments([]);
+    }
   }, [selected, loadFacts, loadDocuments]);
 
   const submitProject = async (values: ProjectForm) => {
@@ -124,7 +148,62 @@ export default function AssetReviewPage() {
     }
   };
 
-  const uploadDocument = async (file?: File) => {\n    if (!selected || !file) return;\n    setUploading(true);\n    try {\n      await assetReviewApi.uploadDocument(selected.project_id, file);\n      await loadDocuments(selected.project_id);\n      message.success("项目资料已上传");\n    } catch (error) {\n      message.error(error instanceof Error ? error.message : "资料上传失败");\n    } finally {\n      setUploading(false);\n      if (uploadInput.current) uploadInput.current.value = "";\n    }\n  };\n\n  const parseDocument = async (document: AssetReviewDocument) => {\n    try {\n      await assetReviewApi.parseDocument(document.document_id);\n      if (selected) await loadDocuments(selected.project_id);\n      message.success("资料解析完成");\n    } catch (error) {\n      message.error(error instanceof Error ? error.message : "资料解析失败");\n    }\n  };\n\n  const previewDocument = async (document: AssetReviewDocument) => {\n    try {\n      const result = await assetReviewApi.getDocumentText(document.document_id);\n      setPreviewBlocks(result.items);\n      setPreviewTitle(document.filename);\n      setPreviewOpen(true);\n    } catch (error) {\n      message.error(error instanceof Error ? error.message : "资料预览失败");\n    }\n  };\n\n  const downloadDocument = async (document: AssetReviewDocument) => {\n    try {\n      const blob = await assetReviewApi.downloadDocument(document.document_id);\n      await saveBlobAsFile(blob, document.filename);\n    } catch (error) {\n      message.error(error instanceof Error ? error.message : "资料下载失败");\n    }\n  };\n\n  const deleteDocument = async (document: AssetReviewDocument) => {\n    try {\n      await assetReviewApi.deleteDocument(document.document_id);\n      if (selected) await loadDocuments(selected.project_id);\n      message.success("资料已删除");\n    } catch (error) {\n      message.error(error instanceof Error ? error.message : "资料删除失败");\n    }\n  };\n\n  const reviewFact = async (
+  const uploadDocument = async (file?: File) => {
+    if (!selected || !file) return;
+    setUploading(true);
+    try {
+      await assetReviewApi.uploadDocument(selected.project_id, file);
+      await loadDocuments(selected.project_id);
+      message.success("项目资料已上传");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "资料上传失败");
+    } finally {
+      setUploading(false);
+      if (uploadInput.current) uploadInput.current.value = "";
+    }
+  };
+
+  const parseDocument = async (document: AssetReviewDocument) => {
+    try {
+      await assetReviewApi.parseDocument(document.document_id);
+      if (selected) await loadDocuments(selected.project_id);
+      message.success("资料解析完成");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "资料解析失败");
+    }
+  };
+
+  const previewDocument = async (document: AssetReviewDocument) => {
+    try {
+      const result = await assetReviewApi.getDocumentText(document.document_id);
+      setPreviewBlocks(result.items);
+      setPreviewTitle(document.filename);
+      setPreviewOpen(true);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "资料预览失败");
+    }
+  };
+
+  const downloadDocument = async (document: AssetReviewDocument) => {
+    try {
+      const blob = await assetReviewApi.downloadDocument(document.document_id);
+      await saveBlobAsFile(blob, document.filename);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "资料下载失败");
+    }
+  };
+
+  const deleteDocument = async (document: AssetReviewDocument) => {
+    try {
+      await assetReviewApi.deleteDocument(document.document_id);
+      if (selected) await loadDocuments(selected.project_id);
+      message.success("资料已删除");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "资料删除失败");
+    }
+  };
+
+  const reviewFact = async (
     fact: AssetReviewFact,
     decision: "confirmed" | "rejected",
   ) => {
@@ -141,7 +220,7 @@ export default function AssetReviewPage() {
     }
   };
 
-  const columns: ColumnsType<AssetReviewFact> = [
+  const factColumns: ColumnsType<AssetReviewFact> = [
     { title: "字段编码", dataIndex: "field_code", width: 180 },
     { title: "评估对象", dataIndex: "subject_key", width: 150 },
     { title: "期间", dataIndex: "period_key", width: 130 },
@@ -162,7 +241,15 @@ export default function AssetReviewPage() {
       dataIndex: "status",
       width: 110,
       render: (status: AssetReviewFact["status"]) => (
-        <Tag color={status === "confirmed" ? "success" : status === "rejected" ? "error" : "default"}>
+        <Tag
+          color={
+            status === "confirmed"
+              ? "success"
+              : status === "rejected"
+                ? "error"
+                : "default"
+          }
+        >
           {status === "confirmed" ? "已确认" : status === "rejected" ? "已退回" : "待确认"}
         </Tag>
       ),
@@ -185,10 +272,71 @@ export default function AssetReviewPage() {
     },
   ];
 
+  const documentColumns: ColumnsType<AssetReviewDocument> = [
+    { title: "文件名", dataIndex: "filename" },
+    {
+      title: "大小",
+      dataIndex: "byte_size",
+      width: 100,
+      render: (value: number) =>
+        value < 1024 * 1024
+          ? `${(value / 1024).toFixed(1)} KB`
+          : `${(value / 1024 / 1024).toFixed(1)} MB`,
+    },
+    {
+      title: "解析状态",
+      dataIndex: "parse_status",
+      width: 110,
+      render: (status: AssetReviewDocument["parse_status"]) => (
+        <Tag color={status === "parsed" ? "success" : status === "failed" ? "error" : "default"}>
+          {status === "parsed" ? "已解析" : status === "failed" ? "解析失败" : "待解析"}
+        </Tag>
+      ),
+    },
+    {
+      title: "片段数",
+      dataIndex: "block_count",
+      width: 90,
+    },
+    {
+      title: "操作",
+      key: "actions",
+      width: 250,
+      render: (_, document) => (
+        <Space>
+          <Button size="small" onClick={() => void parseDocument(document)}>
+            解析
+          </Button>
+          <Button
+            size="small"
+            icon={<Eye size={13} />}
+            disabled={document.parse_status !== "parsed"}
+            onClick={() => void previewDocument(document)}
+          >
+            预览
+          </Button>
+          <Button
+            size="small"
+            icon={<Download size={13} />}
+            onClick={() => void downloadDocument(document)}
+          >
+            下载
+          </Button>
+          <Button
+            size="small"
+            danger
+            icon={<Trash2 size={13} />}
+            onClick={() => void deleteDocument(document)}
+          />
+        </Space>
+      ),
+    },
+  ];
+
   return (
     <PageShell
       title="资产评估"
-      subtitle="项目事实管理与专业确认工作台"
+      subtitle="项目管理、资料解析与项目事实专业确认"
       actions={
         <Space>
           <Button icon={<RefreshCw size={15} />} onClick={() => void loadProjects()}>
@@ -200,7 +348,14 @@ export default function AssetReviewPage() {
         </Space>
       }
     >
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(260px, 340px) minmax(0, 1fr)", gap: 16, height: "100%" }}>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "minmax(260px, 340px) minmax(0, 1fr)",
+          gap: 16,
+          minHeight: "100%",
+        }}
+      >
         <Card title="评估项目" loading={loading} bodyStyle={{ padding: 8 }}>
           {projects.length === 0 ? (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无评估项目" />
@@ -226,9 +381,15 @@ export default function AssetReviewPage() {
           )}
         </Card>
         <Card
-          title={selected ? selected.name : "项目事实"}
-          extra={selected ? <Button icon={<Plus size={14} />} onClick={() => setFactModalOpen(true)}>新增事实</Button> : null}
+          title={selected ? selected.name : "项目工作区"}
           style={{ minWidth: 0 }}
+          extra={
+            selected ? (
+              <Button icon={<Plus size={14} />} onClick={() => setFactModalOpen(true)}>
+                新增事实
+              </Button>
+            ) : null
+          }
         >
           {!selected ? (
             <Empty description="请先选择或创建一个评估项目" />
@@ -240,16 +401,26 @@ export default function AssetReviewPage() {
                 style={{ marginBottom: 16 }}
                 message="新建事实默认为待确认状态；只有经专业人员确认的事实才能进入报告生成数据。"
               />
+              <Typography.Title level={5}>项目事实</Typography.Title>
               <Table
                 rowKey="fact_version_id"
                 size="small"
-                columns={columns}
+                columns={factColumns}
                 dataSource={facts}
-                pagination={{ pageSize: 10 }}
+                pagination={{ pageSize: 8 }}
                 scroll={{ x: 900 }}
               />
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", margin: "24px 0 12px" }}>
-                <Typography.Title level={5} style={{ margin: 0 }}>项目资料</Typography.Title>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  margin: "24px 0 12px",
+                }}
+              >
+                <Typography.Title level={5} style={{ margin: 0 }}>
+                  项目资料
+                </Typography.Title>
                 <Space>
                   <input
                     ref={uploadInput}
@@ -258,7 +429,11 @@ export default function AssetReviewPage() {
                     style={{ display: "none" }}
                     onChange={(event) => void uploadDocument(event.target.files?.[0])}
                   />
-                  <Button icon={<FileUp size={14} />} loading={uploading} onClick={() => uploadInput.current?.click()}>
+                  <Button
+                    icon={<FileUp size={14} />}
+                    loading={uploading}
+                    onClick={() => uploadInput.current?.click()}
+                  >
                     上传资料
                   </Button>
                 </Space>
@@ -268,19 +443,7 @@ export default function AssetReviewPage() {
                 size="small"
                 pagination={false}
                 dataSource={documents}
-                columns={[
-                  { title: "文件名", dataIndex: "filename" },
-                  { title: "大小", dataIndex: "byte_size", width: 100, render: (value: number) => value < 1024 * 1024 ? `${(value / 1024).toFixed(1)} KB` : `${(value / 1024 / 1024).toFixed(1)} MB` },
-                  { title: "解析状态", dataIndex: "parse_status", width: 110, render: (status: AssetReviewDocument["parse_status"]) => <Tag color={status === "parsed" ? "success" : status === "failed" ? "error" : "default"}>{status === "parsed" ? "已解析" : status === "failed" ? "解析失败" : "待解析"}</Tag> },
-                  { title: "操作", key: "actions", width: 250, render: (_, document: AssetReviewDocument) => (
-                    <Space>
-                      <Button size="small" onClick={() => void parseDocument(document)}>解析</Button>
-                      <Button size="small" icon={<Eye size={13} />} disabled={document.parse_status !== "parsed"} onClick={() => void previewDocument(document)}>预览</Button>
-                      <Button size="small" icon={<Download size={13} />} onClick={() => void downloadDocument(document)}>下载</Button>
-                      <Button size="small" danger icon={<Trash2 size={13} />} onClick={() => void deleteDocument(document)} />
-                    </Space>
-                  ) },
-                ]}
+                columns={documentColumns}
                 scroll={{ x: 760 }}
               />
             </>
@@ -299,7 +462,11 @@ export default function AssetReviewPage() {
           <Form.Item name="name" label="项目名称" rules={[{ required: true, whitespace: true }]}>
             <Input maxLength={200} />
           </Form.Item>
-          <Form.Item name="project_type" label="项目类型编码" rules={[{ required: true, whitespace: true }]}>
+          <Form.Item
+            name="project_type"
+            label="项目类型编码"
+            rules={[{ required: true, whitespace: true }]}
+          >
             <Input maxLength={100} placeholder="例如 goodwill_impairment" />
           </Form.Item>
           <Form.Item name="valuation_subject" label="评估对象">
@@ -319,14 +486,39 @@ export default function AssetReviewPage() {
           <Form.Item name="field_code" label="字段编码" rules={[{ required: true, whitespace: true }]}>
             <Input maxLength={128} placeholder="使用机构确认的字段编码" />
           </Form.Item>
-          <Form.Item name="subject_key" label="对象标识"><Input maxLength={256} /></Form.Item>
-          <Form.Item name="period_key" label="期间"><Input maxLength={128} /></Form.Item>
+          <Form.Item name="subject_key" label="对象标识">
+            <Input maxLength={256} />
+          </Form.Item>
+          <Form.Item name="period_key" label="期间">
+            <Input maxLength={128} />
+          </Form.Item>
           <Form.Item name="value" label="事实值" rules={[{ required: true, whitespace: true }]}>
             <Input.TextArea rows={2} />
           </Form.Item>
-          <Form.Item name="unit" label="单位"><Input maxLength={64} /></Form.Item>
+          <Form.Item name="unit" label="单位">
+            <Input maxLength={64} />
+          </Form.Item>
         </Form>
       </Modal>
+      <Drawer
+        title={previewTitle}
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        width={720}
+      >
+        <Space direction="vertical" style={{ width: "100%" }} size={12}>
+          {previewBlocks.map((block, index) => (
+            <Card key={index} size="small" title={`片段 ${index + 1} · ${block.block_type}`}>
+              <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginBottom: 8 }}>
+                {block.text}
+              </Typography.Paragraph>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {JSON.stringify(block.locator)}
+              </Typography.Text>
+            </Card>
+          ))}
+        </Space>
+      </Drawer>
     </PageShell>
   );
 }
