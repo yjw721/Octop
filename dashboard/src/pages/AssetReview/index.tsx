@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 import {
   AuditOutlined,
-  FileSearchOutlined,
   FileOutlined,
+  FileSearchOutlined,
   FileTextOutlined,
   FolderOpenOutlined,
   SafetyCertificateOutlined,
@@ -178,7 +178,7 @@ export default function AssetReviewPage() {
 
   const documentColumns: ColumnsType<AssetReviewDocument> = [
     { title: "资料名称", dataIndex: "document_name", key: "document_name", render: (value: string) => <Text strong>{value}</Text> },
-    { title: "类型", dataIndex: "document_type", key: "document_type" },
+    { title: "类型", dataIndex: "document_type", key: "document_type", render: (value: string) => ({ source: "基础资料", legal: "权属法律资料", financial: "财务资料", asset_inventory: "资产清查资料", valuation_basis: "评估依据", working_paper: "工作底稿", report: "报告文件", other: "其他资料" } as Record<string, string>)[value] || value },
     { title: "大小", dataIndex: "file_size", key: "file_size", render: (value: number) => value < 1024 * 1024 ? (value / 1024).toFixed(1) + " KB" : (value / 1024 / 1024).toFixed(2) + " MB" },
     { title: "解析状态", dataIndex: "parse_status", key: "parse_status", render: (value: string) => <Tag color={value === "completed" ? "success" : value === "failed" ? "error" : value === "processing" ? "processing" : "default"}>{({ pending: "待解析", processing: "解析中", completed: "已完成", failed: "失败" } as Record<string, string>)[value] || value}</Tag> },
     { title: "提取字符", dataIndex: "extracted_char_count", key: "extracted_char_count", render: (value?: number) => value ? value.toLocaleString() : "—" },
@@ -189,7 +189,7 @@ export default function AssetReviewPage() {
       render: (_, record) => (
         <Space>
           <Button size="small" loading={documentBusy === record.document_id} disabled={documentBusy !== null} onClick={() => void parseDocument(record)}>解析</Button>
-          <Button size="small" disabled={documentBusy !== null} onClick={() => void parseDocument(record, true)}>OCR</Button>
+          {record.document_name.toLowerCase().endsWith(".pdf") && <Button size="small" disabled={documentBusy !== null} onClick={() => void parseDocument(record, true)}>OCR</Button>}
           <Button size="small" onClick={async () => {
             if (!documentProjectId) return;
             try {
