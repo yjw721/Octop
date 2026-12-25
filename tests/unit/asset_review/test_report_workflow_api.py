@@ -185,6 +185,12 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
     pool, server, repo, report, owner_id, reviewer_id, _ = _report_context(tmp_path)
     report_id = report["report_id"]
     try:
+        await submit_report_for_review(
+            report_id,
+            ReportSubmit(reviewer_user_id=reviewer_id),
+            server=server,
+            user=_user(owner_id),
+        )
         created = await create_report_issue(
             report_id,
             ReportIssueCreate(
@@ -194,18 +200,9 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
                 section_code="C1",
             ),
             server=server,
-            user=_user(owner_id),
+            user=_user(reviewer_id),
         )
         issue_id = created["issue"]["issue_id"]
-
-        with pytest.raises(HTTPException) as submit_error:
-            await submit_report_for_review(
-                report_id,
-                ReportSubmit(reviewer_user_id=reviewer_id),
-                server=server,
-                user=_user(owner_id),
-            )
-        assert submit_error.value.status_code == 409
 
         with pytest.raises(HTTPException) as response_error:
             await update_report_issue(
@@ -232,7 +229,7 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
                 issue_id,
                 ReportIssueUpdate(decision="resolve"),
                 server=server,
-                user=_user(owner_id),
+                user=_user(reviewer_id),
             )
         assert resolution_error.value.status_code == 409
 
@@ -243,7 +240,7 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
                 comment="复核材料后确认问题解决。",
             ),
             server=server,
-            user=_user(owner_id),
+            user=_user(reviewer_id),
         )
         assert resolved["issue"]["status"] == "resolved"
         assert len(repo.list_report_issue_events(issue_id)) == 3
