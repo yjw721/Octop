@@ -1,4 +1,9 @@
 -- Schema v35: configurable, versioned appraisal data dictionary and report-template bindings.
+ALTER TABLE ar_report_templates ADD COLUMN IF NOT EXISTS project_id TEXT REFERENCES ar_projects(project_id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_ar_templates_project_status
+    ON ar_report_templates(project_id, status, updated_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ar_templates_project_code
+    ON ar_report_templates(project_id, template_name);
 CREATE TABLE IF NOT EXISTS ar_data_dictionary_fields (
     id BIGSERIAL PRIMARY KEY,
     field_record_id TEXT NOT NULL UNIQUE,
