@@ -477,21 +477,14 @@ class AssetReviewRepo:
             params = (owner_user_id, package_id)
         packages = conn.execute(sql, params).fetchall()
         for package in packages:
-            rows = conn.execute(
-                "SELECT payload_json FROM asset_review_standard_items "
-                "WHERE package_id = ? AND sheet_name = '02_数据字典' AND review_state = 'confirmed'",
-                (package["package_id"],),
-            ).fetchall()
-            for row in rows:
-                payload = json.loads(row["payload_json"] or "{}")
-                code = (
-                    payload.get("标准字段编码（Field Code）")
-                    or payload.get("标准字段编码")
-                    or payload.get("字段编码")
-                    or payload.get("Field Code")
-                )
-                if str(code or "").strip() == field_code:
-                    return True
+            row = conn.execute(
+                "SELECT 1 FROM asset_review_standard_items "
+                "WHERE package_id = ? AND sheet_role = 'dictionary' "
+                "AND review_state = 'confirmed' AND canonical_field_code = ? LIMIT 1",
+                (package["package_id"], field_code),
+            ).fetchone()
+            if row is not None:
+                return True
         return False
 
     def map_report_template_variable(
@@ -710,13 +703,16 @@ class AssetReviewRepo:
             for item in items:
                 conn.execute(
                     "INSERT INTO asset_review_standard_items "
-                    "(item_id, package_id, sheet_name, row_number, item_key, payload_json, "
-                    "responsibility_json, source_status, review_state, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+                    "(item_id, package_id, sheet_name, sheet_role, canonical_field_code, "
+                    "row_number, item_key, payload_json, responsibility_json, source_status, "
+                    "review_state, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
                     (
                         new_ulid(),
                         package_id,
                         item["sheet_name"],
+                        item.get("sheet_role") or "",
+                        item.get("canonical_field_code") or "",
                         item["row_number"],
                         item["item_key"],
                         json.dumps(item["payload"], ensure_ascii=False),
@@ -780,7 +776,7 @@ class AssetReviewRepo:
             "WHERE i.package_id = p.package_id AND i.review_state = 'confirmed') "
             "AS confirmed_count, "
             "(SELECT COUNT(*) FROM asset_review_standard_items i "
-            "WHERE i.package_id = p.package_id AND i.sheet_name = '02_数据字典' "
+            "WHERE i.package_id = p.package_id AND i.sheet_role = 'dictionary' "
             "AND i.review_state = 'confirmed') AS confirmed_dictionary_count, "
             "(SELECT COUNT(*) FROM asset_review_standard_items i "
             "WHERE i.package_id = p.package_id AND i.review_state = 'pending') "
@@ -811,7 +807,7 @@ class AssetReviewRepo:
                 "WHERE i.package_id = p.package_id AND i.review_state = 'confirmed') "
                 "AS confirmed_count, "
                 "(SELECT COUNT(*) FROM asset_review_standard_items i "
-                "WHERE i.package_id = p.package_id AND i.sheet_name = '02_数据字典' "
+                "WHERE i.package_id = p.package_id AND i.sheet_role = 'dictionary' "
                 "AND i.review_state = 'confirmed') AS confirmed_dictionary_count, "
                 "(SELECT COUNT(*) FROM asset_review_standard_items i "
                 "WHERE i.package_id = p.package_id AND i.review_state = 'pending') "
@@ -826,13 +822,21 @@ class AssetReviewRepo:
         return result
 
     def list_standard_package_items(
-        self, package_id: str, *, sheet_name: str | None = None, limit: int = 5000
+        self,
+        package_id: str,
+        *,
+        sheet_name: str | None = None,
+        sheet_role: str | None = None,
+        limit: int = 5000,
     ) -> list[dict[str, Any]]:
         sql = "SELECT * FROM asset_review_standard_items WHERE package_id = ?"
         params: list[Any] = [package_id]
         if sheet_name:
             sql += " AND sheet_name = ?"
             params.append(sheet_name)
+        if sheet_role:
+            sql += " AND sheet_role = ?"
+            params.append(sheet_role)
         sql += " ORDER BY sheet_name, row_number LIMIT ?"
         params.append(max(1, min(limit, 10000)))
         with self._db.connect() as conn:
@@ -924,30 +928,16 @@ class AssetReviewRepo:
             if package["status"] != "draft":
                 raise ValueError("only draft standard packages can be activated")
             dictionary_rows = conn.execute(
-                "SELECT item_key, payload_json FROM asset_review_standard_items "
-                "WHERE package_id = ? AND sheet_name = '02_数据字典' "
+                "SELECT canonical_field_code FROM asset_review_standard_items "
+                "WHERE package_id = ? AND sheet_role = 'dictionary' "
                 "AND review_state = 'confirmed' ORDER BY row_number",
                 (package_id,),
             ).fetchall()
             if not dictionary_rows:
                 raise ValueError("at least one dictionary field must be professionally confirmed")
             seen_field_codes: set[str] = set()
-            field_code_columns = (
-                "标准字段编码（Field Code）",
-                "标准字段编码",
-                "字段编码",
-                "Field Code",
-            )
             for row in dictionary_rows:
-                payload = json.loads(row["payload_json"] or "{}")
-                field_code = next(
-                    (
-                        str(payload.get(column) or "").strip()
-                        for column in field_code_columns
-                        if str(payload.get(column) or "").strip()
-                    ),
-                    "",
-                )
+                field_code = str(row["canonical_field_code"] or "").strip()
                 if not field_code:
                     raise ValueError(
                         "every confirmed dictionary row must have a canonical field code"
