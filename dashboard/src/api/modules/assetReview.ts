@@ -27,6 +27,41 @@ export interface AssetReviewFact {
   review_comment?: string | null;
 }
 
+export interface AssetReviewTemplateVariable {
+  variable_id: string;
+  template_id: string;
+  variable_name: string;
+  occurrence_count: number;
+  locations: Array<Record<string, unknown>>;
+  mapping_status: "pending" | "mapped" | "ignored";
+  field_code?: string | null;
+  mapping_comment: string;
+}
+
+export interface AssetReviewReportTemplate {
+  template_id: string;
+  project_id: string;
+  source_document_id: string;
+  template_code: string;
+  name: string;
+  business_type: string;
+  report_type: string;
+  version: number;
+  source_sha256: string;
+  status: "draft" | "published" | "retired";
+  structure: {
+    headings?: Array<{ text: string; style?: string; locator?: Record<string, unknown> }>;
+    table_count?: number;
+    paragraph_count?: number;
+    section_count?: number;
+  };
+  variable_count: number;
+  pending_count: number;
+  variables?: AssetReviewTemplateVariable[];
+  created_at: number;
+  published_at?: number | null;
+}
+
 export const assetReviewApi = {
   listProjects: () =>
     request<{ items: AssetReviewProject[] }>("/asset-review/projects"),
@@ -119,6 +154,42 @@ export const assetReviewApi = {
       `/asset-review/standards/packages/${encodeURIComponent(packageId)}/activate`,
       { method: "POST" },
     ),
+  listReportTemplates: (projectId: string) =>
+    request<{ items: AssetReviewReportTemplate[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/templates`,
+    ),
+  registerReportTemplate: (projectId: string, body: {
+    source_document_id: string;
+    template_code: string;
+    name: string;
+    business_type: string;
+    report_type: string;
+  }) =>
+    request<{ template: AssetReviewReportTemplate }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/templates`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  getReportTemplate: (templateId: string) =>
+    request<{
+      template: AssetReviewReportTemplate;
+      mapping_suggestions: Record<string, string[]>;
+    }>(`/asset-review/templates/${encodeURIComponent(templateId)}`),
+  mapReportTemplateVariable: (
+    templateId: string,
+    variableName: string,
+    body: { mapping_status: "mapped" | "ignored"; field_code?: string; comment: string },
+  ) =>
+    request<{ variable: AssetReviewTemplateVariable }>(
+      `/asset-review/templates/${encodeURIComponent(templateId)}/variables/${encodeURIComponent(variableName)}/mapping`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  publishReportTemplate: (templateId: string) =>
+    request<{ template: AssetReviewReportTemplate }>(
+      `/asset-review/templates/${encodeURIComponent(templateId)}/publish`,
+      { method: "POST" },
+    ),
+  downloadReportTemplate: (templateId: string) =>
+    requestBlob(`/asset-review/templates/${encodeURIComponent(templateId)}/source`),
   reviewFact: (
     factVersionId: string,
     decision: "confirmed" | "rejected",
