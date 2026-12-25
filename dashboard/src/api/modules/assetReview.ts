@@ -122,6 +122,11 @@ export interface AssetReviewReportTemplate {
     structure?: { sections?: Array<{ section_code: string; title: string }> };
     placeholders?: Array<{ placeholder_key: string; occurrence_count: number }>;
     missing_dictionary_fields?: Array<{ placeholder_key: string; suggested_field_code: string }>;
+    chapter_mappings?: Array<{
+      chapter_code: string; chapter_name: string; chapter_attribute?: string;
+      required_field_codes?: string[]; evidence_source?: string; generation_mode?: string;
+    }>;
+    chapter_mapping_status?: string;
   };
   field_mapping: {
     mappings?: Array<{ placeholder_key: string; field_code: string; mapping_status: string; confirmation_status: string }>;
@@ -190,5 +195,14 @@ export const assetReviewTemplateApi = {
       "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/templates/" +
       encodeURIComponent(templateId) + "/mappings/" + encodeURIComponent(placeholderKey),
       { method: "PATCH", body: JSON.stringify(body) },
+    ),
+  updateChapters: (projectId: string, templateId: string, chapterMappings: Array<{
+    chapter_code: string; chapter_name: string; chapter_attribute?: string;
+    required_field_codes: string[]; evidence_source?: string; generation_mode?: string;
+  }>) =>
+    request<{ template_id: string; chapter_mappings: Array<{ chapter_code: string; chapter_name: string }>; chapter_mapping_status: string }>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/templates/" +
+      encodeURIComponent(templateId) + "/chapters",
+      { method: "PUT", body: JSON.stringify({ chapter_mappings: chapterMappings }) },
     ),
 };
