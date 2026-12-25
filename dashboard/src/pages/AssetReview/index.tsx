@@ -80,6 +80,7 @@ export default function AssetReviewPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [form] = Form.useForm<AssetReviewProjectWrite>();
   const [documentProjectId, setDocumentProjectId] = useState<string>();
+  const [documentType, setDocumentType] = useState("source");
   const [documents, setDocuments] = useState<AssetReviewDocument[]>([]);
   const [documentsLoading, setDocumentsLoading] = useState(false);
   const [documentBusy, setDocumentBusy] = useState<string | null>(null);
@@ -137,7 +138,7 @@ export default function AssetReviewPage() {
     if (!file || !documentProjectId) return;
     setDocumentBusy("upload");
     try {
-      await assetReviewDocumentApi.upload(documentProjectId, file);
+      await assetReviewDocumentApi.upload(documentProjectId, file, documentType);
       message.success("资料上传成功");
       setDocuments(await assetReviewDocumentApi.list(documentProjectId));
     } catch (error) {
@@ -313,6 +314,21 @@ export default function AssetReviewPage() {
                   value={documentProjectId}
                   onChange={setDocumentProjectId}
                   options={projects.map((project) => ({ value: project.project_id, label: (project.project_code ? project.project_code + " · " : "") + project.name }))}
+                />
+                <Select
+                  value={documentType}
+                  onChange={setDocumentType}
+                  style={{ width: 150 }}
+                  options={[
+                    { value: "source", label: "基础资料" },
+                    { value: "legal", label: "权属法律资料" },
+                    { value: "financial", label: "财务资料" },
+                    { value: "asset_inventory", label: "资产清查资料" },
+                    { value: "valuation_basis", label: "评估依据" },
+                    { value: "working_paper", label: "工作底稿" },
+                    { value: "report", label: "报告文件" },
+                    { value: "other", label: "其他资料" },
+                  ]}
                 />
                 <label>
                   <input
