@@ -532,7 +532,11 @@ async def import_standard_workbook(
     filename = Path(unquote(filename_header).replace(chr(92), "/")).name
     _validate_standard_workbook(filename, content)
     try:
-        parsed = parse_standard_workbook(content, filename)
+        parsed = parse_standard_workbook(
+            content,
+            filename,
+            profile=getattr(config, "asset_review_workbook", None),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
