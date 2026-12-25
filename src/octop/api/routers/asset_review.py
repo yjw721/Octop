@@ -37,7 +37,10 @@ from octop.infra.asset_review.report_pipeline import (
     render_docx_template,
     unresolved_docx_variables,
 )
-from octop.infra.asset_review.standard_workbook import parse_standard_workbook
+from octop.infra.asset_review.standard_workbook import (
+    WorkbookImportProfile,
+    parse_standard_workbook,
+)
 from octop.infra.asset_review.storage import (
     allocate_document_id,
     delete_document_files,
@@ -526,7 +529,17 @@ async def import_standard_workbook(
         if isinstance(configured_limit, int) and configured_limit > 0
         else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
     )
-    content = await _read_request_capped(request, min(max_bytes, 20 * 1024 * 1024))
+    try:
+        import_profile = WorkbookImportProfile.from_mapping(
+            getattr(config, "asset_review_workbook", None)
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=500, detail="institution workbook import profile is invalid"
+        ) from exc
+    content = await _read_request_capped(
+        request, min(max_bytes, import_profile.max_workbook_bytes)
+    )
     if not content:
         raise HTTPException(status_code=400, detail="uploaded workbook is empty")
     filename = Path(unquote(filename_header).replace(chr(92), "/")).name
@@ -535,7 +548,7 @@ async def import_standard_workbook(
         parsed = parse_standard_workbook(
             content,
             filename,
-            profile=getattr(config, "asset_review_workbook", None),
+            profile=import_profile,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
