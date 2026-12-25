@@ -1,0 +1,54 @@
+name: Asset Review one-time formatter
+
+on:
+  pull_request:
+    types: [synchronize]
+    branches: [main]
+    paths:
+      - "src/octop/api/routers/asset_review.py"
+      - "src/octop/infra/db/repos/asset_review.py"
+      - "src/octop/infra/asset_review/report_pipeline.py"
+      - "src/octop/infra/asset_review/standard_workbook.py"
+      - "tests/unit/asset_review/test_standard_package_repository.py"
+      - "tests/unit/asset_review/test_standard_workbook.py"
+      - ".github/workflows/asset-review-format.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    if: github.event.pull_request.number == 1
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: asset-review/v1.0.3
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - name: Format Asset Review files
+        run: |
+          uv run ruff format \
+            src/octop/api/routers/asset_review.py \
+            src/octop/infra/db/repos/asset_review.py \
+            src/octop/infra/asset_review/report_pipeline.py \
+            src/octop/infra/asset_review/standard_workbook.py \
+            tests/unit/asset_review/test_standard_package_repository.py \
+            tests/unit/asset_review/test_standard_workbook.py
+      - name: Commit formatting changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git add \
+              src/octop/api/routers/asset_review.py \
+              src/octop/infra/db/repos/asset_review.py \
+              src/octop/infra/asset_review/report_pipeline.py \
+              src/octop/infra/asset_review/standard_workbook.py \
+              tests/unit/asset_review/test_standard_package_repository.py \
+              tests/unit/asset_review/test_standard_workbook.py
+            git commit -m "style(asset-review): apply Ruff formatting"
+            git push origin HEAD:asset-review/v1.0.3
+          fi
