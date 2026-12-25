@@ -1,0 +1,201 @@
+"""Project-scoped, versioned appraisal report-template repository."""
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+from octop.infra.asset_review.document_storage import LocalDocumentStorage
+from octop.infra.asset_review.documents import AssetReviewDocumentRepository
+from octop.infra.asset_review.template_engine import (
+    WorkbookImportProfile,
+    build_template_import,
+)
+from octop.infra.db.pool import DatabasePool
+from octop.infra.utils.ulid import new_ulid
+
+
+class AssetReviewTemplateRepository:
+    def __init__(self, db: DatabasePool, storage: LocalDocumentStorage | None = None) -> None:
+        self._db = db
+        self._storage = storage or LocalDocumentStorage()
+        self._documents = AssetReviewDocumentRepository(db)
+
+    def import_from_documents(
+        self,
+        *,
+        project_id: str,
+        user_id: int,
+        template_document_id: str,
+        dictionary_document_id: str,
+        template_name: str,
+        template_code: str,
+        business_type: str,
+        profile: WorkbookImportProfile | None = None,
+    ) -> dict[str, Any]:
+        self._documents.require_write_access(project_id, user_id)
+        template_doc = self._documents.get_for_user(project_id, template_document_id, user_id)
+        dictionary_doc = self._documents.get_for_user(project_id, dictionary_document_id, user_id)
+        if template_doc is None or dictionary_doc is None:
+            raise LookupError("template or field dictionary document was not found in this project")
+        if not str(template_doc["document_name"]).lower().endswith(".docx"):
+            raise ValueError("report template source must be a DOCX document")
+        if not str(dictionary_doc["document_name"]).lower().endswith(".xlsx"):
+            raise ValueError("field dictionary source must be an XLSX workbook")
+
+        manifest = build_template_import(
+            docx_bytes=self._storage.get(str(template_doc["storage_key"])),
+            dictionary_xlsx_bytes=self._storage.get(str(dictionary_doc["storage_key"])),
+            template_name=template_name,
+            template_code=template_code,
+            business_type=business_type,
+            template_document_id=template_document_id,
+            dictionary_document_id=dictionary_document_id,
+            profile=profile,
+        )
+        now = int(time.time())
+        template_id = new_ulid()
+        version_id = new_ulid()
+        fields = manifest["field_definitions"]
+        mappings = manifest["field_mappings"]
+        structure = {
+            "template_code": template_code,
+            "business_type": business_type,
+            "source_document_id": template_document_id,
+            "dictionary_document_id": dictionary_document_id,
+            "source_format": manifest["source_format"],
+            "structure": manifest["structure"],
+            "placeholders": manifest["placeholders"],
+            "missing_dictionary_fields": manifest["missing_dictionary_fields"],
+            "import_profile": manifest["import_profile"],
+        }
+        field_mapping = {
+            "mappings": mappings,
+            "mapping_count": len(mappings),
+            "mapped_count": sum(item["mapping_status"] == "mapped" for item in mappings),
+            "unmapped_count": sum(item["mapping_status"] != "mapped" for item in mappings),
+        }
+        with self._db.transaction() as conn:
+            conn.execute(
+                """INSERT INTO ar_report_templates
+                   (template_id, project_id, template_name, asset_category, description,
+                    status, created_by_user_id, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)""",
+                (template_id, project_id, template_name, business_type,
+                 f"Imported from {template_doc['document_name']}", user_id, now, now),
+            )
+            conn.execute(
+                """INSERT INTO ar_report_template_versions
+                   (template_version_id, template_id, version_no, structure_json,
+                    field_mapping_json, validation_rules_json, change_log,
+                    created_by_user_id, created_at)
+                   VALUES (?, ?, 1, ?, ?, '[]', ?, ?, ?)""",
+                (version_id, template_id, json.dumps(structure, ensure_ascii=False),
+                 json.dumps(field_mapping, ensure_ascii=False),
+                 "Imported from institution DOCX template and XLSX field dictionary",
+                 user_id, now),
+            )
+            for field in fields:
+                latest = conn.execute(
+                    "SELECT MAX(version_no) AS version_no FROM ar_data_dictionary_fields WHERE field_code = ?",
+                    (field["field_code"],),
+                ).fetchone()
+                version_no = int(latest["version_no"] or 0) + 1
+                conn.execute(
+                    """INSERT INTO ar_data_dictionary_fields
+                       (field_record_id, field_code, version_no, field_name, system_name,
+                        business_definition, data_domain, data_type, unit, currency,
+                        precision_scale, nullable, normalization_json, sensitivity_level,
+                        applicable_business_types_json, source_priority, related_rule_ids_json,
+                        confirmation_status, source_document_id, source_sheet, source_row,
+                        created_by_user_id, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (new_ulid(), field["field_code"], version_no, field["field_name"],
+                     field.get("system_name"), field.get("business_definition"),
+                     field.get("data_domain"), field.get("data_type") or "Text",
+                     field.get("unit"), field.get("currency"), field.get("precision_scale"),
+                     bool(field.get("nullable")), json.dumps(field.get("normalization") or {}, ensure_ascii=False),
+                     field.get("sensitivity_level"),
+                     json.dumps(field.get("applicable_business_types") or [], ensure_ascii=False),
+                     field.get("source_priority"),
+                     json.dumps(field.get("related_rule_ids") or [], ensure_ascii=False),
+                     field.get("confirmation_status") or "pending", dictionary_document_id,
+                     field.get("source_sheet"), field.get("source_row"), user_id, now),
+                )
+            for mapping in mappings:
+                conn.execute(
+                    """INSERT INTO ar_template_field_mappings
+                       (mapping_record_id, template_version_id, field_code, placeholder_key,
+                        source_document_id, source_location_json, extraction_strategy,
+                        transform_json, required, human_review_required, confirmation_status,
+                        created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)""",
+                    (new_ulid(), version_id, mapping["field_code"], mapping["placeholder_key"],
+                     template_document_id,
+                     json.dumps(mapping["source_location"], ensure_ascii=False),
+                     mapping["extraction_strategy"], bool(mapping["required"]),
+                     bool(mapping["human_review_required"]), mapping["confirmation_status"], now),
+                )
+            conn.execute(
+                """INSERT INTO ar_audit_logs
+                   (event_id, project_id, actor_user_id, action, target_type, target_id,
+                    details_json, created_at)
+                   VALUES (?, ?, ?, 'template.imported', 'report_template', ?, ?, ?)""",
+                (new_ulid(), project_id, user_id, template_id,
+                 json.dumps({
+                     "template_code": template_code, "field_count": len(fields),
+                     "placeholder_count": len(mappings),
+                     "unmapped_count": field_mapping["unmapped_count"],
+                 }, ensure_ascii=False), now),
+            )
+        return self.get_for_user(project_id, template_id, user_id) or {}
+
+    def list_for_user(self, project_id: str, user_id: int) -> list[dict[str, Any]] | None:
+        if self._documents.get_for_user(project_id, "__membership_probe__", user_id) is None:
+            role = self._documents._member(project_id, user_id)
+            if role is None:
+                return None
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                """SELECT t.template_id, t.project_id, t.template_name, t.asset_category,
+                          t.description, t.status, t.created_at, t.updated_at,
+                          v.template_version_id, v.version_no, v.structure_json,
+                          v.field_mapping_json
+                   FROM ar_report_templates t
+                   LEFT JOIN ar_report_template_versions v ON v.template_id = t.template_id
+                     AND v.version_no = (SELECT MAX(v2.version_no)
+                                         FROM ar_report_template_versions v2
+                                         WHERE v2.template_id = t.template_id)
+                   WHERE t.project_id = ?
+                   ORDER BY t.updated_at DESC, t.id DESC""",
+                (project_id,),
+            ).fetchall()
+        return [self._decode(row) for row in rows]
+
+    def get_for_user(self, project_id: str, template_id: str, user_id: int) -> dict[str, Any] | None:
+        role = self._documents._member(project_id, user_id)
+        if role is None:
+            return None
+        with self._db.connect() as conn:
+            row = conn.execute(
+                """SELECT t.template_id, t.project_id, t.template_name, t.asset_category,
+                          t.description, t.status, t.created_at, t.updated_at,
+                          v.template_version_id, v.version_no, v.structure_json,
+                          v.field_mapping_json
+                   FROM ar_report_templates t
+                   LEFT JOIN ar_report_template_versions v ON v.template_id = t.template_id
+                     AND v.version_no = (SELECT MAX(v2.version_no)
+                                         FROM ar_report_template_versions v2
+                                         WHERE v2.template_id = t.template_id)
+                   WHERE t.project_id = ? AND t.template_id = ?""",
+                (project_id, template_id),
+            ).fetchone()
+        return self._decode(row) if row else None
+
+    @staticmethod
+    def _decode(row: Any) -> dict[str, Any]:
+        result = {key: row[key] for key in row.keys()}
+        for key in ("structure_json", "field_mapping_json"):
+            raw = result.pop(key, None)
+            result[key.removesuffix("_json")] = json.loads(raw or "{}")
+        return result
