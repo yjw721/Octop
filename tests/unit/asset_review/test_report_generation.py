@@ -83,6 +83,7 @@ def test_chapter_config_is_scoped_to_exact_template_and_business_type() -> None:
     assert sections[0]["available_field_codes"] == ["VALUATION_DATE"]
     assert sections[0]["missing_field_codes"] == ["REPORT_DATE"]
 
+
 def test_chapter_context_rejects_duplicate_section_codes() -> None:
     template = {
         "template_code": "GOODWILL-01",
