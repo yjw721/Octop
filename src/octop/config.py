@@ -172,6 +172,8 @@ class OctopConfig:
     # External origin when a TLS-terminating proxy omits X-Forwarded-Proto.
     # Empty means "use the request". No path, query, or fragment.
     public_base_url: str = ""
+    # Institution-specific workbook conventions; interpreted by the asset-review importer.
+    asset_review_workbook: dict[str, Any] = field(default_factory=dict)
 
     @property
     def max_upload_bytes(self) -> int:
@@ -186,6 +188,15 @@ def _defaults_for_file() -> dict[str, Any]:
     db.pop("url", None)
     data["database"] = db
     return data
+
+
+def _parse_asset_review_workbook_section(raw: object) -> dict[str, Any]:
+    """Validate the extensible asset-review workbook profile container."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("config.asset_review_workbook must be an object")
+    return dict(raw)
 
 
 def _parse_tls_section(raw: object) -> TlsConfig:
@@ -865,4 +876,7 @@ def load_config(path: Path) -> OctopConfig:
             ),
         ),
         public_base_url=public_base_url,
+        asset_review_workbook=_parse_asset_review_workbook_section(
+            raw.get("asset_review_workbook")
+        ),
     )
