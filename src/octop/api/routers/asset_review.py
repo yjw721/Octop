@@ -77,8 +77,8 @@ async def _read_request_capped(request: Request, max_bytes: int) -> bytes:
         try:
             if int(declared_size) > max_bytes:
                 raise HTTPException(status_code=413, detail="uploaded file exceeds size limit")
-        except ValueError:
-            raise HTTPException(status_code=400, detail="invalid content length")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid content length") from exc
     chunks: list[bytes] = []
     total = 0
     async for chunk in request.stream():
