@@ -50,7 +50,6 @@ def test_non_json_model_output_is_retained_as_unverified_draft() -> None:
     assert result["warnings"]
 
 
-
 def test_chapter_response_rejects_field_code_mismatch_and_duplicate_citations() -> None:
     result = parse_chapter_response(
         '{"content_markdown":"测试正文","citations":['
@@ -60,9 +59,7 @@ def test_chapter_response_rejects_field_code_mismatch_and_duplicate_citations() 
         allowed_fact_ids={"FACT-V1"},
         allowed_fact_fields={"FACT-V1": "SUBJECT_NAME"},
     )
-    assert result["citations"] == [
-        {"fact_version_id": "FACT-V1", "field_code": "SUBJECT_NAME"}
-    ]
+    assert result["citations"] == [{"fact_version_id": "FACT-V1", "field_code": "SUBJECT_NAME"}]
     assert any("无法验证" in warning for warning in result["warnings"])
 
 
@@ -128,8 +125,16 @@ def test_nested_prompt_profile_json_is_supported() -> None:
 
 def test_chapter_prompt_uses_profile_without_replacing_mandatory_guardrails() -> None:
     prompt = build_chapter_prompt(
-        report={"template_code": "GW-01", "template_version": "2", "business_type": "goodwill_impairment"},
-        section={"section_code": "C1", "section_name": "资产组识别", "required_field_codes": ["CGU_NAME"]},
+        report={
+            "template_code": "GW-01",
+            "template_version": "2",
+            "business_type": "goodwill_impairment",
+        },
+        section={
+            "section_code": "C1",
+            "section_name": "资产组识别",
+            "required_field_codes": ["CGU_NAME"],
+        },
         facts=[{"fact_version_id": "F-1", "field_code": "CGU_NAME", "value": "测试资产组"}],
         guidance={
             "提示词配置编码": "GW-CGU",

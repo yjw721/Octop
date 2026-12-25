@@ -470,7 +470,9 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
     )
     assert accepted is not None and accepted["status"] == "accepted"
     assert repo.get_report(report["report_id"])["sections"][0]["status"] == "reviewed"
-    assert [event["event_type"] for event in repo.list_chapter_draft_events(revised["draft_id"])] == [
+    assert [
+        event["event_type"] for event in repo.list_chapter_draft_events(revised["draft_id"])
+    ] == [
         "revised",
         "accepted",
     ]

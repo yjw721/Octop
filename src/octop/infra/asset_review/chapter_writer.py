@@ -26,9 +26,17 @@ def _as_text_list(value: Any) -> list[str]:
     if value is None:
         return []
     if isinstance(value, str):
-        return [part.strip() for part in value.replace("；", "\n").replace(";", "\n").splitlines() if part.strip()]
+        return [
+            part.strip()
+            for part in value.replace("；", "\n").replace(";", "\n").splitlines()
+            if part.strip()
+        ]
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        return [str(item).strip() for item in value if isinstance(item, (str, int, float)) and str(item).strip()]
+        return [
+            str(item).strip()
+            for item in value
+            if isinstance(item, (str, int, float)) and str(item).strip()
+        ]
     return []
 
 
@@ -51,7 +59,9 @@ def resolve_prompt_profile(guidance: Mapping[str, Any] | None) -> dict[str, Any]
     for key, aliases in _PROFILE_ALIASES.items():
         value = nested.get(key)
         if value is None:
-            value = next((source.get(alias) for alias in aliases if source.get(alias) is not None), None)
+            value = next(
+                (source.get(alias) for alias in aliases if source.get(alias) is not None), None
+            )
         if key in {"required_elements", "forbidden_content", "quality_checks"}:
             profile[key] = _as_text_list(value)
         elif value is not None and isinstance(value, (str, int, float)):
@@ -64,7 +74,9 @@ def resolve_prompt_profile(guidance: Mapping[str, Any] | None) -> dict[str, Any]
             "configuration": profile,
         }
         digest = hashlib.sha256(
-            json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+                "utf-8"
+            )
         ).hexdigest()[:12]
         profile["resolved_version"] = str(profile.get("profile_version") or digest)
     return profile
@@ -109,7 +121,14 @@ def build_chapter_prompt(
     payload = {
         "report": {
             k: report.get(k)
-            for k in ("template_code", "template_name", "template_version", "business_type", "subject_key", "period_key")
+            for k in (
+                "template_code",
+                "template_name",
+                "template_version",
+                "business_type",
+                "subject_key",
+                "period_key",
+            )
         },
         "chapter": {
             "section_code": section.get("section_code"),
@@ -193,7 +212,9 @@ def parse_chapter_response(
             invalid += 1
             continue
         seen.add(fact_id)
-        citations.append({"fact_version_id": fact_id, "field_code": field_code or expected_field or ""})
+        citations.append(
+            {"fact_version_id": fact_id, "field_code": field_code or expected_field or ""}
+        )
     if invalid:
         warnings.append(f"模型返回了{invalid}条无法验证或重复的事实引用，已剔除。")
     if allowed_fact_ids and not citations:
@@ -202,7 +223,11 @@ def parse_chapter_response(
     def _string_items(value: Any) -> list[str]:
         if not isinstance(value, list):
             return []
-        return [str(item).strip() for item in value if isinstance(item, (str, int, float)) and str(item).strip()]
+        return [
+            str(item).strip()
+            for item in value
+            if isinstance(item, (str, int, float)) and str(item).strip()
+        ]
 
     return {
         "content_markdown": body.strip(),

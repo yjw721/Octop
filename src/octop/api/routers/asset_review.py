@@ -1264,9 +1264,11 @@ async def review_chapter_draft(
     _project_or_404(repo, str(report["project_id"]), user)
     if report.get("status") != "draft":
         raise HTTPException(status_code=409, detail="only draft reports can be reviewed")
-    if body.decision == "accepted" and (
-        draft.get("missing_data") or draft.get("warnings")
-    ) and not body.comment.strip():
+    if (
+        body.decision == "accepted"
+        and (draft.get("missing_data") or draft.get("warnings"))
+        and not body.comment.strip()
+    ):
         raise HTTPException(
             status_code=422,
             detail="accepting a chapter with missing data or warnings requires a review comment",
