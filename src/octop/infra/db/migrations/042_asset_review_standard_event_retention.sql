@@ -18,6 +18,6 @@ FROM asset_review_standard_events;
 DROP TABLE asset_review_standard_events;
 ALTER TABLE asset_review_standard_events_retained RENAME TO asset_review_standard_events;
 CREATE INDEX idx_asset_review_standard_events_item
-  ON asset_review_standard_events(item_id, id DESC);
+  ON asset_review_standard_events(item_id, created_at, id);
 
 UPDATE _schema_version SET version = 42;
