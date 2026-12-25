@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from octop.infra.asset_review.report_pipeline import (
     assemble_report_context, build_render_values, detect_fact_conflicts,
     extract_source_blocks, propose_field_matches, render_docx_template,
+    unresolved_docx_variables,
 )
 
 from octop.api.deps import current_user, get_server, require_permission
@@ -202,8 +203,9 @@ async def render_project_docx(
         if len(template) > 10 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="template exceeds 10 MiB limit")
         values = build_render_values(facts)
+        unresolved = unresolved_docx_variables(template, body.variable_mapping, values)
         rendered = render_docx_template(template, values, body.variable_mapping)
         return {"content_base64": base64.b64encode(rendered).decode("ascii"),
-                "rendered_field_count": len(values), "unresolved_variables": []}
+                "rendered_field_count": len(values), "unresolved_variables": unresolved}
     except (binascii.Error, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
