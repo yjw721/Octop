@@ -51,6 +51,8 @@ export const assetReviewApi = {
       period_key: string;
       value: unknown;
       unit: string;
+      source_document_id?: string;
+      source_locator?: Record<string, unknown>;
     },
   ) =>
     request<{ fact: AssetReviewFact }>(

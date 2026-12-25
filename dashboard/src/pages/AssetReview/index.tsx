@@ -9,6 +9,7 @@ import {
   Input,
   Modal,
   Space,
+  Select,
   Table,
   Tag,
   Typography,
@@ -38,7 +39,19 @@ type FactForm = {
   period_key?: string;
   value: string;
   unit?: string;
+  source_document_id?: string;
+  source_locator_json?: string;
 };
+
+
+function parseSourceLocator(raw?: string): Record<string, unknown> {
+  if (!raw?.trim()) return {};
+  const value: unknown = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("来源定位必须是 JSON 对象");
+  }
+  return value as Record<string, unknown>;
+}
 
 export default function AssetReviewPage() {
   const [projects, setProjects] = useState<AssetReviewProject[]>([]);
@@ -136,6 +149,8 @@ export default function AssetReviewPage() {
         period_key: values.period_key?.trim() ?? "",
         value: values.value,
         unit: values.unit?.trim() ?? "",
+        source_document_id: values.source_document_id || undefined,
+        source_locator: parseSourceLocator(values.source_locator_json),
       });
       setFactModalOpen(false);
       factForm.resetFields();
@@ -497,6 +512,24 @@ export default function AssetReviewPage() {
           </Form.Item>
           <Form.Item name="unit" label="单位">
             <Input maxLength={64} />
+          </Form.Item>
+          <Form.Item name="source_document_id" label="来源资料">
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="选择本项目已上传资料（可选）"
+              options={documents.map((document) => ({
+                value: document.document_id,
+                label: document.filename,
+              }))}
+            />
+          </Form.Item>
+          <Form.Item name="source_locator_json" label="来源位置（JSON，可选）">
+            <Input.TextArea
+              rows={2}
+              placeholder='例如 {"sheet":"资产组明细","row":8} 或 {"page":3}'
+            />
           </Form.Item>
         </Form>
       </Modal>
