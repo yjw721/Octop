@@ -468,6 +468,12 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
     retired_first = repo.get_report_template(first["template_id"])
     assert retired_first is not None
     assert retired_first["status"] == "retired"
+    first_events = repo.list_report_template_events(first["template_id"])
+    second_events = repo.list_report_template_events(second["template_id"])
+    assert any(event["event_type"] == "variable_mapping_reviewed" for event in first_events)
+    assert [event["event_type"] for event in second_events] == ["published", "created"]
+    assert all(isinstance(event["payload"], dict) for event in first_events + second_events)
+
     report = repo.create_report_draft(
         report_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
         project_id=project["project_id"],
