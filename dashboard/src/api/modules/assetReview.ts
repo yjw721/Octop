@@ -151,6 +151,10 @@ export interface AssetReviewDictionaryField {
   precision_scale?: number | null;
   nullable: boolean;
   sensitivity_level?: string | null;
+  normalization?: Record<string, unknown>;
+  applicable_business_types?: string[];
+  source_priority?: string | null;
+  related_rule_ids?: string[];
   confirmation_status: "pending" | "confirmed";
   source_document_id?: string | null;
   source_sheet?: string | null;
