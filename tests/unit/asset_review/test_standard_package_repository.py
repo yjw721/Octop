@@ -116,6 +116,33 @@ def test_import_and_activation_record_package_lifecycle_events(tmp_path: Path) -
         pool.close()
 
 
+def test_import_records_package_lifecycle_event(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        package = repo.create_standard_package(
+            package_id="pkg-imported",
+            owner_user_id=7,
+            name="Institution standards",
+            source_filename="standards.xlsx",
+            source_sha256="sha256",
+            source_storage_key="pkg-imported/source.xlsx",
+            summary={"sheets": 3},
+            items=[],
+            created_by=7,
+        )
+
+        events = repo.list_standard_package_events("pkg-imported")
+
+        assert package["status"] == "draft"
+        assert len(events) == 1
+        assert events[0]["event_type"] == "imported"
+        assert events[0]["from_status"] == ""
+        assert events[0]["to_status"] == "draft"
+        assert events[0]["payload"]["source_filename"] == "standards.xlsx"
+    finally:
+        pool.close()
+
+
 def test_activation_rejects_confirmed_dictionary_row_without_canonical_code(tmp_path: Path) -> None:
     pool, repo = _repo(tmp_path)
     try:
