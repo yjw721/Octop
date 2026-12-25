@@ -1369,6 +1369,9 @@ class AssetReviewRepo:
                 return None
             if int(report["created_by"]) == reviewer_user_id:
                 raise ValueError("report preparer and reviewer must be different users")
+            reviewer = conn.execute("SELECT id FROM users WHERE id = ?", (reviewer_user_id,)).fetchone()
+            if reviewer is None:
+                raise ValueError("assigned reviewer does not exist")
             if str(report["workflow_status"]) not in {"drafting", "rectification"}:
                 raise ValueError("only drafting or rectification reports can be submitted")
             sections = conn.execute(
@@ -1515,6 +1518,8 @@ class AssetReviewRepo:
     ) -> dict[str, Any]:
         if severity not in {"low", "major", "critical"}:
             raise ValueError("unsupported report issue severity")
+        if not title.strip() or not description.strip():
+            raise ValueError("report issue title and description are required")
         issue_id = new_ulid()
         ts = now_ts()
         with self._db.transaction() as conn:
@@ -1526,6 +1531,10 @@ class AssetReviewRepo:
                 raise ValueError("report not found")
             if str(report["workflow_status"]) == "finalized":
                 raise ValueError("finalized reports cannot accept new issues")
+            if assigned_to is not None:
+                assignee = conn.execute("SELECT id FROM users WHERE id = ?", (assigned_to,)).fetchone()
+                if assignee is None:
+                    raise ValueError("assigned issue user does not exist")
             if section_code is not None:
                 section = conn.execute(
                     "SELECT 1 FROM asset_review_report_sections WHERE report_id = ? AND section_code = ?",
