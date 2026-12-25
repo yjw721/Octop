@@ -205,4 +205,20 @@ export const assetReviewTemplateApi = {
       encodeURIComponent(templateId) + "/chapters",
       { method: "PUT", body: JSON.stringify({ chapter_mappings: chapterMappings }) },
     ),
+  validate: (projectId: string, templateId: string) =>
+    request<{
+      template_id: string; status: string; valid: boolean; publishable: boolean;
+      error_count: number; warning_count: number;
+      errors: Array<{ code: string; message: string }>;
+      warnings: Array<{ code: string; message: string }>;
+    }>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/templates/" +
+      encodeURIComponent(templateId) + "/validation",
+    ),
+  publish: (projectId: string, templateId: string) =>
+    request<{ template_id: string; status: string; published_at: number }>(
+      "/asset-review/v1/projects/" + encodeURIComponent(projectId) + "/templates/" +
+      encodeURIComponent(templateId) + "/publish",
+      { method: "POST" },
+    ),
 };
