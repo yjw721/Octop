@@ -13,6 +13,7 @@ from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.db.repos.users import UserRepo
 
+
 @pytest.fixture
 def db(tmp_path: Path) -> SqlitePool:
     pool = SqlitePool(tmp_path / "asset-review.db")
