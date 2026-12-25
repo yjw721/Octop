@@ -49,6 +49,11 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_chapter_draft_events",
     }.issubset(tables)
     assert version == 41
+    with db.connect() as conn:
+        item_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(asset_review_standard_items)")
+        }
+    assert {"sheet_role", "canonical_field_code"}.issubset(item_columns)
 
     # Re-running startup migrations must be idempotent.
     run_migrations(db)
@@ -58,6 +63,9 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     # Simulate a database restored at v39 and verify both later upgrades.
     with db.connect() as conn:
         conn.execute("DROP TABLE asset_review_standard_package_events")
+        conn.execute("DROP INDEX idx_asset_review_standard_items_role")
+        conn.execute("ALTER TABLE asset_review_standard_items DROP COLUMN canonical_field_code")
+        conn.execute("ALTER TABLE asset_review_standard_items DROP COLUMN sheet_role")
         conn.execute("UPDATE _schema_version SET version = 39")
     run_migrations(db)
     with db.connect() as conn:
