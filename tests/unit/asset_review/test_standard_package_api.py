@@ -21,9 +21,7 @@ class _Repo:
             "pkg-owner-7": {"package_id": "pkg-owner-7", "owner_user_id": 7},
             "pkg-owner-8": {"package_id": "pkg-owner-8", "owner_user_id": 8},
         }
-        self.items = {
-            "item-owner-8": {"item_id": "item-owner-8", "package_id": "pkg-owner-8"}
-        }
+        self.items = {"item-owner-8": {"item_id": "item-owner-8", "package_id": "pkg-owner-8"}}
 
     def get_standard_package(self, package_id: str) -> dict[str, Any] | None:
         return self.packages.get(package_id)
