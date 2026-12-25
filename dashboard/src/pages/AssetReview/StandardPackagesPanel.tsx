@@ -5,6 +5,7 @@ import { Check, FileSpreadsheet, RefreshCw, UploadCloud, X } from "lucide-react"
 import {
   assetReviewApi,
   type AssetReviewStandardItem,
+  type AssetReviewStandardItemEvent,
   type AssetReviewStandardPackage,
   type AssetReviewStandardPackageEvent,
 } from "../../api/modules/assetReview";
@@ -21,6 +22,7 @@ export default function StandardPackagesPanel() {
   const [selected, setSelected] = useState<AssetReviewStandardPackage | null>(null);
   const [items, setItems] = useState<AssetReviewStandardItem[]>([]);
   const [events, setEvents] = useState<AssetReviewStandardPackageEvent[]>([]);
+  const [itemEvents, setItemEvents] = useState<Record<string, AssetReviewStandardItemEvent[]>>({});
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -81,6 +83,15 @@ export default function StandardPackagesPanel() {
     } finally {
       setUploading(false);
       if (fileInput.current) fileInput.current.value = "";
+    }
+  };
+
+  const loadItemEvents = async (itemId: string) => {
+    try {
+      const result = await assetReviewApi.listStandardItemEvents(itemId);
+      setItemEvents((current) => ({ ...current, [itemId]: result.items }));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "审核事件加载失败");
     }
   };
 
@@ -314,6 +325,29 @@ export default function StandardPackagesPanel() {
                   dataSource={items}
                   pagination={{ pageSize: 8, showSizeChanger: true }}
                   scroll={{ x: 1050 }}
+                  expandable={{
+                    onExpand: (expanded, item) => {
+                      if (expanded && !itemEvents[item.item_id]) {
+                        void loadItemEvents(item.item_id);
+                      }
+                    },
+                    expandedRowRender: (item) => {
+                      const history = itemEvents[item.item_id];
+                      if (!history) return <Typography.Text type="secondary">正在加载审核记录…</Typography.Text>;
+                      if (history.length === 0) return <Typography.Text type="secondary">暂无审核事件</Typography.Text>;
+                      return (
+                        <Space direction="vertical" size={4}>
+                          {history.map((event) => (
+                            <Typography.Text key={event.event_id}>
+                              {event.from_state} → {event.to_state} · 操作人 {event.actor_user_id}
+                              {event.comment ? ` · ${event.comment}` : ""}
+                              {` · ${new Date(event.created_at * 1000).toLocaleString()}`}
+                            </Typography.Text>
+                          ))}
+                        </Space>
+                      );
+                    },
+                  }}
                 />
                 <Card
                   size="small"
