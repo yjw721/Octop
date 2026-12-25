@@ -196,6 +196,14 @@ def _parse_asset_review_workbook_section(raw: object) -> dict[str, Any]:
         return {}
     if not isinstance(raw, dict):
         raise ValueError("config.asset_review_workbook must be an object")
+    # Reuse the parser's schema validation so invalid institution profiles fail
+    # during configuration loading, not on the first workbook upload.
+    from octop.infra.asset_review.standard_workbook import WorkbookImportProfile
+
+    try:
+        WorkbookImportProfile.from_mapping(raw)
+    except ValueError as exc:
+        raise ValueError(f"config.asset_review_workbook is invalid: {exc}") from exc
     return dict(raw)
 
 
