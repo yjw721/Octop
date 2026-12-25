@@ -125,3 +125,38 @@ def test_mapping_reference_validation_uses_canonical_field_code_not_mapping_id()
         warning["code"] == "unknown_dictionary_reference"
         for warning in result["summary"]["warnings"]
     )
+    dictionary_row = next(
+        item for item in result["items"] if item["sheet_name"] == "02_数据字典"
+    )
+    assert dictionary_row["item_key"] == "字段编码=FIELD_A"
+
+
+def test_duplicate_dictionary_codes_share_the_same_stable_item_key() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "程序员填写", "评估机构填写"],
+        ["映射ID", "标准字段编码（Field Code）", "字段中文名称"],
+        ["MAP-EXAMPLE", "EXAMPLE", "示例字段"],
+        ["MAP-001", "FIELD_DUP", "字段一"],
+        ["MAP-002", "FIELD_DUP", "字段二"],
+    ]:
+        dictionary.append(row)
+    output = BytesIO()
+    workbook.save(output)
+
+    result = parse_standard_workbook(output.getvalue(), "institution.xlsx")
+    rows = [
+        item for item in result["items"]
+        if item["sheet_name"] == "02_数据字典"
+    ]
+    duplicate_warnings = [
+        warning for warning in result["summary"]["warnings"]
+        if warning["code"] == "duplicate_item_key"
+    ]
+    assert rows[-2]["item_key"] == rows[-1]["item_key"] == "字段编码=FIELD_DUP"
+    assert len(duplicate_warnings) == 1
