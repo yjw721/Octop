@@ -80,3 +80,36 @@ def test_chapter_config_is_scoped_to_exact_template_and_business_type() -> None:
     assert sections[0]["section_name"] == "基本事项"
     assert sections[0]["available_field_codes"] == ["VALUATION_DATE"]
     assert sections[0]["missing_field_codes"] == ["REPORT_DATE"]
+
+def test_chapter_context_rejects_duplicate_section_codes() -> None:
+    template = {
+        "template_code": "GOODWILL-01",
+        "business_type": "goodwill_impairment",
+        "structure": {},
+    }
+    items = [
+        {
+            "review_state": "confirmed",
+            "payload": {
+                "模板ID": "GOODWILL-01",
+                "业务类型": "goodwill_impairment",
+                "章节编码": "C1",
+                "章节名称": "基本事项",
+            },
+        },
+        {
+            "review_state": "confirmed",
+            "payload": {
+                "模板ID": "GOODWILL-01",
+                "业务类型": "goodwill_impairment",
+                "章节编码": "c1",
+                "章节名称": "评估结论",
+            },
+        },
+    ]
+
+    import pytest
+
+    with pytest.raises(ValueError, match="章节编码重复"):
+        build_chapter_context(template=template, standard_items=items, facts=[])
+
