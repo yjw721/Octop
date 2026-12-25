@@ -547,3 +547,57 @@ def test_standard_package_lifecycle_events_prevent_package_deletion(
     assert repo.get_standard_package(package["package_id"]) is not None
     events = repo.list_standard_package_events(package["package_id"])
     assert [event["event_type"] for event in events] == ["imported"]
+
+
+def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    package = repo.create_standard_package(
+        package_id="01ARZ3NDEKTSV4RRFFQ69G5FAY",
+        owner_user_id=owner_id,
+        name="Legacy institution standards",
+        source_filename="legacy.xlsx",
+        source_sha256="d" * 64,
+        source_storage_key="legacy/source.xlsx",
+        summary={},
+        items=[],
+        created_by=owner_id,
+    )
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO asset_review_standard_items "
+            "(item_id, package_id, sheet_name, row_number, item_key, payload_json, "
+            "responsibility_json, source_status, review_state, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+                package["package_id"],
+                "02_数据字典",
+                7,
+                "legacy-field",
+                json.dumps({"标准字段编码（Field Code）": "LEGACY_FIELD"}),
+                "[]",
+                "",
+                "confirmed",
+                1,
+            ),
+        )
+        conn.execute("DROP INDEX idx_asset_review_standard_items_role")
+        conn.execute("ALTER TABLE asset_review_standard_items DROP COLUMN canonical_field_code")
+        conn.execute("ALTER TABLE asset_review_standard_items DROP COLUMN sheet_role")
+        conn.execute("UPDATE _schema_version SET version = 40")
+
+    run_migrations(db)
+
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT sheet_role, canonical_field_code "
+            "FROM asset_review_standard_items WHERE item_id = ?",
+            ("01ARZ3NDEKTSV4RRFFQ69G5FAZ",),
+        ).fetchone()
+        version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
+
+    assert version == 41
+    assert row["sheet_role"] == "dictionary"
+    assert row["canonical_field_code"] == "LEGACY_FIELD"
