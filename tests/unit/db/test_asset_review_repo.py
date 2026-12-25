@@ -252,7 +252,7 @@ def test_standard_workbook_package_review_and_activation(db: SqlitePool, owner_i
     )
     assert confirmed is not None
     assert confirmed["review_state"] == "confirmed"
-    active = repo.activate_standard_package(package["package_id"])
+    active = repo.activate_standard_package(package["package_id"], activated_by=owner_id)
     assert active is not None
     assert active["status"] == "active"
     assert active["confirmed_count"] == 1
