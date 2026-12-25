@@ -55,3 +55,16 @@ def test_variable_suggestions_only_return_exact_confirmed_dictionary_identifiers
     assert result["valuation_conclusion"] == []
     assert result["report_date"] == ["REPORT_DATE"]
     assert result["similar_name"] == []
+
+
+def test_inspect_docx_collects_placeholders_from_nested_tables() -> None:
+    document = Document()
+    outer = document.add_table(rows=1, cols=1)
+    nested = outer.cell(0, 0).add_table(rows=1, cols=1)
+    nested.cell(0, 0).text = "嵌套表格变量 {{nested_value}}"
+    output = BytesIO()
+    document.save(output)
+
+    result = inspect_docx_template(output.getvalue())
+    variables = {item["name"] for item in result["variables"]}
+    assert "nested_value" in variables
