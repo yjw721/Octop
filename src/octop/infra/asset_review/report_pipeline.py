@@ -256,27 +256,62 @@ def _replace_paragraph(
     field_values: Mapping[str, Any],
     variable_mapping: Mapping[str, str],
 ) -> None:
-    original = paragraph.text
+    """Replace mapped placeholders while retaining unaffected run formatting."""
+    runs = list(paragraph.runs)
+    original = "".join(run.text for run in runs)
     if "{{" not in original:
         return
 
-    def substitute(match: re.Match[str]) -> str:
+    matches = list(re.finditer(r"\\{\\{\\s*([^{}]+?)\\s*\\}\\}", original))
+    replacements: list[tuple[int, int, str]] = []
+    for match in matches:
         variable = match.group(1).strip()
         field_code = variable_mapping.get(variable)
         if field_code is None or field_code not in field_values:
-            return match.group(0)
+            continue
         value = field_values[field_code]
-        return "" if value is None else str(value)
+        replacements.append((match.start(), match.end(), "" if value is None else str(value)))
 
-    rendered = re.sub(r"\{\{\s*([^{}]+?)\s*\}\}", substitute, original)
-    if rendered == original:
-        return
-    if paragraph.runs:
-        paragraph.runs[0].text = rendered
-        for run in paragraph.runs[1:]:
+    # Work from right to left so offsets for earlier placeholders remain stable.
+    for start_offset, end_offset, value in reversed(replacements):
+        cursor = 0
+        start_index = start_local = end_index = end_local = -1
+        for index, run in enumerate(runs):
+            run_end = cursor + len(run.text)
+            if start_index < 0 and cursor <= start_offset < run_end:
+                start_index = index
+                start_local = start_offset - cursor
+            if cursor < end_offset <= run_end:
+                end_index = index
+                end_local = end_offset - cursor
+                break
+            cursor = run_end
+
+        if start_index < 0 or end_index < 0:
+            # Empty or non-text-only paragraphs are left untouched rather than
+            # flattening the paragraph and risking embedded Word objects.
+            continue
+
+        affected = runs[start_index : end_index + 1]
+        if any(
+            run._r.xpath(
+                ".//w:drawing | .//w:object | .//w:fldChar | .//w:instrText"
+            )
+            for run in affected
+        ):
+            continue
+
+        if start_index == end_index:
+            run = runs[start_index]
+            run.text = run.text[:start_local] + value + run.text[end_local:]
+            continue
+
+        first = runs[start_index]
+        last = runs[end_index]
+        first.text = first.text[:start_local] + value
+        for run in runs[start_index + 1 : end_index]:
             run.text = ""
-    else:
-        paragraph.add_run(rendered)
+        last.text = last.text[end_local:]
 
 
 def _render_container(
