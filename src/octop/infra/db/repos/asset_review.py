@@ -697,6 +697,16 @@ class AssetReviewRepo:
                     ts,
                 ),
             )
+            self._insert_standard_package_event(
+                conn,
+                package_id=package_id,
+                event_type="imported",
+                from_status=None,
+                to_status="draft",
+                payload={"source_filename": source_filename, "source_sha256": source_sha256},
+                actor_user_id=created_by,
+                created_at=ts,
+            )
             for item in items:
                 conn.execute(
                     "INSERT INTO asset_review_standard_items "
@@ -716,6 +726,48 @@ class AssetReviewRepo:
                     ),
                 )
         return self.get_standard_package(package_id) or {}
+
+    @staticmethod
+    def _insert_standard_package_event(
+        conn: Any,
+        *,
+        package_id: str,
+        event_type: str,
+        from_status: str | None,
+        to_status: str,
+        payload: dict[str, Any],
+        actor_user_id: int,
+        created_at: int,
+    ) -> None:
+        conn.execute(
+            "INSERT INTO asset_review_standard_package_events "
+            "(event_id, package_id, event_type, from_status, to_status, payload_json, "
+            "actor_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                new_ulid(),
+                package_id,
+                event_type,
+                from_status or "",
+                to_status,
+                json.dumps(payload, ensure_ascii=False),
+                actor_user_id,
+                created_at,
+            ),
+        )
+
+    def list_standard_package_events(self, package_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_standard_package_events "
+                "WHERE package_id = ? ORDER BY id DESC",
+                (package_id,),
+            ).fetchall()
+        events = []
+        for row in rows:
+            event = dict(row)
+            event["payload"] = json.loads(event.pop("payload_json") or "{}")
+            events.append(event)
+        return events
 
     def list_standard_packages(
         self, *, user_id: int, is_admin: bool = False
@@ -847,7 +899,9 @@ class AssetReviewRepo:
             )
         return self.get_standard_item(item_id)
 
-    def activate_standard_package(self, package_id: str) -> dict[str, Any] | None:
+    def activate_standard_package(
+        self, package_id: str, *, activated_by: int
+    ) -> dict[str, Any] | None:
         ts = now_ts()
         with self._db.transaction() as conn:
             package_sql = (
@@ -902,15 +956,41 @@ class AssetReviewRepo:
                 if normalized_code in seen_field_codes:
                     raise ValueError("confirmed dictionary field codes must be unique")
                 seen_field_codes.add(normalized_code)
+            previous_packages = conn.execute(
+                "SELECT package_id FROM asset_review_standard_packages "
+                "WHERE owner_user_id = ? AND status = 'active'",
+                (package["owner_user_id"],),
+            ).fetchall()
             conn.execute(
                 "UPDATE asset_review_standard_packages SET status = 'archived' "
                 "WHERE owner_user_id = ? AND status = 'active'",
                 (package["owner_user_id"],),
             )
+            for previous in previous_packages:
+                self._insert_standard_package_event(
+                    conn,
+                    package_id=str(previous["package_id"]),
+                    event_type="archived",
+                    from_status="active",
+                    to_status="archived",
+                    payload={"superseded_by": package_id},
+                    actor_user_id=activated_by,
+                    created_at=ts,
+                )
             conn.execute(
                 "UPDATE asset_review_standard_packages SET status = 'active', activated_at = ? "
                 "WHERE package_id = ?",
                 (ts, package_id),
+            )
+            self._insert_standard_package_event(
+                conn,
+                package_id=package_id,
+                event_type="activated",
+                from_status="draft",
+                to_status="active",
+                payload={"archived_package_ids": [str(row["package_id"]) for row in previous_packages]},
+                actor_user_id=activated_by,
+                created_at=ts,
             )
         return self.get_standard_package(package_id)
 
