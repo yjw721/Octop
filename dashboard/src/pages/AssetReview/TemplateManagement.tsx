@@ -127,6 +127,13 @@ export default function TemplateManagement() {
         precision_scale: field.precision_scale,
         nullable: field.nullable,
         sensitivity_level: field.sensitivity_level,
+        normalization: field.normalization,
+        applicable_business_types: field.applicable_business_types,
+        source_priority: field.source_priority,
+        related_rule_ids: field.related_rule_ids,
+        source_document_id: field.source_document_id,
+        source_sheet: field.source_sheet,
+        source_row: field.source_row,
         confirmation_status: "confirmed",
       });
       setDictionaryFields(await assetReviewTemplateApi.listDictionaryFields(projectId));
