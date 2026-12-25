@@ -35,6 +35,9 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_fact_versions",
         "asset_review_fact_reviews",
         "asset_review_documents",
+        "asset_review_standard_packages",
+        "asset_review_standard_items",
+        "asset_review_standard_events",
     }.issubset(tables)
     assert version == 35
 
