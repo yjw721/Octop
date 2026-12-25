@@ -74,7 +74,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
             "SELECT 1 FROM sqlite_master WHERE type = 'table' "
             "AND name = 'asset_review_standard_package_events'"
         ).fetchone()
-    assert upgraded_version == 42
+    assert upgraded_version == 43
     assert upgraded_table is not None
 
 def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: int) -> None:
