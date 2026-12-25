@@ -1107,7 +1107,7 @@ class AssetReviewRepo:
                 "JOIN asset_review_report_templates t ON t.template_id = r.template_id "
                 "JOIN asset_review_projects p ON p.project_id = r.project_id "
                 "WHERE r.reviewer_user_id = ? "
-                "AND r.workflow_status IN ('submitted', 'in_review') "
+                "AND r.workflow_status IN ('submitted', 'in_review', 'rectification') "
                 "ORDER BY r.submitted_at DESC, r.created_at DESC",
                 (reviewer_user_id,),
             ).fetchall()
@@ -1633,12 +1633,32 @@ class AssetReviewRepo:
             raise ValueError("a resolution comment is required")
         ts = now_ts()
         with self._db.transaction() as conn:
-            query = "SELECT * FROM asset_review_report_issues WHERE issue_id = ?"
+            query = (
+                "SELECT i.*, r.created_by AS report_created_by, r.reviewer_user_id, "
+                "r.workflow_status, p.owner_user_id "
+                "FROM asset_review_report_issues i "
+                "JOIN asset_review_reports r ON r.report_id = i.report_id "
+                "JOIN asset_review_projects p ON p.project_id = r.project_id "
+                "WHERE i.issue_id = ?"
+            )
             if self._db.dialect == "postgresql":
-                query += " FOR UPDATE"
+                query += " FOR UPDATE OF i, r, p"
             issue = conn.execute(query, (issue_id,)).fetchone()
             if issue is None:
                 return None
+            if decision == "respond" and actor_user_id not in {
+                int(issue["report_created_by"]),
+                int(issue["owner_user_id"]),
+            }:
+                raise ValueError("only the report preparer or project owner can respond to an issue")
+            if decision == "resolve":
+                allowed_resolver = (
+                    int(issue["owner_user_id"])
+                    if str(issue["workflow_status"]) == "drafting"
+                    else int(issue["reviewer_user_id"] or 0)
+                )
+                if actor_user_id != allowed_resolver:
+                    raise ValueError("only the assigned reviewer can resolve a rectification issue")
             if str(issue["status"]) != expected:
                 raise ValueError(f"only {expected} issues can be {decision}d")
             conn.execute(
