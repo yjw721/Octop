@@ -890,3 +890,73 @@ class AssetReviewRepo:
                 (ts, package_id),
             )
         return self.get_standard_package(package_id)
+
+
+    def create_report_draft(
+        self, *, report_id: str, project_id: str, template_id: str,
+        template_version: int, standard_package_id: str | None,
+        subject_key: str | None, period_key: str | None,
+        file_storage_key: str, file_sha256: str, byte_size: int,
+        facts_snapshot: list[dict[str, Any]], generation_summary: dict[str, Any],
+        sections: list[dict[str, Any]], created_by: int,
+    ) -> dict[str, Any]:
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            lock_sql = "SELECT template_id FROM asset_review_report_templates WHERE template_id = ? AND project_id = ?"
+            if self._db.dialect == "postgresql":
+                lock_sql += " FOR UPDATE"
+            locked = conn.execute(lock_sql, (template_id, project_id)).fetchone()
+            if locked is None:
+                raise ValueError("report template not found for project")
+            current = conn.execute(
+                "SELECT COALESCE(MAX(version), 0) AS current_version FROM asset_review_reports WHERE project_id = ? AND template_id = ?",
+                (project_id, template_id),
+            ).fetchone()
+            version = int(current["current_version"]) + 1
+            conn.execute(
+                "INSERT INTO asset_review_reports (report_id, project_id, template_id, template_version, standard_package_id, version, status, subject_key, period_key, file_storage_key, file_sha256, byte_size, facts_snapshot_json, generation_summary_json, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (report_id, project_id, template_id, template_version, standard_package_id, version, subject_key, period_key, file_storage_key, file_sha256, byte_size, json.dumps(facts_snapshot, ensure_ascii=False), json.dumps(generation_summary, ensure_ascii=False), created_by, ts),
+            )
+            for section in sections:
+                conn.execute(
+                    "INSERT INTO asset_review_report_sections (section_id, report_id, section_code, section_name, ordinal, generation_mode, required_field_codes_json, available_field_codes_json, missing_field_codes_json, content_text, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (new_ulid(), report_id, section["section_code"], section["section_name"], section["ordinal"], section["generation_mode"], json.dumps(section["required_field_codes"], ensure_ascii=False), json.dumps(section["available_field_codes"], ensure_ascii=False), json.dumps(section["missing_field_codes"], ensure_ascii=False), section.get("content", ""), section.get("status", "pending_content")),
+                )
+        return self.get_report(report_id) or {}
+
+    @staticmethod
+    def _decode_report(row: Any) -> dict[str, Any] | None:
+        if row is None: return None
+        result = dict(row)
+        result["facts_snapshot"] = json.loads(result.pop("facts_snapshot_json") or "[]")
+        result["generation_summary"] = json.loads(result.pop("generation_summary_json") or "{}")
+        return result
+
+    def list_reports(self, project_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT r.*, t.name AS template_name, t.template_code FROM asset_review_reports r JOIN asset_review_report_templates t ON t.template_id = r.template_id WHERE r.project_id = ? ORDER BY r.created_at DESC, r.version DESC",
+                (project_id,),
+            ).fetchall()
+        return [self._decode_report(row) or {} for row in rows]
+
+    def get_report(self, report_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT r.*, t.name AS template_name, t.template_code FROM asset_review_reports r JOIN asset_review_report_templates t ON t.template_id = r.template_id WHERE r.report_id = ?",
+                (report_id,),
+            ).fetchone()
+            sections = conn.execute(
+                "SELECT * FROM asset_review_report_sections WHERE report_id = ? ORDER BY ordinal",
+                (report_id,),
+            ).fetchall()
+        result = self._decode_report(row)
+        if result is None: return None
+        result["sections"] = []
+        for section in sections:
+            item = dict(section)
+            item["required_field_codes"] = json.loads(item.pop("required_field_codes_json") or "[]")
+            item["available_field_codes"] = json.loads(item.pop("available_field_codes_json") or "[]")
+            item["missing_field_codes"] = json.loads(item.pop("missing_field_codes_json") or "[]")
+            result["sections"].append(item)
+        return result
