@@ -130,3 +130,31 @@ def test_docx_render_uses_configured_mapping_and_reports_unresolved() -> None:
     output = Document(BytesIO(rendered))
     assert "2026-06-30" in output.paragraphs[0].text
     assert "{{missing_field}}" in output.paragraphs[0].text
+
+
+def test_docx_render_preserves_run_formatting_for_split_placeholders() -> None:
+    source = Document()
+    paragraph = source.add_paragraph()
+    paragraph.add_run("委托人：")
+    placeholder_start = paragraph.add_run("{{client_")
+    placeholder_start.bold = True
+    placeholder_end = paragraph.add_run("name}}")
+    placeholder_end.italic = True
+    paragraph.add_run("，后续说明。")
+    buffer = BytesIO()
+    source.save(buffer)
+
+    rendered = render_docx_template(
+        buffer.getvalue(),
+        {"CLIENT_NAME": "甲方公司"},
+        {"client_name": "CLIENT_NAME"},
+    )
+    output = Document(BytesIO(rendered))
+    result = output.paragraphs[0]
+
+    assert result.text == "委托人：甲方公司，后续说明。"
+    assert result.runs[1].text == "甲方公司"
+    assert result.runs[1].bold is True
+    assert result.runs[2].text == ""
+    assert result.runs[2].italic is True
+    assert result.runs[3].text == "，后续说明。"
