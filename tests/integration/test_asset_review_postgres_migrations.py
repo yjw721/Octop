@@ -89,11 +89,10 @@ def test_asset_review_postgres_migrations_033_through_042() -> None:
                 "VALUES ('event-a', 'item-a', 'pending', 'confirmed', 'reviewed', 1, 2)"
             )
 
-            with pytest.raises(psycopg.errors.ForeignKeyViolation):
-                with conn.transaction():
-                    conn.execute(
-                        "DELETE FROM asset_review_standard_items WHERE item_id = 'item-a'"
-                    )
+            with pytest.raises(psycopg.errors.ForeignKeyViolation), conn.transaction():
+                conn.execute(
+                    "DELETE FROM asset_review_standard_items WHERE item_id = 'item-a'"
+                )
 
             event_count = conn.execute(
                 "SELECT COUNT(*) FROM asset_review_standard_events WHERE item_id = 'item-a'"
