@@ -18,7 +18,7 @@ import {
   message,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Check, Download, FilePlus2, RefreshCw, X } from "lucide-react";
+import { Download, FilePlus2, RefreshCw } from "lucide-react";
 import {
   assetReviewApi,
   type AssetReviewDocument,
@@ -49,7 +49,6 @@ type MappingForm = {
 
 export default function ReportTemplatesPanel({ projectId, businessType, documents }: Props) {
   const [templates, setTemplates] = useState<AssetReviewReportTemplate[]>([]);
-  const [selected, setSelected] = useState<AssetReviewReportTemplate | null>(null);
   const [detail, setDetail] = useState<AssetReviewReportTemplate | null>(null);
   const [suggestions, setSuggestions] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(false);
@@ -93,7 +92,6 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
   const openDetail = async (template: AssetReviewReportTemplate) => {
     try {
       const result = await assetReviewApi.getReportTemplate(template.template_id);
-      setSelected(result.template);
       setDetail(result.template);
       setSuggestions(result.mapping_suggestions);
     } catch (error) {
@@ -149,7 +147,6 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
       setMappingOpen(false);
       const refreshed = await assetReviewApi.getReportTemplate(detail.template_id);
       setDetail(refreshed.template);
-      setSelected(refreshed.template);
       setSuggestions(refreshed.mapping_suggestions);
       await loadTemplates();
       message.success("变量处理结果已保存");
@@ -201,7 +198,6 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
           await assetReviewApi.publishReportTemplate(detail.template_id);
           const refreshed = await assetReviewApi.getReportTemplate(detail.template_id);
           setDetail(refreshed.template);
-          setSelected(refreshed.template);
           await loadTemplates();
           message.success("报告模板已发布");
         } catch (error) {
@@ -226,7 +222,7 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
       title: "模板变量",
       dataIndex: "variable_name",
       width: 220,
-      render: (value: string) => <Typography.Text code>{{ value }}</Typography.Text>,
+      render: (value: string) => <Typography.Text code>{value}</Typography.Text>,
     },
     { title: "出现次数", dataIndex: "occurrence_count", width: 90 },
     {
