@@ -83,7 +83,7 @@ def _ocr_pdf_pages(content: bytes) -> list[str]:
             lines: list[str] = []
             if result and result[0]:
                 lines = [str(item[1]) for item in result[0] if len(item) > 1]
-            output.append("\\n".join(lines))
+            output.append("\n".join(lines))
     finally:
         document.close()
     return output
