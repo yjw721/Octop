@@ -39,7 +39,16 @@ def test_document_repository_scopes_records_and_enforces_write_role(tmp_path: Pa
             file_size=12, checksum=hashlib.sha256(b"sample").hexdigest(),
         )
         assert record["parse_status"] == "pending"
-        assert repo.get_for_user(project["project_id"], record["document_id"], 2) is None
+        with db.transaction() as conn:
+            conn.execute(
+                """INSERT INTO ar_project_members
+                   (project_id, user_id, member_role, added_by_user_id, created_at)
+                   VALUES (?, 2, 'reviewer', 1, 1)""",
+                (project["project_id"],),
+            )
+        assert repo.get_for_user(project["project_id"], record["document_id"], 2) is not None
+        with pytest.raises(PermissionError):
+            repo.require_write_access(project["project_id"], 2)
         with pytest.raises(PermissionError):
             repo.create(
                 project_id=project["project_id"], user_id=2, name="x.pdf",
