@@ -60,14 +60,16 @@ def _repo(tmp_path: Path) -> tuple[SqlitePool, AssetReviewRepo]:
     return pool, AssetReviewRepo(pool)
 
 
-def _package(pool: SqlitePool, package_id: str, status: str = "draft") -> None:
+def _package(
+    pool: SqlitePool, package_id: str, status: str = "draft", owner_user_id: int = 7
+) -> None:
     with pool.connect() as conn:
         conn.execute(
             "INSERT INTO asset_review_standard_packages "
             "(package_id, owner_user_id, name, source_filename, source_sha256, "
             "source_storage_key, status, summary_json, created_by, created_at) "
-            "VALUES (?, 7, ?, 'source.xlsx', 'hash', 'key', ?, '{}', 7, 1)",
-            (package_id, package_id, status),
+            "VALUES (?, ?, ?, 'source.xlsx', 'hash', 'key', ?, '{}', ?, 1)",
+            (package_id, owner_user_id, package_id, status, owner_user_id),
         )
 
 
@@ -214,5 +216,53 @@ def test_review_requires_reason_for_rejection(tmp_path: Path) -> None:
                 comment="   ",
                 reviewed_by=7,
             )
+    finally:
+        pool.close()
+
+
+
+def test_list_standard_packages_isolated_by_owner_and_admin_override(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-owner-7", owner_user_id=7)
+        _package(pool, "pkg-owner-8", owner_user_id=8)
+
+        owner_seven = repo.list_standard_packages(user_id=7)
+        owner_eight = repo.list_standard_packages(user_id=8)
+        admin_view = repo.list_standard_packages(user_id=99, is_admin=True)
+
+        assert [item["package_id"] for item in owner_seven] == ["pkg-owner-7"]
+        assert [item["package_id"] for item in owner_eight] == ["pkg-owner-8"]
+        assert {item["package_id"] for item in admin_view} == {
+            "pkg-owner-7",
+            "pkg-owner-8",
+        }
+    finally:
+        pool.close()
+
+
+def test_active_package_cannot_be_modified_by_review_endpoint(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-active", "active")
+        with pool.connect() as conn:
+            conn.execute(
+                "INSERT INTO asset_review_standard_items "
+                "(item_id, package_id, sheet_name, row_number, item_key, payload_json, "
+                "review_state, created_at) VALUES "
+                "('item-active', 'pkg-active', '02_数据字典', 1, 'row:1', '{}', 'pending', 1)"
+            )
+
+        with pytest.raises(ValueError, match="only draft"):
+            repo.review_standard_item(
+                item_id="item-active",
+                decision="confirmed",
+                comment="",
+                reviewed_by=7,
+            )
+
+        item = repo.get_standard_item("item-active")
+        assert item is not None
+        assert item["review_state"] == "pending"
     finally:
         pool.close()
