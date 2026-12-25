@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -536,6 +536,5 @@ def test_standard_package_lifecycle_events_prevent_package_deletion(
             )
 
     assert repo.get_standard_package(package["package_id"]) is not None
-    assert [event["event_type"] for event in repo.list_standard_package_events(
-        package["package_id"]
-    )] == ["imported"]
+    events = repo.list_standard_package_events(package["package_id"])
+    assert [event["event_type"] for event in events] == ["imported"]
