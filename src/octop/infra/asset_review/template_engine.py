@@ -110,6 +110,49 @@ def read_field_dictionary(
     return fields
 
 
+def read_chapter_mappings(
+    workbook_bytes: bytes,
+    *,
+    template_code: str,
+    template_name: str,
+    business_type: str,
+    profile: WorkbookImportProfile | None = None,
+) -> list[dict[str, Any]]:
+    """Read only chapter rows explicitly matching this template or business type."""
+    config = profile or WorkbookImportProfile()
+    workbook = load_workbook(BytesIO(workbook_bytes), read_only=True, data_only=True)
+    if config.chapter_mapping_sheet not in workbook.sheetnames:
+        workbook.close()
+        return []
+    sheet = workbook[config.chapter_mapping_sheet]
+    try:
+        header_row, columns = _find_header_row(
+            sheet, {"模板ID", "业务类型", "章节编码", "章节名称"}
+        )
+    except ValueError:
+        workbook.close()
+        return []
+    selected: list[dict[str, Any]] = []
+    for values in sheet.iter_rows(min_row=header_row + 1, values_only=True):
+        row = {
+            header: _clean(values[index]) if index < len(values) else None
+            for header, index in columns.items()
+        }
+        if not row.get("章节编码") or not row.get("章节名称"):
+            continue
+        row_template = (row.get("模板ID") or "").casefold()
+        row_name = (row.get("报告模板名称/版本") or "").casefold()
+        row_business = (row.get("业务类型") or "").casefold()
+        if (
+            row_template == template_code.casefold()
+            or row_name == template_name.casefold()
+            or row_business == business_type.casefold()
+        ):
+            selected.append(row)
+    workbook.close()
+    return selected
+
+
 def inspect_docx_template(
     document_bytes: bytes, *, template_name: str, template_code: str,
     business_type: str, source_document_id: str | None = None,
@@ -212,7 +255,7 @@ def build_template_import(
             "field_code": field_code, "placeholder_key": key,
             "source_document_id": template_document_id,
             "source_location": {"occurrences": placeholder["occurrences"]},
-            "extraction_strategy": "manual_or_ai", "required": True,
+            "extraction_strategy": "manual_or_ai", "required": bool(field and not field.get("nullable", True)),
             "human_review_required": True, "confirmation_status": status,
             "mapping_status": mapping_status,
         })
@@ -220,6 +263,12 @@ def build_template_import(
     template["field_definitions"] = fields
     template["field_mappings"] = mappings
     template["missing_dictionary_fields"] = missing
+    chapter_mappings = read_chapter_mappings(
+        dictionary_xlsx_bytes, template_code=template_code,
+        template_name=template_name, business_type=business_type, profile=profile,
+    )
+    template["chapter_mappings"] = chapter_mappings
+    template["chapter_mapping_status"] = "matched" if chapter_mappings else "no_matching_rows"
     template["import_profile"] = asdict(profile or WorkbookImportProfile())
     return template
 
