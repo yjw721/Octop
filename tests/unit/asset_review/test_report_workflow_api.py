@@ -187,7 +187,7 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
                 section_code="C1",
             ),
             server=server,
-            user=_user(reviewer_id),
+            user=_user(owner_id),
         )
         issue_id = created["issue"]["issue_id"]
 
@@ -225,7 +225,7 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
                 issue_id,
                 ReportIssueUpdate(decision="resolve"),
                 server=server,
-                user=_user(reviewer_id),
+                user=_user(owner_id),
             )
         assert resolution_error.value.status_code == 409
 
@@ -236,7 +236,7 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
                 comment="复核材料后确认问题解决。",
             ),
             server=server,
-            user=_user(reviewer_id),
+            user=_user(owner_id),
         )
         assert resolved["issue"]["status"] == "resolved"
         assert len(repo.list_report_issue_events(issue_id)) == 3
