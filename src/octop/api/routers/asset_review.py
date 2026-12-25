@@ -106,12 +106,15 @@ async def update_project(
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except Exception as exc:
-        if "idx_ar_projects_code" in str(exc) or "UNIQUE constraint failed: ar_projects.project_code" in str(exc):
+        if "idx_ar_projects_code" in str(exc) or (
+            "UNIQUE constraint failed: ar_projects.project_code" in str(exc)
+        ):
             raise HTTPException(status_code=409, detail="project code already exists") from exc
         raise
     if project is None:
         raise HTTPException(status_code=404, detail="project not found")
     return project
+
 
 class ProjectMemberWriteBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -169,7 +172,9 @@ async def remove_project_member(
     server: OctopServer = Depends(get_server),
 ) -> dict[str, bool]:
     try:
-        _repository(server).remove_member_for_owner(project_id, user.id, member_user_id)
+        _repository(server).remove_member_for_owner(
+        project_id, user.id, member_user_id
+    )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except LookupError as exc:
