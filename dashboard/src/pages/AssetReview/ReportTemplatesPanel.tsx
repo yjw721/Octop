@@ -1,0 +1,435 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Alert,
+  Button,
+  Card,
+  Descriptions,
+  Drawer,
+  Empty,
+  Form,
+  Input,
+  Modal,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+  message,
+} from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { Check, Download, FilePlus2, RefreshCw, X } from "lucide-react";
+import {
+  assetReviewApi,
+  type AssetReviewDocument,
+  type AssetReviewReportTemplate,
+  type AssetReviewTemplateVariable,
+} from "../../api/modules/assetReview";
+import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
+
+type Props = {
+  projectId: string;
+  businessType: string;
+  documents: AssetReviewDocument[];
+};
+
+type RegisterForm = {
+  source_document_id: string;
+  template_code: string;
+  name: string;
+  business_type: string;
+  report_type: string;
+};
+
+type MappingForm = {
+  mapping_status: "mapped" | "ignored";
+  field_code?: string;
+  comment?: string;
+};
+
+export default function ReportTemplatesPanel({ projectId, businessType, documents }: Props) {
+  const [templates, setTemplates] = useState<AssetReviewReportTemplate[]>([]);
+  const [selected, setSelected] = useState<AssetReviewReportTemplate | null>(null);
+  const [detail, setDetail] = useState<AssetReviewReportTemplate | null>(null);
+  const [suggestions, setSuggestions] = useState<Record<string, string[]>>({});
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [registerOpen, setRegisterOpen] = useState(false);
+  const [mappingOpen, setMappingOpen] = useState(false);
+  const [activeVariable, setActiveVariable] = useState<AssetReviewTemplateVariable | null>(null);
+  const [registerForm] = Form.useForm<RegisterForm>();
+  const [mappingForm] = Form.useForm<MappingForm>();
+
+  const docxOptions = useMemo(
+    () => documents
+      .filter((document) => document.filename.toLowerCase().endsWith(".docx"))
+      .map((document) => ({ value: document.document_id, label: document.filename })),
+    [documents],
+  );
+
+  const loadTemplates = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await assetReviewApi.listReportTemplates(projectId);
+      setTemplates(result.items);
+      setSelected((current) =>
+        current ? result.items.find((item) => item.template_id === current.template_id) ?? null : null,
+      );
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "报告模板列表加载失败");
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void loadTemplates();
+    setDetail(null);
+  }, [loadTemplates]);
+
+  const openDetail = async (template: AssetReviewReportTemplate) => {
+    try {
+      const result = await assetReviewApi.getReportTemplate(template.template_id);
+      setSelected(result.template);
+      setDetail(result.template);
+      setSuggestions(result.mapping_suggestions);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "模板详情加载失败");
+    }
+  };
+
+  const registerTemplate = async (values: RegisterForm) => {
+    setSaving(true);
+    try {
+      const result = await assetReviewApi.registerReportTemplate(projectId, {
+        ...values,
+        template_code: values.template_code.trim(),
+        name: values.name.trim(),
+        business_type: values.business_type.trim(),
+        report_type: values.report_type.trim(),
+      });
+      setRegisterOpen(false);
+      registerForm.resetFields();
+      await loadTemplates();
+      await openDetail(result.template);
+      message.success("模板已登记为草稿，变量需要逐项确认");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "模板登记失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openMapping = (variable: AssetReviewTemplateVariable) => {
+    setActiveVariable(variable);
+    mappingForm.setFieldsValue({
+      mapping_status: variable.mapping_status === "ignored" ? "ignored" : "mapped",
+      field_code: variable.field_code ?? suggestions[variable.variable_name]?.[0],
+      comment: variable.mapping_comment ?? "",
+    });
+    setMappingOpen(true);
+  };
+
+  const saveMapping = async (values: MappingForm) => {
+    if (!detail || !activeVariable) return;
+    setSaving(true);
+    try {
+      await assetReviewApi.mapReportTemplateVariable(
+        detail.template_id,
+        activeVariable.variable_name,
+        {
+          mapping_status: values.mapping_status,
+          field_code: values.mapping_status === "mapped" ? values.field_code?.trim() : undefined,
+          comment: values.comment?.trim() ?? "",
+        },
+      );
+      setMappingOpen(false);
+      const refreshed = await assetReviewApi.getReportTemplate(detail.template_id);
+      setDetail(refreshed.template);
+      setSelected(refreshed.template);
+      setSuggestions(refreshed.mapping_suggestions);
+      await loadTemplates();
+      message.success("变量处理结果已保存");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "变量映射保存失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const publishTemplate = () => {
+    if (!detail) return;
+    Modal.confirm({
+      title: "发布报告模板",
+      content: "发布后该版本将作为正式模板。所有变量必须已映射到当前有效字段字典，或由专业人员明确标记为忽略。",
+      okText: "确认发布",
+      cancelText: "取消",
+      onOk: async () => {
+        try {
+          await assetReviewApi.publishReportTemplate(detail.template_id);
+          const refreshed = await assetReviewApi.getReportTemplate(detail.template_id);
+          setDetail(refreshed.template);
+          setSelected(refreshed.template);
+          await loadTemplates();
+          message.success("报告模板已发布");
+        } catch (error) {
+          message.error(error instanceof Error ? error.message : "模板发布失败");
+          throw error;
+        }
+      },
+    });
+  };
+
+  const downloadTemplate = async (template: AssetReviewReportTemplate) => {
+    try {
+      const blob = await assetReviewApi.downloadReportTemplate(template.template_id);
+      saveBlobAsFile(blob, `${template.template_code}-v${template.version}.docx`);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "模板源文件下载失败");
+    }
+  };
+
+  const variableColumns: ColumnsType<AssetReviewTemplateVariable> = [
+    {
+      title: "模板变量",
+      dataIndex: "variable_name",
+      width: 220,
+      render: (value: string) => <Typography.Text code>{{ value }}</Typography.Text>,
+    },
+    { title: "出现次数", dataIndex: "occurrence_count", width: 90 },
+    {
+      title: "映射字段",
+      dataIndex: "field_code",
+      render: (value: string | null | undefined, row) =>
+        value || (row.mapping_status === "ignored" ? "明确忽略" : "尚未映射"),
+    },
+    {
+      title: "状态",
+      dataIndex: "mapping_status",
+      width: 100,
+      render: (value: AssetReviewTemplateVariable["mapping_status"]) => (
+        <Tag color={value === "mapped" ? "success" : value === "ignored" ? "default" : "warning"}>
+          {value === "mapped" ? "已映射" : value === "ignored" ? "已忽略" : "待确认"}
+        </Tag>
+      ),
+    },
+    {
+      title: "操作",
+      width: 100,
+      render: (_, row) => (
+        <Button size="small" disabled={detail?.status !== "draft"} onClick={() => openMapping(row)}>
+          处理
+        </Button>
+      ),
+    },
+  ];
+
+  const templateColumns: ColumnsType<AssetReviewReportTemplate> = [
+    {
+      title: "模板名称",
+      dataIndex: "name",
+      render: (value: string, row) => (
+        <Button type="link" style={{ padding: 0 }} onClick={() => void openDetail(row)}>
+          {value}
+        </Button>
+      ),
+    },
+    { title: "模板编码", dataIndex: "template_code", width: 160 },
+    { title: "类型", dataIndex: "report_type", width: 130 },
+    { title: "版本", dataIndex: "version", width: 70, render: (value: number) => `v${value}` },
+    {
+      title: "变量",
+      dataIndex: "variable_count",
+      width: 90,
+      render: (value: number, row) => `${value} 项 / 待处理 ${row.pending_count}`,
+    },
+    {
+      title: "状态",
+      dataIndex: "status",
+      width: 100,
+      render: (value: AssetReviewReportTemplate["status"]) => (
+        <Tag color={value === "published" ? "success" : value === "draft" ? "warning" : "default"}>
+          {value === "published" ? "已发布" : value === "draft" ? "草稿" : "已停用"}
+        </Tag>
+      ),
+    },
+    {
+      title: "操作",
+      width: 90,
+      render: (_, row) => (
+        <Button size="small" icon={<Download size={13} />} onClick={() => void downloadTemplate(row)}>
+          源文件
+        </Button>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <Card
+        title="报告模板管理"
+        style={{ marginBottom: 16 }}
+        extra={
+          <Space>
+            <Button icon={<RefreshCw size={14} />} onClick={() => void loadTemplates()}>刷新</Button>
+            <Button
+              type="primary"
+              icon={<FilePlus2 size={14} />}
+              disabled={docxOptions.length === 0}
+              onClick={() => {
+                registerForm.setFieldsValue({ business_type: businessType });
+                setRegisterOpen(true);
+              }}
+            >
+              登记 Word 模板
+            </Button>
+          </Space>
+        }
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="模板按项目业务类型、模板编码和版本管理。变量映射只提供精确匹配建议，不会自动确认；固定叙述不会自动改写。"
+        />
+        <Table
+          rowKey="template_id"
+          size="small"
+          loading={loading}
+          columns={templateColumns}
+          dataSource={templates}
+          pagination={{ pageSize: 5 }}
+          scroll={{ x: 900 }}
+        />
+      </Card>
+
+      <Modal
+        title="登记 Word 报告模板"
+        open={registerOpen}
+        onCancel={() => setRegisterOpen(false)}
+        onOk={() => registerForm.submit()}
+        confirmLoading={saving}
+        destroyOnClose
+      >
+        <Form form={registerForm} layout="vertical" onFinish={registerTemplate}>
+          <Form.Item name="source_document_id" label="项目 DOCX 资料" rules={[{ required: true }]}>
+            <Select showSearch optionFilterProp="label" options={docxOptions} placeholder="先在项目资料中上传 DOCX 模板" />
+          </Form.Item>
+          <Form.Item name="template_code" label="模板编码" rules={[{ required: true, whitespace: true }]}>
+            <Input maxLength={100} placeholder="例如 GOODWILL-REPORT" />
+          </Form.Item>
+          <Form.Item name="name" label="模板名称" rules={[{ required: true, whitespace: true }]}>
+            <Input maxLength={200} />
+          </Form.Item>
+          <Form.Item name="business_type" label="业务类型" rules={[{ required: true, whitespace: true }]}>
+            <Input maxLength={100} />
+          </Form.Item>
+          <Form.Item name="report_type" label="文档类型" rules={[{ required: true, whitespace: true }]}>
+            <Select options={[
+              { value: "valuation_report", label: "资产评估报告" },
+              { value: "valuation_explanation", label: "资产评估说明" },
+              { value: "other", label: "其他文档" },
+            ]} />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Drawer
+        title={detail ? `${detail.name} · v${detail.version}` : "模板详情"}
+        open={Boolean(detail)}
+        onClose={() => setDetail(null)}
+        width={860}
+        extra={
+          detail?.status === "draft" ? (
+            <Button type="primary" disabled={detail.pending_count > 0} onClick={publishTemplate}>
+              发布模板
+            </Button>
+          ) : null
+        }
+      >
+        {detail ? (
+          <Space direction="vertical" style={{ width: "100%" }} size={16}>
+            <Descriptions size="small" bordered column={2}>
+              <Descriptions.Item label="模板编码">{detail.template_code}</Descriptions.Item>
+              <Descriptions.Item label="业务类型">{detail.business_type}</Descriptions.Item>
+              <Descriptions.Item label="文档类型">{detail.report_type}</Descriptions.Item>
+              <Descriptions.Item label="状态">{detail.status}</Descriptions.Item>
+              <Descriptions.Item label="段落数">{detail.structure.paragraph_count ?? 0}</Descriptions.Item>
+              <Descriptions.Item label="表格数">{detail.structure.table_count ?? 0}</Descriptions.Item>
+            </Descriptions>
+            <div>
+              <Typography.Title level={5}>识别到的章节标题</Typography.Title>
+              {(detail.structure.headings ?? []).length === 0 ? (
+                <Empty description="未识别到 Word 标题样式；不会推测章节结构" />
+              ) : (
+                <Space wrap>
+                  {(detail.structure.headings ?? []).map((heading, index) => (
+                    <Tag key={index}>{heading.text}</Tag>
+                  ))}
+                </Space>
+              )}
+            </div>
+            <div>
+              <Typography.Title level={5}>模板变量映射</Typography.Title>
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 12 }}
+                message={`共识别 ${detail.variable_count} 个变量，尚有 ${detail.pending_count} 个待处理。未确认字段不会进入正式报告填充。`}
+              />
+              <Table
+                rowKey="variable_id"
+                size="small"
+                columns={variableColumns}
+                dataSource={detail.variables ?? []}
+                pagination={{ pageSize: 10 }}
+                scroll={{ x: 650 }}
+              />
+            </div>
+          </Space>
+        ) : null}
+      </Drawer>
+
+      <Modal
+        title={activeVariable ? `处理变量：${activeVariable.variable_name}` : "变量映射"}
+        open={mappingOpen}
+        onCancel={() => setMappingOpen(false)}
+        onOk={() => mappingForm.submit()}
+        confirmLoading={saving}
+        destroyOnClose
+      >
+        <Form form={mappingForm} layout="vertical" onFinish={saveMapping}>
+          <Form.Item name="mapping_status" label="处理方式" rules={[{ required: true }]}>
+            <Select options={[
+              { value: "mapped", label: "映射到已确认字段" },
+              { value: "ignored", label: "明确忽略（固定叙述或非数据变量）" },
+            ]} />
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate={(previous, current) => previous.mapping_status !== current.mapping_status}>
+            {({ getFieldValue }) => getFieldValue("mapping_status") === "mapped" ? (
+              <Form.Item name="field_code" label="标准字段编码" rules={[{ required: true, whitespace: true }]}>
+                <Select
+                  showSearch
+                  allowClear
+                  mode={undefined}
+                  optionFilterProp="label"
+                  options={(activeVariable ? suggestions[activeVariable.variable_name] ?? [] : []).map((code) => ({
+                    value: code,
+                    label: code,
+                  }))}
+                  dropdownRender={(menu) => menu}
+                  placeholder="选择精确匹配建议；也可输入字段编码"
+                />
+              </Form.Item>
+            ) : null}
+          </Form.Item>
+          <Form.Item name="comment" label="处理说明">
+            <Input.TextArea rows={3} maxLength={4000} />
+          </Form.Item>
+        </Form>
+        <Typography.Text type="secondary">
+          字段编码必须存在于当前已启用且经过专业确认的机构字段字典。忽略变量必须填写理由。
+        </Typography.Text>
+      </Modal>
+    </>
+  );
+}
