@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -76,8 +77,9 @@ def test_admin_can_access_another_owners_standard_item() -> None:
 
     assert item["package_id"] == "pkg-owner-8"
 
+
 @pytest.mark.asyncio
-async def test_item_event_api_returns_history_and_enforces_owner_scope(tmp_path) -> None:
+async def test_item_event_api_returns_history_and_enforces_owner_scope(tmp_path: Path) -> None:
     pool = SqlitePool(tmp_path / "standard-item-events.sqlite3")
     try:
         run_migrations(pool)
