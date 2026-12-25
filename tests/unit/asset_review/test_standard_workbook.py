@@ -202,7 +202,6 @@ def test_parser_rejects_oversized_worksheet_before_reading_all_rows() -> None:
         parse_standard_workbook(output.getvalue(), "institution.xlsx")
 
 
-
 def test_parser_uses_institution_profile_for_sheet_roles_and_field_aliases() -> None:
     workbook = Workbook()
     dictionary = workbook.active
@@ -241,17 +240,13 @@ def test_parser_uses_institution_profile_for_sheet_roles_and_field_aliases() -> 
     output = BytesIO()
     workbook.save(output)
 
-    result = parse_standard_workbook(
-        output.getvalue(), "institution.xlsx", profile=profile
-    )
+    result = parse_standard_workbook(output.getvalue(), "institution.xlsx", profile=profile)
 
     assert result["summary"]["sheet_roles"] == {
         "Institution Field Catalog": "dictionary",
         "Mapping Register": "field_mapping",
     }
-    dictionary_item = next(
-        item for item in result["items"] if item["sheet_role"] == "dictionary"
-    )
+    dictionary_item = next(item for item in result["items"] if item["sheet_role"] == "dictionary")
     assert dictionary_item["item_key"] == "字段编码=ASSET_001"
     assert dictionary_item["source_status"] == "Pending"
     assert not any(
@@ -279,7 +274,6 @@ def test_parser_applies_profile_specific_row_limit() -> None:
             "institution.xlsx",
             profile={"max_rows_per_sheet": 1},
         )
-
 
 
 def test_profile_controls_minimum_header_columns_and_fallback_key_columns() -> None:
@@ -335,7 +329,6 @@ def test_profile_rejects_ambiguous_sheet_role_aliases() -> None:
         )
 
 
-
 def test_explicit_role_map_does_not_inherit_legacy_sheet_aliases() -> None:
     workbook = Workbook()
     dictionary = workbook.active
@@ -360,10 +353,6 @@ def test_explicit_role_map_does_not_inherit_legacy_sheet_aliases() -> None:
         },
     )
 
-    assert result["summary"]["sheet_roles"] == {
-        "Institution Catalog": "dictionary"
-    }
-    legacy_item = next(
-        item for item in result["items"] if item["sheet_name"] == "03_字段映射"
-    )
+    assert result["summary"]["sheet_roles"] == {"Institution Catalog": "dictionary"}
+    legacy_item = next(item for item in result["items"] if item["sheet_name"] == "03_字段映射")
     assert legacy_item["sheet_role"] is None
