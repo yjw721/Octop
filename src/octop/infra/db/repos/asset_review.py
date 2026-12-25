@@ -1361,14 +1361,21 @@ class AssetReviewRepo:
         """Submit a completed report to a distinct reviewer and retain the transition."""
         ts = now_ts()
         with self._db.transaction() as conn:
-            query = "SELECT * FROM asset_review_reports WHERE report_id = ?"
+            query = (
+                "SELECT r.*, p.owner_user_id FROM asset_review_reports r "
+                "JOIN asset_review_projects p ON p.project_id = r.project_id "
+                "WHERE r.report_id = ?"
+            )
             if self._db.dialect == "postgresql":
-                query += " FOR UPDATE"
+                query += " FOR UPDATE OF r, p"
             report = conn.execute(query, (report_id,)).fetchone()
             if report is None:
                 return None
-            if int(report["created_by"]) == reviewer_user_id:
-                raise ValueError("report preparer and reviewer must be different users")
+            if reviewer_user_id in {
+                int(report["created_by"]),
+                int(report["owner_user_id"]),
+            }:
+                raise ValueError("report preparer and project owner cannot be the independent reviewer")
             reviewer = conn.execute(
                 "SELECT id FROM users WHERE id = ?", (reviewer_user_id,)
             ).fetchone()
