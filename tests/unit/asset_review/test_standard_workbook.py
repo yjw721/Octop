@@ -93,12 +93,8 @@ def test_parser_validates_report_section_field_references() -> None:
     dictionary.append(["标准字段编码（Field Code）", "字段中文名称", "数据类型"])
     dictionary.append(["FIELD_A", "评估基准日", "日期"])
     chapters = workbook.create_sheet("09_报告章节映射")
-    chapters.append(
-        ["模板编码", "业务类型", "章节编码", "章节名称", "所需统一字段编码"]
-    )
-    chapters.append(
-        ["GOODWILL", "goodwill_impairment", "C1", "基本事项", "field_a，FIELD_MISSING"]
-    )
+    chapters.append(["模板编码", "业务类型", "章节编码", "章节名称", "所需统一字段编码"])
+    chapters.append(["GOODWILL", "goodwill_impairment", "C1", "基本事项", "field_a，FIELD_MISSING"])
 
     output = BytesIO()
     workbook.save(output)
