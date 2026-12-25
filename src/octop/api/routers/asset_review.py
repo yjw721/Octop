@@ -1072,7 +1072,8 @@ async def generate_report_section(
     facts = [
         item for item in (report.get("facts_snapshot") or [])
         if isinstance(item, dict) and item.get("status") == "confirmed"
-        and (not required_codes or str(item.get("field_code") or "") in required_codes)
+        and bool(required_codes)
+        and str(item.get("field_code") or "") in required_codes
         and (report.get("subject_key") is None
              or str(item.get("subject_key") or "") == str(report.get("subject_key")))
         and (report.get("period_key") is None
