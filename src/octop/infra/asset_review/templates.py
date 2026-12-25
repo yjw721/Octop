@@ -350,6 +350,66 @@ class AssetReviewTemplateRepository:
         return {"template_id": template_id, "placeholder_key": placeholder_key,
                 "field_code": field_code, "confirmation_status": confirmation_status}
 
+    def replace_chapter_mappings(
+        self, *, project_id: str, template_id: str, user_id: int,
+        chapter_mappings: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        self._documents.require_write_access(project_id, user_id)
+        codes = [str(item["chapter_code"]).strip() for item in chapter_mappings]
+        if len(codes) != len(set(codes)):
+            raise ValueError("chapter_code values must be unique within a template version")
+        with self._db.transaction() as conn:
+            version = conn.execute(
+                """SELECT v.template_version_id, v.structure_json
+                   FROM ar_report_templates t
+                   JOIN ar_report_template_versions v ON v.template_id = t.template_id
+                   WHERE t.project_id = ? AND t.template_id = ?
+                     AND v.version_no = (SELECT MAX(v2.version_no)
+                                         FROM ar_report_template_versions v2
+                                         WHERE v2.template_id = t.template_id)""",
+                (project_id, template_id),
+            ).fetchone()
+            if version is None:
+                raise LookupError("template not found")
+            normalized: list[dict[str, Any]] = []
+            for item in chapter_mappings:
+                required_codes = list(dict.fromkeys(item.get("required_field_codes") or []))
+                for field_code in required_codes:
+                    exists = conn.execute(
+                        """SELECT 1 FROM ar_data_dictionary_fields
+                           WHERE project_id = ? AND field_code = ? LIMIT 1""",
+                        (project_id, field_code),
+                    ).fetchone()
+                    if exists is None:
+                        raise ValueError(f"chapter references undefined dictionary field: {field_code}")
+                normalized.append({
+                    "chapter_code": str(item["chapter_code"]).strip(),
+                    "chapter_name": str(item["chapter_name"]).strip(),
+                    "chapter_attribute": item.get("chapter_attribute"),
+                    "required_field_codes": required_codes,
+                    "evidence_source": item.get("evidence_source"),
+                    "generation_mode": item.get("generation_mode"),
+                })
+            structure = json.loads(version["structure_json"] or "{}")
+            structure["chapter_mappings"] = normalized
+            structure["chapter_mapping_status"] = "matched" if normalized else "no_matching_rows"
+            conn.execute(
+                """UPDATE ar_report_template_versions SET structure_json = ?
+                   WHERE template_version_id = ?""",
+                (json.dumps(structure, ensure_ascii=False), version["template_version_id"]),
+            )
+            conn.execute(
+                """INSERT INTO ar_audit_logs
+                   (event_id, project_id, actor_user_id, action, target_type, target_id,
+                    details_json, created_at)
+                   VALUES (?, ?, ?, 'template.chapters_updated', 'report_template', ?, ?, ?)""",
+                (new_ulid(), project_id, user_id, template_id,
+                 json.dumps({"chapter_count": len(normalized)}, ensure_ascii=False),
+                 int(time.time())),
+            )
+        return {"template_id": template_id, "chapter_mappings": normalized,
+                "chapter_mapping_status": "matched" if normalized else "no_matching_rows"}
+
     def list_for_user(self, project_id: str, user_id: int) -> list[dict[str, Any]] | None:
         if self._documents.member_role(project_id, user_id) is None:
             return None
