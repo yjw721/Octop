@@ -1176,6 +1176,7 @@ async def list_report_section_drafts(
         raise HTTPException(status_code=404, detail="report section not found")
     return {"items": repo.list_chapter_drafts(report_id, section_code)}
 
+
 @router.get("/reports/{report_id}")
 async def get_project_report(
     report_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)
