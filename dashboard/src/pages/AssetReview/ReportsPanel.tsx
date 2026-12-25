@@ -60,7 +60,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
   const download = useCallback(async (report: AssetReviewReport) => {
     try {
       const blob = await assetReviewApi.downloadReport(report.report_id);
-      saveBlobAsFile(blob, \`\${report.template_code}-draft-v\${report.version}.docx\`);
+      saveBlobAsFile(blob, `${report.template_code}-draft-v${report.version}.docx`);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "报告文件下载失败");
     }
@@ -68,12 +68,12 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
 
   const columns: ColumnsType<AssetReviewReport> = useMemo(() => [
     { title: "报告模板", dataIndex: "template_name" },
-    { title: "版本", dataIndex: "version", width: 80, render: (value: number) => \`v\${value}\` },
+    { title: "版本", dataIndex: "version", width: 80, render: (value: number) => `v${value}` },
     { title: "已确认事实", dataIndex: ["generation_summary", "confirmed_fact_count"], width: 110 },
     {
       title: "变量填充",
       width: 150,
-      render: (_, row) => \`\${row.generation_summary.resolved_variable_count}/\${row.generation_summary.variable_count}\`,
+      render: (_, row) => `${row.generation_summary.resolved_variable_count}/${row.generation_summary.variable_count}`,
     },
     {
       title: "待补充变量",
@@ -83,7 +83,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
     {
       title: "章节",
       width: 100,
-      render: (_, row) => \`\${row.generation_summary.sections_pending_content} 章待写\`,
+      render: (_, row) => `${row.generation_summary.sections_pending_content} 章待写`,
     },
     {
       title: "状态",
@@ -110,7 +110,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
           placeholder="选择已发布报告模板"
           value={templateId}
           onChange={setTemplateId}
-          options={templates.map((item) => ({ value: item.template_id, label: \`\${item.name} · \${item.template_code} v\${item.version}\` }))}
+          options={templates.map((item) => ({ value: item.template_id, label: `${item.name} · ${item.template_code} v${item.version}` }))}
         />
         <Input style={{ width: 180 }} placeholder="对象标识（可选）" value={subjectKey} onChange={(event) => setSubjectKey(event.target.value)} />
         <Input style={{ width: 160 }} placeholder="评估期间（可选）" value={periodKey} onChange={(event) => setPeriodKey(event.target.value)} />
