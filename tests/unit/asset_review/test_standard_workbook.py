@@ -279,3 +279,57 @@ def test_parser_applies_profile_specific_row_limit() -> None:
             "institution.xlsx",
             profile={"max_rows_per_sheet": 1},
         )
+
+
+
+def test_profile_controls_minimum_header_columns_and_fallback_key_columns() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "Field Catalog"
+    dictionary.append(["Title"])
+    dictionary.append(["Code", "Name"])
+    dictionary.append(["ASSET_001", "Asset value"])
+    output = BytesIO()
+    workbook.save(output)
+
+    result = parse_standard_workbook(
+        output.getvalue(),
+        "institution.xlsx",
+        profile={
+            "sheet_roles": {"dictionary": ["Field Catalog"]},
+            "required_sheet_roles": ["dictionary"],
+            "metadata_sheet_tokens": [],
+            "minimum_header_columns": 2,
+            "minimum_data_columns": 2,
+            "field_code_columns": ["Code"],
+            "key_column_tokens": ["unmatched-token"],
+            "fallback_key_column_count": 1,
+        },
+    )
+
+    item = result["items"][0]
+    assert item["canonical_field_code"] == "ASSET_001"
+    assert item["item_key"] == "Code=ASSET_001"
+
+
+def test_profile_rejects_ambiguous_sheet_role_aliases() -> None:
+    workbook = Workbook()
+    workbook.active.title = "Dictionary Mapping"
+    workbook.active.append(["Code", "Name"])
+    workbook.active.append(["FIELD_001", "Asset value"])
+    output = BytesIO()
+    workbook.save(output)
+
+    with pytest.raises(ValueError, match="同时匹配多个业务角色"):
+        parse_standard_workbook(
+            output.getvalue(),
+            "institution.xlsx",
+            profile={
+                "sheet_roles": {
+                    "dictionary": ["Dictionary"],
+                    "field_mapping": ["Mapping"],
+                },
+                "required_sheet_roles": ["dictionary"],
+                "metadata_sheet_tokens": [],
+            },
+        )
