@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from octop.api.common.upload_limit import read_upload_capped
 from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
+from octop.infra.asset_review.report_pipeline import extract_source_blocks
 from octop.infra.asset_review.storage import (
     allocate_document_id,
     delete_document_files,
@@ -25,7 +26,6 @@ from octop.infra.asset_review.storage import (
     write_extracted,
     write_source,
 )
-from octop.infra.asset_review.report_pipeline import extract_source_blocks
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.server import OctopServer
 from octop.infra.users.identity import User
@@ -120,7 +120,7 @@ async def upload_project_document(
     max_upload = getattr(config, "max_upload_bytes", None)
     max_bytes = max_upload if isinstance(max_upload, int) and max_upload > 0 else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
     content = await read_upload_capped(file, max_bytes=max_bytes)
-    filename = Path((file.filename or "upload").replace("\\\\", "/")).name
+    filename = Path((file.filename or "upload").replace(chr(92), "/")).name
     _validate_document(filename, content)
     document_id = allocate_document_id()
     storage_key = write_source(document_id, content)
