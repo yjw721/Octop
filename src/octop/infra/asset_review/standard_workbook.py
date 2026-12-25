@@ -67,9 +67,9 @@ class WorkbookImportProfile:
     )
     chapter_field_code_columns: tuple[str, ...] = (
         "所需统一字段编码",
-        "字段编码",
-        "field_codes",
         "required_field_codes",
+        "field_codes",
+        "Required Field Codes",
     )
     status_column_priority: tuple[str, ...] = (
         "专业确认状态",
