@@ -307,6 +307,14 @@ def test_parser_uses_institution_profile_for_sheet_roles_and_field_aliases() -> 
     )
 
 
+def test_profile_configures_dictionary_field_name_columns() -> None:
+    profile = WorkbookImportProfile.from_mapping(
+        {"field_name_columns": ["Institution Variable", "Legacy Variable"]}
+    )
+
+    assert profile.field_name_columns == ("Institution Variable", "Legacy Variable")
+
+
 def test_parser_rejects_profile_with_unknown_required_sheet_role() -> None:
     with pytest.raises(ValueError, match="unknown roles"):
         parse_standard_workbook(
