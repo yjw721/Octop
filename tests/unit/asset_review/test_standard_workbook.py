@@ -277,5 +277,5 @@ def test_parser_applies_profile_specific_row_limit() -> None:
         parse_standard_workbook(
             _workbook_bytes(),
             "institution.xlsx",
-            profile={"max_rows_per_sheet": 2},
+            profile={"max_rows_per_sheet": 1},
         )
