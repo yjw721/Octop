@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from dataclasses import dataclass, field
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from io import BytesIO
@@ -11,13 +12,113 @@ from typing import Any
 
 from openpyxl import load_workbook
 
-_META_SHEET_TOKENS = ("总览", "填写样例", "说明")
-_REFERENCE_SHEET_TOKENS = ("受控词表",)
-_REQUIRED_SHEETS = ("02_数据字典",)
-_MAX_WORKBOOK_BYTES = 20 * 1024 * 1024
-_MAX_SHEETS = 80
-_MAX_ROWS_PER_SHEET = 20_000
-_MAX_TOTAL_ITEMS = 50_000
+@dataclass(frozen=True)
+class WorkbookImportProfile:
+    """Institution-specific workbook conventions, independent of parser logic."""
+
+    sheet_roles: dict[str, tuple[str, ...]] = field(
+        default_factory=lambda: {
+            "dictionary": ("02_数据字典",),
+            "field_mapping": ("03_字段映射",),
+        }
+    )
+    required_sheet_roles: tuple[str, ...] = ("dictionary",)
+    metadata_sheet_tokens: tuple[str, ...] = ("总览", "填写样例", "说明")
+    reference_sheet_tokens: tuple[str, ...] = ("受控词表",)
+    responsibility_header: str = "填写责任"
+    field_code_columns: tuple[str, ...] = (
+        "标准字段编码（Field Code）", "标准字段编码", "字段编码", "Field Code"
+    )
+    mapping_target_columns: tuple[str, ...] = (
+        "目标标准字段编码（Field Code）", "目标标准字段编码", "目标字段编码", "Target Field Code"
+    )
+    status_column_priority: tuple[str, ...] = (
+        "专业确认状态", "确认状态", "核验状态", "规则状态",
+        "标注状态", "质量状态", "当前有效状态", "状态"
+    )
+    key_column_tokens: tuple[str, ...] = ("id", "编码", "编号", "code")
+    header_scan_rows: int = 8
+    max_workbook_bytes: int = 20 * 1024 * 1024
+    max_sheets: int = 80
+    max_rows_per_sheet: int = 20_000
+    max_total_items: int = 50_000
+
+    @classmethod
+    def from_mapping(
+        cls, raw: dict[str, Any] | "WorkbookImportProfile" | None
+    ) -> "WorkbookImportProfile":
+        if raw is None:
+            return cls()
+        if isinstance(raw, cls):
+            return raw
+        if not isinstance(raw, dict):
+            raise ValueError("asset_review_workbook configuration must be an object")
+        defaults = cls()
+
+        def strings(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
+            value = raw.get(name, default)
+            if isinstance(value, str):
+                value = [value]
+            if not isinstance(value, (list, tuple)):
+                raise ValueError(f"asset_review_workbook.{name} must be a string or list")
+            return tuple(str(item).strip() for item in value if str(item).strip())
+
+        roles_raw = raw.get("sheet_roles", defaults.sheet_roles)
+        if not isinstance(roles_raw, dict):
+            raise ValueError("asset_review_workbook.sheet_roles must be an object")
+        roles: dict[str, tuple[str, ...]] = {}
+        for role, aliases in roles_raw.items():
+            if isinstance(aliases, str):
+                aliases = [aliases]
+            if not isinstance(aliases, (list, tuple)):
+                raise ValueError(f"asset_review_workbook.sheet_roles.{role} must be a list")
+            normalized = tuple(str(alias).strip() for alias in aliases if str(alias).strip())
+            if normalized:
+                roles[str(role).strip()] = normalized
+        try:
+            limits = {
+                name: int(raw.get(name, getattr(defaults, name)))
+                for name in (
+                    "header_scan_rows", "max_workbook_bytes", "max_sheets",
+                    "max_rows_per_sheet", "max_total_items"
+                )
+            }
+        except (TypeError, ValueError) as exc:
+            raise ValueError("asset_review_workbook limits must be integers") from exc
+        if any(value < 1 for value in limits.values()):
+            raise ValueError("asset_review_workbook limits must be positive")
+        required = strings("required_sheet_roles", defaults.required_sheet_roles)
+        unknown = set(required).difference(roles)
+        if unknown:
+            raise ValueError(
+                "asset_review_workbook.required_sheet_roles references unknown roles: "
+                + ", ".join(sorted(unknown))
+            )
+        return cls(
+            sheet_roles=roles,
+            required_sheet_roles=required,
+            metadata_sheet_tokens=strings("metadata_sheet_tokens", defaults.metadata_sheet_tokens),
+            reference_sheet_tokens=strings("reference_sheet_tokens", defaults.reference_sheet_tokens),
+            responsibility_header=str(raw.get("responsibility_header", defaults.responsibility_header)).strip(),
+            field_code_columns=strings("field_code_columns", defaults.field_code_columns),
+            mapping_target_columns=strings("mapping_target_columns", defaults.mapping_target_columns),
+            status_column_priority=strings("status_column_priority", defaults.status_column_priority),
+            key_column_tokens=strings("key_column_tokens", defaults.key_column_tokens),
+            **limits,
+        )
+
+
+def _sheet_role(title: str, profile: WorkbookImportProfile) -> str | None:
+    normalized = title.casefold()
+    for role, aliases in profile.sheet_roles.items():
+        if any(alias.casefold() in normalized for alias in aliases):
+            return role
+    return None
+
+
+def _is_meta_sheet(title: str, profile: WorkbookImportProfile) -> bool:
+    normalized = title.casefold()
+    return any(token.casefold() in normalized for token in profile.metadata_sheet_tokens)
 
 
 def _json_value(value: Any) -> Any:
@@ -42,25 +143,29 @@ def _is_meta_sheet(title: str) -> bool:
     return any(token in title for token in _META_SHEET_TOKENS)
 
 
-def _header_row_index(rows: list[tuple[Any, ...]], title: str) -> int:
-    if any(token in title for token in _REFERENCE_SHEET_TOKENS):
+def _header_row_index(
+    rows: list[tuple[Any, ...]], title: str, profile: WorkbookImportProfile
+) -> int:
+    if any(token.casefold() in title.casefold() for token in profile.reference_sheet_tokens):
         return 0
-    for index, row in enumerate(rows[:8]):
-        if row and _text(row[0]) == "填写责任":
+    for index, row in enumerate(rows[: profile.header_scan_rows]):
+        if row and _text(row[0]) == profile.responsibility_header:
             header_index = index + 1
             if header_index < len(rows):
                 return header_index
-    for index, row in enumerate(rows[:8]):
+    for index, row in enumerate(rows[: profile.header_scan_rows]):
         if sum(bool(_text(value)) for value in row) >= 3:
             return index
     raise ValueError(f"工作表 {title} 未识别到有效表头")
 
 
-def _key_column_indices(headers: list[str], data_rows: list[tuple[Any, ...]]) -> list[int]:
+def _key_column_indices(
+    headers: list[str], data_rows: list[tuple[Any, ...]], profile: WorkbookImportProfile
+) -> list[int]:
     candidates = [
         index
         for index, header in enumerate(headers)
-        if any(token in header.casefold() for token in ("id", "编码", "编号", "code"))
+        if any(token.casefold() in header.casefold() for token in profile.key_column_tokens)
     ]
     if candidates:
         scored = []
@@ -84,33 +189,30 @@ def _item_key(
     return "|".join(parts) if parts else f"row:{row_number}"
 
 
-def _source_status(headers: list[str], payload: dict[str, Any]) -> str:
-    status_priority = (
-        "专业确认状态",
-        "确认状态",
-        "核验状态",
-        "规则状态",
-        "标注状态",
-        "质量状态",
-        "当前有效状态",
-        "状态",
-    )
-    for header in status_priority:
+def _source_status(
+    headers: list[str], payload: dict[str, Any], profile: WorkbookImportProfile
+) -> str:
+    for header in profile.status_column_priority:
         if header in headers:
             return _text(payload.get(header))
     return ""
 
 
-def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
+def parse_standard_workbook(
+    content: bytes,
+    filename: str,
+    profile: WorkbookImportProfile | dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Parse a workbook into a reviewable draft; no imported row is auto-approved.
 
     Headers are discovered per sheet, source column names and row numbers are
     retained, and explanatory/example tabs are excluded.
     """
+    import_profile = WorkbookImportProfile.from_mapping(profile)
     if not content:
         raise ValueError("工作簿内容为空")
-    if len(content) > _MAX_WORKBOOK_BYTES:
-        raise ValueError("工作簿超过 20 MB 导入上限")
+    if len(content) > import_profile.max_workbook_bytes:
+        raise ValueError("工作簿超过配置的导入大小上限")
     if not filename.lower().endswith(".xlsx"):
         raise ValueError("目前仅支持 .xlsx 格式的机构填报工作簿")
 
@@ -120,11 +222,18 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
         raise ValueError("无法读取 Excel 工作簿，请检查文件是否损坏或格式是否正确") from exc
 
     try:
-        if len(workbook.sheetnames) > _MAX_SHEETS:
-            raise ValueError("工作簿工作表数量超过限制")
-        missing = [name for name in _REQUIRED_SHEETS if name not in workbook.sheetnames]
-        if missing:
-            raise ValueError(f"缺少必要工作表：{', '.join(missing)}")
+        if len(workbook.sheetnames) > import_profile.max_sheets:
+            raise ValueError("工作簿工作表数量超过配置的限制")
+        sheet_roles = {
+            name: _sheet_role(name.strip(), import_profile)
+            for name in workbook.sheetnames
+        }
+        available_roles = {role for role in sheet_roles.values() if role is not None}
+        missing_roles = [
+            role for role in import_profile.required_sheet_roles if role not in available_roles
+        ]
+        if missing_roles:
+            raise ValueError("缺少必要工作表角色：" + ", ".join(missing_roles))
 
         items: list[dict[str, Any]] = []
         sheet_summaries: list[dict[str, Any]] = []
@@ -133,17 +242,21 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
 
         for worksheet in workbook.worksheets:
             title = worksheet.title.strip()
-            if _is_meta_sheet(title):
+            if _is_meta_sheet(title, import_profile):
                 continue
             # Guard before materializing worksheet rows: read_only mode limits
             # cell objects, but list(iter_rows()) can still exhaust memory on a
             # maliciously inflated worksheet dimension.
-            if worksheet.max_row and worksheet.max_row > _MAX_ROWS_PER_SHEET + 8:
-                raise ValueError(f"工作表 {title} 数据行超过限制")
+            if (
+                worksheet.max_row
+                and worksheet.max_row
+                > import_profile.max_rows_per_sheet + import_profile.header_scan_rows
+            ):
+                raise ValueError(f"工作表 {title} 数据行超过配置的限制")
             rows = list(worksheet.iter_rows(values_only=True))
             if not rows:
                 continue
-            header_index = _header_row_index(rows, title)
+            header_index = _header_row_index(rows, title, import_profile)
             headers = [_text(value) for value in rows[header_index]]
             while headers and not headers[-1]:
                 headers.pop()
@@ -161,22 +274,22 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
             responsibility = []
             if header_index > 0:
                 preceding = rows[header_index - 1]
-                if preceding and _text(preceding[0]) == "填写责任":
+                if preceding and _text(preceding[0]) == import_profile.responsibility_header:
                     responsibility = [_text(value) for value in preceding[: len(headers)]]
 
             first_data_index = header_index + 1
             if (
                 header_index > 0
                 and rows[header_index - 1]
-                and _text(rows[header_index - 1][0]) == "填写责任"
+                and _text(rows[header_index - 1][0]) == import_profile.responsibility_header
             ):
                 first_data_index += 1
 
             sheet_count = 0
             data_rows = rows[first_data_index:]
-            key_indices = _key_column_indices(headers, data_rows)
-            if len(rows) - first_data_index > _MAX_ROWS_PER_SHEET:
-                raise ValueError(f"工作表 {title} 数据行超过限制")
+            key_indices = _key_column_indices(headers, data_rows, import_profile)
+            if len(rows) - first_data_index > import_profile.max_rows_per_sheet:
+                raise ValueError(f"工作表 {title} 数据行超过配置的限制")
 
             for row_index in range(first_data_index, len(rows)):
                 row = rows[row_index]
@@ -189,16 +302,12 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
                     if header
                 }
                 key = _item_key(headers, payload, row_index + 1, key_indices)
-                if title == "02_数据字典":
+                role = sheet_roles.get(worksheet.title)
+                if role == "dictionary":
                     canonical_code = next(
                         (
                             _text(payload.get(column))
-                            for column in (
-                                "标准字段编码（Field Code）",
-                                "标准字段编码",
-                                "字段编码",
-                                "Field Code",
-                            )
+                            for column in import_profile.field_code_columns
                             if _text(payload.get(column))
                         ),
                         "",
@@ -229,17 +338,18 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
                 items.append(
                     {
                         "sheet_name": title,
+                        "sheet_role": role,
                         "row_number": row_index + 1,
                         "item_key": key,
                         "payload": payload,
                         "responsibility": responsibility,
-                        "source_status": _source_status(headers, payload),
+                        "source_status": _source_status(headers, payload, import_profile),
                         "review_state": "pending",
                     }
                 )
                 sheet_count += 1
-                if len(items) > _MAX_TOTAL_ITEMS:
-                    raise ValueError("工作簿有效数据行总数超过限制")
+                if len(items) > import_profile.max_total_items:
+                    raise ValueError("工作簿有效数据行总数超过配置的限制")
 
             sheet_summaries.append(
                 {
@@ -254,35 +364,23 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
         if not items:
             raise ValueError("工作簿中没有发现可导入的数据行")
 
-        dictionary_code_columns = (
-            "标准字段编码（Field Code）",
-            "标准字段编码",
-            "字段编码",
-            "Field Code",
-        )
         dictionary = {
             _text(
                 next(
                     (
                         item["payload"].get(column)
-                        for column in dictionary_code_columns
+                        for column in import_profile.field_code_columns
                         if _text(item["payload"].get(column))
                     ),
                     "",
                 )
             )
             for item in items
-            if item["sheet_name"] == "02_数据字典"
+            if item.get("sheet_role") == "dictionary"
         }
         dictionary.discard("")
-        mapping_target_columns = (
-            "目标标准字段编码（Field Code）",
-            "目标标准字段编码",
-            "目标字段编码",
-            "Target Field Code",
-        )
         for item in items:
-            if item["sheet_name"] != "03_字段映射":
+            if item.get("sheet_role") != "field_mapping":
                 continue
             target = _text(
                 next(
@@ -300,7 +398,7 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
                         "sheet_name": item["sheet_name"],
                         "row_number": item["row_number"],
                         "code": "unknown_dictionary_reference",
-                        "message": f"目标字段编码 {target} 未在 02_数据字典中找到",
+                        "message": f"目标字段编码 {target} 未在字典角色工作表中找到",
                     }
                 )
 
@@ -315,7 +413,14 @@ def parse_standard_workbook(content: bytes, filename: str) -> dict[str, Any]:
             "sheet_counts": dict(counts),
             "sheets": sheet_summaries,
             "warnings": warnings,
-            "excluded_sheets": [name for name in workbook.sheetnames if _is_meta_sheet(name)],
+            "excluded_sheets": [
+                name
+                for name in workbook.sheetnames
+                if _is_meta_sheet(name, import_profile)
+            ],
+            "sheet_roles": {
+                name: role for name, role in sheet_roles.items() if role is not None
+            },
         }
         return {"summary": summary, "items": items}
     finally:
