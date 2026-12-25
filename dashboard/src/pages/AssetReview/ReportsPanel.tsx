@@ -57,14 +57,14 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
     }
   };
 
-  const download = async (report: AssetReviewReport) => {
+  const download = useCallback(async (report: AssetReviewReport) => {
     try {
       const blob = await assetReviewApi.downloadReport(report.report_id);
       saveBlobAsFile(blob, \`\${report.template_code}-draft-v\${report.version}.docx\`);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "报告文件下载失败");
     }
-  };
+  }, []);
 
   const columns: ColumnsType<AssetReviewReport> = useMemo(() => [
     { title: "报告模板", dataIndex: "template_name" },
@@ -96,7 +96,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
       width: 100,
       render: (_, row) => <Button size="small" icon={<Download size={14} />} onClick={() => void download(row)}>下载 DOCX</Button>,
     },
-  ], []);
+  ], [download]);
 
   return (
     <Card
