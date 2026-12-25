@@ -15,6 +15,10 @@ export default function TemplateManagement() {
   const [newFieldCode, setNewFieldCode] = useState("");
   const [newFieldName, setNewFieldName] = useState("");
   const [savingField, setSavingField] = useState(false);
+  const [chapterCode, setChapterCode] = useState("");
+  const [chapterName, setChapterName] = useState("");
+  const [chapterFields, setChapterFields] = useState("");
+  const [savingChapter, setSavingChapter] = useState(false);
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [businessType, setBusinessType] = useState("");
@@ -119,6 +123,36 @@ export default function TemplateManagement() {
   };
 
   const selectedTemplate = templates.find((item) => item.template_id === selectedTemplateId);
+  const saveChapterMapping = async () => {
+    if (!projectId || !selectedTemplate || !chapterCode.trim() || !chapterName.trim()) {
+      message.warning("请选择模板并填写章节编码和名称");
+      return;
+    }
+    const current = selectedTemplate.structure?.chapter_mappings || [];
+    const next = current.filter((item) => item.chapter_code !== chapterCode.trim());
+    next.push({
+      chapter_code: chapterCode.trim(),
+      chapter_name: chapterName.trim(),
+      chapter_attribute: "待确认",
+      required_field_codes: chapterFields.split(/[;,，；]/).map((item) => item.trim()).filter(Boolean),
+      evidence_source: "",
+      generation_mode: "待配置",
+    });
+    setSavingChapter(true);
+    try {
+      await assetReviewTemplateApi.updateChapters(projectId, selectedTemplate.template_id, next);
+      setTemplates(await assetReviewTemplateApi.list(projectId));
+      setChapterCode("");
+      setChapterName("");
+      setChapterFields("");
+      message.success("章节映射已保存");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "章节映射保存失败，请检查字段编码");
+    } finally {
+      setSavingChapter(false);
+    }
+  };
+
 
   const docxOptions = documents.filter((item) => item.document_name.toLowerCase().endsWith(".docx"))
     .map((item) => ({ value: item.document_id, label: item.document_name }));
@@ -245,6 +279,49 @@ export default function TemplateManagement() {
             scroll={{ x: 900 }}
           />
         ) : <Empty description="请选择已导入的报告模板" />}
+      </Card>
+      <Card title="报告章节映射维护">
+        <Paragraph type="secondary">
+          章节编码、章节名称、所需统一字段编码和资料来源均作为模板配置保存。章节引用的字段编码必须已经存在于当前项目字段字典中。
+        </Paragraph>
+        {selectedTemplate ? (
+          <>
+            <Table
+              rowKey="chapter_code"
+              size="small"
+              pagination={false}
+              dataSource={selectedTemplate.structure?.chapter_mappings || []}
+              locale={{ emptyText: <Empty description="当前模板尚未配置章节映射" /> }}
+              columns={[
+                { title: "章节编码", dataIndex: "chapter_code", key: "chapter_code" },
+                { title: "章节名称", dataIndex: "chapter_name", key: "chapter_name" },
+                { title: "所需字段编码", dataIndex: "required_field_codes", key: "required_field_codes",
+                  render: (value: string[]) => (value || []).join("、") || "未指定" },
+                { title: "章节属性", dataIndex: "chapter_attribute", key: "chapter_attribute" },
+              ]}
+              scroll={{ x: 700 }}
+            />
+            <Row gutter={[8, 8]} style={{ marginTop: 16 }}>
+              <Col xs={24} md={6}>
+                <Input value={chapterCode} onChange={(event) => setChapterCode(event.target.value)}
+                  placeholder="章节编码" maxLength={120} />
+              </Col>
+              <Col xs={24} md={6}>
+                <Input value={chapterName} onChange={(event) => setChapterName(event.target.value)}
+                  placeholder="章节名称" maxLength={300} />
+              </Col>
+              <Col xs={24} md={8}>
+                <Input value={chapterFields} onChange={(event) => setChapterFields(event.target.value)}
+                  placeholder="所需字段编码，多个用逗号分隔" />
+              </Col>
+              <Col xs={24} md={4}>
+                <Button type="primary" block loading={savingChapter} onClick={() => void saveChapterMapping()}>
+                  保存章节
+                </Button>
+              </Col>
+            </Row>
+          </>
+        ) : <Empty description="请先选择已导入的报告模板" />}
       </Card>
     </Space>
   );
