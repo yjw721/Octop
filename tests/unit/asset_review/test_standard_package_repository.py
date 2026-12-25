@@ -269,7 +269,9 @@ def test_active_package_cannot_be_modified_by_review_endpoint(tmp_path: Path) ->
 
 
 
-def test_activation_rolls_back_archive_when_lifecycle_event_insert_fails(tmp_path: Path) -> None:
+def test_activation_rolls_back_archive_when_lifecycle_event_insert_fails(
+    tmp_path: Path,
+) -> None:
     pool, repo = _repo(tmp_path)
     try:
         _package(pool, "pkg-old", "active")
