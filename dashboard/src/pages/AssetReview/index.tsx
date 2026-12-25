@@ -485,6 +485,7 @@ export default function AssetReviewPage() {
             size="small"
             danger
             loading={reviewActionLoading === row.report_id}
+            disabled={row.workflow_status === "rectification"}
             onClick={() => void reviewInboxAction(row, "request_changes")}
           >
             退回
@@ -493,6 +494,7 @@ export default function AssetReviewPage() {
             size="small"
             type="primary"
             loading={reviewActionLoading === row.report_id}
+            disabled={row.workflow_status === "rectification"}
             onClick={() => void reviewInboxAction(row, "approve")}
           >
             通过
