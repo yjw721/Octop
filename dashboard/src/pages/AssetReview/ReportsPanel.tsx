@@ -29,6 +29,13 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
   const [reviewerInputs, setReviewerInputs] = useState<Record<string, string>>({});
   const [workflowComments, setWorkflowComments] = useState<Record<string, string>>({});
   const [transitioningReport, setTransitioningReport] = useState<string>();
+  const [issueModalReport, setIssueModalReport] = useState<AssetReviewReport>();
+  const [issueTitle, setIssueTitle] = useState("");
+  const [issueDescription, setIssueDescription] = useState("");
+  const [issueSeverity, setIssueSeverity] = useState<"low" | "major" | "critical">("major");
+  const [issueSectionCode, setIssueSectionCode] = useState<string>();
+  const [issueResponses, setIssueResponses] = useState<Record<string, string>>({});
+  const [savingIssue, setSavingIssue] = useState<string>();
   const [chapterDrafts, setChapterDrafts] = useState<Record<string, AssetReviewChapterDraft[]>>({});
   const [generatingChapter, setGeneratingChapter] = useState<string>();
   const [editingDraft, setEditingDraft] = useState<AssetReviewChapterDraft>();
@@ -172,6 +179,58 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
     }
   };
 
+  const submitReportIssue = async () => {
+    if (!issueModalReport) return;
+    if (!issueTitle.trim() || !issueDescription.trim()) {
+      message.warning("请填写问题标题和问题描述。");
+      return;
+    }
+    setSavingIssue(issueModalReport.report_id);
+    try {
+      await assetReviewApi.createReportIssue(issueModalReport.report_id, {
+        title: issueTitle.trim(),
+        description: issueDescription.trim(),
+        severity: issueSeverity,
+        ...(issueSectionCode ? { section_code: issueSectionCode } : {}),
+      });
+      message.success("审核问题已登记");
+      setIssueModalReport(undefined);
+      setIssueTitle("");
+      setIssueDescription("");
+      setIssueSeverity("major");
+      setIssueSectionCode(undefined);
+      await loadReportDetails(issueModalReport);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "审核问题登记失败");
+    } finally {
+      setSavingIssue(undefined);
+    }
+  };
+
+  const updateReportIssue = async (report: AssetReviewReport, issue: AssetReviewReportIssue) => {
+    const comment = issueResponses[issue.issue_id] ?? "";
+    if (!comment.trim()) {
+      message.warning(issue.status === "open" ? "请填写整改答复。" : "请填写问题解决意见。");
+      return;
+    }
+    setSavingIssue(issue.issue_id);
+    try {
+      await assetReviewApi.updateReportIssue(
+        issue.issue_id,
+        issue.status === "open"
+          ? { decision: "respond", response_text: comment }
+          : { decision: "resolve", comment },
+      );
+      setIssueResponses((current) => ({ ...current, [issue.issue_id]: "" }));
+      message.success(issue.status === "open" ? "整改答复已提交" : "问题已解决");
+      await loadReportDetails(report);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "问题状态更新失败");
+    } finally {
+      setSavingIssue(undefined);
+    }
+  };
+
   const download = useCallback(async (report: AssetReviewReport) => {
     try {
       const blob = await assetReviewApi.downloadReport(report.report_id);
@@ -288,6 +347,11 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                   <Typography.Text type="secondary">整改事项：{issues.length}</Typography.Text>
                 </Space>
                 <Space wrap style={{ marginBottom: 10 }}>
+                  {detail.workflow_status !== "finalized" ? (
+                    <Button size="small" onClick={() => setIssueModalReport(row)}>
+                      登记审核问题
+                    </Button>
+                  ) : null}
                   {canEditReport ? (
                     <>
                       <Input
@@ -434,6 +498,27 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                         {issue.response_text ? (
                           <Typography.Text type="secondary">答复：{issue.response_text}</Typography.Text>
                         ) : null}
+                        {issue.status === "open" || issue.status === "responded" ? (
+                          <Space.Compact style={{ width: "100%", marginTop: 8 }}>
+                            <Input
+                              size="small"
+                              placeholder={issue.status === "open" ? "填写整改答复" : "填写问题解决意见"}
+                              value={issueResponses[issue.issue_id] ?? ""}
+                              onChange={(event) => setIssueResponses((current) => ({
+                                ...current, [issue.issue_id]: event.target.value,
+                              }))}
+                              maxLength={10000}
+                            />
+                            <Button
+                              size="small"
+                              type="primary"
+                              loading={savingIssue === issue.issue_id}
+                              onClick={() => void updateReportIssue(row, issue)}
+                            >
+                              {issue.status === "open" ? "提交答复" : "确认解决"}
+                            </Button>
+                          </Space.Compact>
+                        ) : null}
                       </Card>
                     ))}
                   </Space>
@@ -550,6 +635,54 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
           );
         }}
       />
+      <Modal
+        title="登记报告审核问题"
+        open={Boolean(issueModalReport)}
+        onCancel={() => setIssueModalReport(undefined)}
+        onOk={() => void submitReportIssue()}
+        confirmLoading={savingIssue === issueModalReport?.report_id}
+        okText="登记问题"
+        cancelText="取消"
+      >
+        <Space direction="vertical" style={{ width: "100%" }} size={10}>
+          <Input
+            placeholder="问题标题"
+            value={issueTitle}
+            onChange={(event) => setIssueTitle(event.target.value)}
+            maxLength={300}
+          />
+          <Input.TextArea
+            placeholder="问题描述、整改要求或需要补充核实的事项"
+            value={issueDescription}
+            onChange={(event) => setIssueDescription(event.target.value)}
+            maxLength={10000}
+            autoSize={{ minRows: 3, maxRows: 8 }}
+          />
+          <Select
+            style={{ width: "100%" }}
+            value={issueSeverity}
+            onChange={setIssueSeverity}
+            options={[
+              { value: "low", label: "提示" },
+              { value: "major", label: "一般问题" },
+              { value: "critical", label: "重大问题" },
+            ]}
+          />
+          <Select
+            allowClear
+            style={{ width: "100%" }}
+            placeholder="关联章节（可选）"
+            value={issueSectionCode}
+            onChange={setIssueSectionCode}
+            options={(issueModalReport
+              ? reportDetails[issueModalReport.report_id]?.sections ?? []
+              : []).map((section) => ({
+                value: section.section_code,
+                label: section.ordinal + ". " + section.section_name,
+              }))}
+          />
+        </Space>
+      </Modal>
       <Modal
         title="人工完善章节"
         open={Boolean(editingDraft)}
