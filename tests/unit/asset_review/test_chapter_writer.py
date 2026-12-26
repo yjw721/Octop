@@ -1,5 +1,6 @@
 from octop.infra.asset_review.chapter_writer import (
     build_chapter_prompt,
+    build_evidence_manifest,
     parse_chapter_response,
     resolve_prompt_profile,
 )
@@ -149,3 +150,40 @@ def test_chapter_prompt_uses_profile_without_replacing_mandatory_guardrails() ->
     assert "说明资产组识别依据" in prompt["user"]
     assert "检查主体名称一致性" in prompt["user"]
     assert "goodwill_impairment" in prompt["user"]
+
+
+def test_evidence_manifest_preserves_values_sources_and_stable_hash() -> None:
+    facts = [
+        {
+            "fact_version_id": "FACT-V2",
+            "field_code": "VALUATION_DATE",
+            "value": "2026-12-01",
+            "unit": "",
+            "subject_key": "SUBJECT-A",
+            "period_key": "2026",
+            "source_document_id": "DOC-2",
+            "source_locator": {"page": 4, "paragraph": 2},
+        },
+        {
+            "fact_version_id": "FACT-V1",
+            "field_code": "SUBJECT_NAME",
+            "value": "测试资产组",
+            "source_document_id": "DOC-1",
+            "source_locator": {"sheet": "基本信息", "row": 3},
+        },
+    ]
+    manifest = build_evidence_manifest(facts)
+    reordered = build_evidence_manifest(list(reversed(facts)))
+    assert manifest["schema_version"] == 1
+    assert manifest["fact_count"] == 2
+    assert manifest["facts"][0]["fact_version_id"] == "FACT-V1"
+    assert manifest["facts"][1]["source_locator"] == {"page": 4, "paragraph": 2}
+    assert manifest["sha256"] == reordered["sha256"]
+    assert manifest["facts"][0]["value"] == "测试资产组"
+
+
+def test_evidence_manifest_deduplicates_fact_versions() -> None:
+    fact = {"fact_version_id": "FACT-V1", "field_code": "SUBJECT_NAME", "value": "A"}
+    manifest = build_evidence_manifest([fact, fact])
+    assert manifest["fact_count"] == 1
+    assert len(manifest["facts"]) == 1
