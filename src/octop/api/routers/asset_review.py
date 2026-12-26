@@ -2435,6 +2435,20 @@ async def list_project_billing_review_tasks(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/billing-review-tasks/{task_id}")
+async def get_project_billing_review_task_detail(
+    project_id: str, task_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    task = repo.get_billing_review_task_detail(project_id=project_id, task_id=task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="billing review task not found")
+    return task
+
+
 @router.patch("/projects/{project_id}/billing-review-tasks/{task_id}")
 async def update_project_billing_review_task(
     project_id: str, task_id: str, body: BillingReviewTaskWrite,
