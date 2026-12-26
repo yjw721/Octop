@@ -289,3 +289,8 @@ def test_coordinated_restore_preflights_archive_before_safety_snapshot_and_mutat
     assert script.index('pg_restore --list < "$DATABASE_PATH"') < script.index(
         'dropdb --if-exists --force'
     )
+
+
+def test_coordinated_restore_inherits_exported_backup_writer_configuration() -> None:
+    script = (DOCKER_DIR / "restore_asset_review_bundle.sh").read_text(encoding="utf-8")
+    assert "OCTOP_RESTORE_WRITER_SERVICES:-${OCTOP_BACKUP_WRITER_SERVICES:-$(read_env_setting OCTOP_BACKUP_WRITER_SERVICES)}" in script
