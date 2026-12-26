@@ -34,6 +34,9 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [recordsText, setRecordsText] = useState("");
   const [billingFile, setBillingFile] = useState<File>();
   const [billingFiles, setBillingFiles] = useState<File[]>([]);
+  const [worksheetOptions, setWorksheetOptions] = useState<Record<string, Array<{ label: string; value: string }>>>({});
+  const [worksheetSelections, setWorksheetSelections] = useState<Record<string, string>>({});
+  const [worksheetLoading, setWorksheetLoading] = useState<Record<string, boolean>>({});
   const [fileBatchResults, setFileBatchResults] = useState<Array<{
     filename: string;
     status: "succeeded" | "failed";
@@ -221,6 +224,8 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     }
   };
 
+  const fileSelectionKey = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;
+
   const stageFileImport = async () => {
     const files = billingFiles.length ? billingFiles : billingFile ? [billingFile] : [];
     if (!selectedMapping || files.length === 0) {
@@ -239,8 +244,14 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     try {
       for (const file of files) {
         try {
+          const selectedSheet = worksheetSelections[fileSelectionKey(file)]
+            || (files.length === 1 ? sheetName.trim() : "");
+          const availableSheets = worksheetOptions[fileSelectionKey(file)] ?? [];
+          if (availableSheets.length > 1 && !selectedSheet) {
+            throw new Error("该工作簿包含多个非空工作表，请先选择要导入的工作表");
+          }
           const result = await assetReviewApi.createBillingFileImport(
-            projectId, selectedMapping, file, sheetName.trim() || undefined,
+            projectId, selectedMapping, file, selectedSheet || undefined,
           );
           latestImportId = result.import.import_id;
           outcomes.push({
@@ -468,14 +479,54 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
               setBillingFiles(files);
               setBillingFile(files[0]);
               setFileBatchResults([]);
+              setWorksheetOptions({});
+              setWorksheetSelections({});
+              for (const file of files.filter((item) => item.name.toLowerCase().endsWith(".xlsx"))) {
+                const key = fileSelectionKey(file);
+                setWorksheetLoading((current) => ({ ...current, [key]: true }));
+                void assetReviewApi.inspectBillingWorkbookWorksheets(projectId, file)
+                  .then((result) => {
+                    const options = result.worksheets.map((sheet) => ({ label: `${sheet.name}${sheet.state === "hidden" ? "（隐藏）" : ""}`, value: sheet.name }));
+                    setWorksheetOptions((current) => ({ ...current, [key]: options }));
+                    if (!result.requires_selection && options[0]) {
+                      setWorksheetSelections((current) => ({ ...current, [key]: options[0].value }));
+                    }
+                  })
+                  .catch((error) => {
+                    setWorksheetOptions((current) => ({ ...current, [key]: [] }));
+                    message.error(`${file.name} 工作表识别失败：${error instanceof Error ? error.message : "无法读取工作簿"}`);
+                  })
+                  .finally(() => setWorksheetLoading((current) => ({ ...current, [key]: false })));
+              }
             }}
           />
-          <Input
-            placeholder="Excel 工作表名称（多工作表时必填）"
-            value={sheetName}
-            onChange={(event) => setSheetName(event.target.value)}
-            style={{ width: 260 }}
-          />
+          {billingFiles.filter((file) => file.name.toLowerCase().endsWith(".xlsx")).map((file) => {
+            const key = fileSelectionKey(file);
+            const options = worksheetOptions[key] ?? [];
+            return (
+              <Space key={key} wrap>
+                <Typography.Text>{file.name}</Typography.Text>
+                <Select
+                  style={{ minWidth: 240 }}
+                  placeholder={options.length > 1 ? "请选择工作表" : "识别工作表中"}
+                  loading={Boolean(worksheetLoading[key])}
+                  disabled={Boolean(worksheetLoading[key]) || options.length === 0}
+                  options={options}
+                  value={worksheetSelections[key]}
+                  onChange={(value) => setWorksheetSelections((current) => ({ ...current, [key]: value }))}
+                />
+              </Space>
+            );
+          })}
+          {billingFiles.length <= 1 && billingFiles[0]?.name.toLowerCase().endsWith(".csv") && (
+            <Input
+              placeholder="CSV 不需要工作表名称"
+              value={sheetName}
+              onChange={(event) => setSheetName(event.target.value)}
+              style={{ width: 260 }}
+              disabled
+            />
+          )}
           <Button onClick={() => void previewFileMapping()} loading={previewLoading} disabled={!selectedMapping || !billingFile || !mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}>预览字段映射</Button>
           <Button onClick={() => void validateMappingFile()} loading={mappingValidationLoading} disabled={!selectedMapping || !billingFile || mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}>全文件验证版本</Button>
           <Button
@@ -494,7 +545,13 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           <Button
             onClick={() => void stageFileImport()}
             loading={importLoading}
-            disabled={!selectedMapping || billingFiles.length === 0 || !mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}
+            disabled={!selectedMapping || billingFiles.length === 0 || importLoading
+              || Object.values(worksheetLoading).some(Boolean)
+              || billingFiles.some((file) => {
+                const options = worksheetOptions[fileSelectionKey(file)] ?? [];
+                return options.length > 1 && !worksheetSelections[fileSelectionKey(file)];
+              })
+              || !mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}
           >
             批量上传 CSV/XLSX 并暂存
           </Button>
