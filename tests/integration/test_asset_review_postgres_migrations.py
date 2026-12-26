@@ -11,7 +11,7 @@ import pytest
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
 
 
-def test_asset_review_postgres_migrations_033_through_043() -> None:
+def test_asset_review_postgres_migrations_033_through_044() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -29,7 +29,7 @@ def test_asset_review_postgres_migrations_033_through_043() -> None:
             migrations = [
                 (version, path) for version, path in _discover("postgresql") if 33 <= version <= 44
             ]
-            assert [version for version, _ in migrations] == list(range(33, 44))
+            assert [version for version, _ in migrations] == list(range(33, 45))
 
             for version_number, path in migrations:
                 if version_number == 41:
@@ -92,6 +92,8 @@ def test_asset_review_postgres_migrations_033_through_043() -> None:
             assert "asset_review_report_workflow_events" in workflow_tables
             assert "asset_review_report_issues" in workflow_tables
             assert "asset_review_report_issue_events" in workflow_tables
+            assert "asset_review_project_members" in workflow_tables
+            assert "asset_review_project_member_events" in workflow_tables
 
             conn.execute(
                 "INSERT INTO asset_review_standard_packages "
