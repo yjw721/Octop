@@ -4,6 +4,7 @@ import type { ColumnsType } from "antd/es/table";
 import type { Dayjs } from "dayjs";
 import { RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
+import ModelBudgetPanel from "./ModelBudgetPanel";
 import type { AssetReviewModelCostSummary, AssetReviewReport } from "../../api/modules/assetReview";
 
 type CurrencyCost = AssetReviewModelCostSummary["estimated_by_currency"][number];
@@ -127,6 +128,8 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
   const statusCounts = summary?.pricing_status_counts ?? {};
 
   return (
+    <>
+    <ModelBudgetPanel projectId={projectId} />
     <Card
       title="模型成本管理"
       extra={<Button icon={<RefreshCw size={14} />} onClick={() => void load()} loading={loading}>刷新</Button>}
@@ -230,5 +233,6 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
         </div>
       ) : null}
     </Card>
+    </>
   );
 }
