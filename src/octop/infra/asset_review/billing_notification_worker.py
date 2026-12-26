@@ -304,10 +304,12 @@ class BillingNotificationWorkerService:
         if recorder is None:
             return
         try:
+            snapshot = self.metrics
+            snapshot["running"] = status == "running"
             recorder(
                 worker_id=self._worker_id,
                 status=status,
-                metrics=self.metrics,
+                metrics=snapshot,
                 host_name=socket.gethostname(),
                 process_id=os.getpid(),
                 error_category=error_category,
@@ -363,9 +365,9 @@ class BillingNotificationWorkerService:
         try:
             await task
         finally:
-            self._persist_worker_state("stopped")
             self._task = None
             self._stop_event = None
+            self._persist_worker_state("stopped")
 
     async def __aenter__(self) -> BillingNotificationWorkerService:
         await self.start()
