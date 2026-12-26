@@ -681,6 +681,13 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports/${encodeURIComponent(importId)}/reconcile`,
       { method: "POST" },
     ),
+  reviewBillingImportLine: (
+    projectId: string, importId: string, lineId: string,
+    body: { decision: "confirm" | "reject"; rationale: string; invocation_id?: string },
+  ) => request<AssetReviewBillingImportLine>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports/${encodeURIComponent(importId)}/lines/${encodeURIComponent(lineId)}/review`,
+    { method: "POST", body: JSON.stringify(body) },
+  ),
   listBillingReconciliationEvents: (
     projectId: string, importId: string, filters?: { lineId?: string; limit?: number; offset?: number },
   ) => {
