@@ -282,3 +282,86 @@ def test_migration_log_rejects_files_owned_by_another_user_on_posix(
     with pytest.raises(OSError, match="owned by the current user"):
         _append_migration_log(tmp_path, {"event": "started"})
 
+
+def test_database_migrate_require_up_to_date_accepts_matching_schema(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    db = _FakeDatabase()
+    monkeypatch.setattr(
+        "octop.cli.commands.database_migrate._open_runtime_database",
+        lambda: (db, tmp_path),
+    )
+    monkeypatch.setattr(
+        "octop.infra.db.migrate.migration_status",
+        lambda _db: {
+            "dialect": "postgresql",
+            "current_version": 20,
+            "latest_version": 20,
+            "pending_versions": [],
+            "pending_count": 0,
+            "up_to_date": True,
+        },
+    )
+    result = CliRunner().invoke(database_migrate, ["--require-up-to-date", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["up_to_date"] is True
+    assert not (tmp_path / "database-migrations.jsonl").exists()
+    assert db.closed
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        {
+            "dialect": "postgresql",
+            "current_version": 19,
+            "latest_version": 20,
+            "pending_versions": [20],
+            "pending_count": 1,
+            "up_to_date": False,
+        },
+        {
+            "dialect": "postgresql",
+            "current_version": 21,
+            "latest_version": 20,
+            "pending_versions": [],
+            "pending_count": 0,
+            "code_behind_database": True,
+            "up_to_date": False,
+        },
+    ],
+)
+def test_database_migrate_require_up_to_date_rejects_incompatible_schema(
+    monkeypatch: Any, tmp_path: Path, status: dict[str, Any]
+) -> None:
+    db = _FakeDatabase()
+    monkeypatch.setattr(
+        "octop.cli.commands.database_migrate._open_runtime_database",
+        lambda: (db, tmp_path),
+    )
+    monkeypatch.setattr(
+        "octop.infra.db.migrate.migration_status", lambda _db: status
+    )
+    result = CliRunner().invoke(database_migrate, ["--require-up-to-date"])
+    assert result.exit_code != 0
+    assert "Database schema is not up to date" in result.output
+    assert "pending" not in (tmp_path / "database-migrations.jsonl").read_text(
+        encoding="utf-8"
+    ) if (tmp_path / "database-migrations.jsonl").exists() else True
+    assert db.closed
+
+
+def test_database_migrate_require_up_to_date_cannot_apply(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    db = _FakeDatabase()
+    monkeypatch.setattr(
+        "octop.cli.commands.database_migrate._open_runtime_database",
+        lambda: (db, tmp_path),
+    )
+    result = CliRunner().invoke(
+        database_migrate, ["--require-up-to-date", "--apply"]
+    )
+    assert result.exit_code != 0
+    assert "cannot be combined with --apply" in result.output
+    assert db.closed
