@@ -152,11 +152,11 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
         projectId, selectedMapping, billingFile, sheetName.trim() || undefined,
       );
       const validation = result.validation;
-      message[validation.validation_status === "passed" ? "success" : "warning"](
-        validation.validation_status === "passed"
-          ? "全文件验证通过：" + validation.valid_count + " 条记录"
-          : "全文件验证未通过：" + validation.invalid_count + " 条记录存在问题",
-      );
+      if (validation.validation_status === "passed") {
+        message.success("全文件验证通过：" + validation.valid_count + " 条记录");
+      } else {
+        message.warning("全文件验证未通过：" + validation.invalid_count + " 条记录存在问题");
+      }
       await loadMappingValidations(selectedMapping);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "映射全文件验证失败");
