@@ -568,7 +568,7 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                         {issue.response_text ? (
                           <Typography.Text type="secondary">答复：{issue.response_text}</Typography.Text>
                         ) : null}
-                        {(issue.status === "open" && ["project_owner", "preparer"].includes(memberRole ?? "")) || (issue.status === "responded" && detail.workflow_status === "rectification" && memberRole === "independent_reviewer") ? (
+                        {(issue.status === "open" && ["project_owner", "preparer"].includes(memberRole ?? "")) || (issue.status === "responded" && detail.workflow_status === "drafting" && memberRole === "project_owner") || (issue.status === "responded" && detail.workflow_status === "rectification" && memberRole === "independent_reviewer") ? (
                           <Space.Compact style={{ width: "100%", marginTop: 8 }}>
                             <Input
                               size="small"
@@ -585,7 +585,7 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                               loading={savingIssue === issue.issue_id}
                               onClick={() => void updateReportIssue(row, issue)}
                             >
-                              {issue.status === "open" ? "提交整改答复" : "复核确认解决"}
+                              {issue.status === "open" ? "提交整改答复" : "确认问题解决"}
                             </Button>
                           </Space.Compact>
                         ) : null}
