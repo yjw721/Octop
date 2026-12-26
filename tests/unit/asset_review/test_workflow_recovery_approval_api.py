@@ -10,6 +10,7 @@ from octop.api.routers.asset_review import (
     WorkflowRecoveryApprovalDecision,
     WorkflowRecoveryApprovalRequest,
     decide_workflow_recovery_approval,
+    list_workflow_recovery_approvals,
     request_workflow_recovery_approval,
 )
 from octop.infra.db.migrate import run_migrations
@@ -116,6 +117,17 @@ async def test_recovery_approval_requires_independent_reviewer_and_never_replays
         assert requested["replay_enqueued"] is False
         assert len(approval["events"]) == 1
         assert approval["events"][0]["event_type"] == "requested"
+
+        owner_view = await list_workflow_recovery_approvals(
+            run["run_id"], server=server, user=_user(owner_id)
+        )
+        reviewer_view = await list_workflow_recovery_approvals(
+            run["run_id"], server=server, user=_user(reviewer_id)
+        )
+        assert owner_view["can_request"] is True
+        assert owner_view["items"][0]["can_decide"] is False
+        assert reviewer_view["can_request"] is False
+        assert reviewer_view["items"][0]["can_decide"] is True
 
         with pytest.raises(HTTPException) as duplicate:
             await request_workflow_recovery_approval(
