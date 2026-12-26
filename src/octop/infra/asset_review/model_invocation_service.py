@@ -46,6 +46,19 @@ class ModelInvocationResult:
     output_tokens: int | None
     total_tokens: int | None
     cached_input_tokens: int | None = None
+    provider_request_id: str | None = None
+
+
+def _provider_request_id(response: Any) -> str | None:
+    """Read only provider-neutral response identifiers; never infer vendor-specific paths."""
+    metadata = getattr(response, "response_metadata", None)
+    metadata = metadata if isinstance(metadata, dict) else {}
+    candidates = (getattr(response, "id", None), metadata.get("id"), metadata.get("request_id"))
+    for candidate in candidates:
+        if isinstance(candidate, str) and candidate.strip():
+            value = candidate.strip()
+            return value[:256]
+    return None
 
 
 def _non_negative_int(value: Any) -> int | None:
@@ -113,4 +126,5 @@ class ModelInvocationService:
             output_tokens=output_tokens,
             total_tokens=total_tokens,
             cached_input_tokens=cached_input_tokens,
+            provider_request_id=_provider_request_id(response),
         )
