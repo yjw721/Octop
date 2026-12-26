@@ -2318,7 +2318,7 @@ class AssetReviewRepo:
                     str(node["node_execution_id"]), ts, ts,
                 ),
             )
-            if conn.execute("SELECT changes()").fetchone()[0] != 1:
+            if claim_update.rowcount != 1:
                 return None
             conn.execute(
                 "UPDATE asset_review_workflow_runs SET status = 'running', "
