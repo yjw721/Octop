@@ -6863,3 +6863,102 @@ class AssetReviewRepo:
             items.append(item)
         return {"items": items, "total": int(total["total"] if total is not None else 0),
                 "limit": limit, "offset": offset}
+
+
+    def summarize_billing_notification_delivery(
+        self, *, project_id: str, channel_key: str | None = None,
+        task_type: str | None = None, created_after: int | None = None,
+        created_before: int | None = None,
+    ) -> dict[str, Any]:
+        """Summarize notification delivery without exposing payloads or credentials."""
+        if created_after is not None and created_after < 0:
+            raise ValueError("created_after must be non-negative")
+        if created_before is not None and created_before < 0:
+            raise ValueError("created_before must be non-negative")
+        if created_after is not None and created_before is not None and created_before < created_after:
+            raise ValueError("created_before must be greater than or equal to created_after")
+        where = ["o.project_id = ?"]
+        params: list[Any] = [project_id]
+        if channel_key is not None:
+            where.append("o.channel_key = ?")
+            params.append(channel_key)
+        if task_type is not None:
+            where.append("t.task_type = ?")
+            params.append(task_type)
+        if created_after is not None:
+            where.append("o.created_at >= ?")
+            params.append(created_after)
+        if created_before is not None:
+            where.append("o.created_at <= ?")
+            params.append(created_before)
+        predicate = " AND ".join(where)
+        join = (
+            " FROM asset_review_billing_notification_outbox o "
+            "JOIN asset_review_billing_review_tasks t ON t.project_id = o.project_id "
+            "AND t.task_id = o.task_id WHERE " + predicate
+        )
+        aggregate = (
+            "SELECT COUNT(*) AS total_notifications, "
+            "SUM(CASE WHEN o.status = 'pending' THEN 1 ELSE 0 END) AS pending, "
+            "SUM(CASE WHEN o.status = 'processing' THEN 1 ELSE 0 END) AS processing, "
+            "SUM(CASE WHEN o.status = 'sent' THEN 1 ELSE 0 END) AS sent, "
+            "SUM(CASE WHEN o.status = 'failed' THEN 1 ELSE 0 END) AS failed, "
+            "SUM(CASE WHEN o.status = 'dead' THEN 1 ELSE 0 END) AS dead, "
+            "SUM(CASE WHEN o.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled, "
+            "AVG(CASE WHEN o.status = 'sent' THEN o.sent_at - o.created_at END) AS average_delivery_seconds, "
+            "AVG(CASE WHEN o.status = 'sent' THEN o.attempt_count END) AS average_attempts_for_delivery"
+            + join
+        )
+        channel_query = (
+            "SELECT o.channel_key, COUNT(*) AS total_notifications, "
+            "SUM(CASE WHEN o.status = 'sent' THEN 1 ELSE 0 END) AS sent, "
+            "SUM(CASE WHEN o.status = 'failed' THEN 1 ELSE 0 END) AS failed, "
+            "SUM(CASE WHEN o.status = 'dead' THEN 1 ELSE 0 END) AS dead, "
+            "SUM(CASE WHEN o.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled"
+            + join + " GROUP BY o.channel_key ORDER BY o.channel_key"
+        )
+        task_query = (
+            "SELECT t.task_type, COUNT(*) AS total_notifications, "
+            "SUM(CASE WHEN o.status = 'sent' THEN 1 ELSE 0 END) AS sent, "
+            "SUM(CASE WHEN o.status = 'failed' THEN 1 ELSE 0 END) AS failed, "
+            "SUM(CASE WHEN o.status = 'dead' THEN 1 ELSE 0 END) AS dead, "
+            "SUM(CASE WHEN o.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled"
+            + join + " GROUP BY t.task_type ORDER BY t.task_type"
+        )
+        with self._db.connect() as conn:
+            row = conn.execute(aggregate, tuple(params)).fetchone()
+            channels = conn.execute(channel_query, tuple(params)).fetchall()
+            task_types = conn.execute(task_query, tuple(params)).fetchall()
+        result = dict(row) if row is not None else {}
+        for key in (
+            "total_notifications", "pending", "processing", "sent",
+            "failed", "dead", "cancelled",
+        ):
+            result[key] = int(result.get(key) or 0)
+        terminal = result["sent"] + result["dead"]
+        result["delivery_success_rate"] = (
+            result["sent"] / terminal if terminal else None
+        )
+        result["delivery_failure_rate"] = (
+            result["dead"] / terminal if terminal else None
+        )
+        result["terminal_delivery_count"] = terminal
+        result["by_channel"] = [
+            {**dict(item), **{
+                key: int(item[key] or 0)
+                for key in ("total_notifications", "sent", "failed", "dead", "cancelled")
+            }}
+            for item in channels
+        ]
+        result["by_task_type"] = [
+            {**dict(item), **{
+                key: int(item[key] or 0)
+                for key in ("total_notifications", "sent", "failed", "dead", "cancelled")
+            }}
+            for item in task_types
+        ]
+        result["filters"] = {
+            "channel_key": channel_key, "task_type": task_type,
+            "created_after": created_after, "created_before": created_before,
+        }
+        return result
