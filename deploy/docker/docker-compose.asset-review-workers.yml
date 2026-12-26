@@ -66,7 +66,7 @@ services:
       - asset-review-notification-worker
       - --worker-id
       - ${OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID:-asset-review-notification-01}
-    ports: []
+    ports: !reset []
     volumes:
       - asset-review-notification-state:/data/.octop
       - asset-review-documents:/data/asset-review-documents
