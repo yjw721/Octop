@@ -266,7 +266,7 @@ async def test_billing_file_import_api_parses_csv_and_uses_selected_mapping(tmp_
             "currency": "Currency", "amount": "Amount",
         },
     )
-    payload = b"Record ID,Model,Operation,Timestamp,Currency,Amount\\nr-1,m/model,generate,1800000000,USD,0.1\\n"
+    payload = b"Record ID,Model,Operation,Timestamp,Currency,Amount\nr-1,m/model,generate,1800000000,USD,0.1\n"
     delivered = False
 
     async def receive():
