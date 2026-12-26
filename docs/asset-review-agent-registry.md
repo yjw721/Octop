@@ -52,3 +52,10 @@ This increment supplies the registry abstraction and orchestrator compatibility.
 When an AgentRegistry is supplied to WorkflowOrchestrator or WorkflowWorker, the runtime keeps the registry reference rather than copying its current entries. Explicit registration replacement therefore affects subsequent node resolutions without reconstructing the orchestrator/worker. A plain Mapping is still copied at construction to avoid surprising mutation of caller-owned dictionaries.
 
 This is a process-local runtime capability, not a distributed hot-deployment mechanism. In a multi-worker deployment, each process must receive the same approved registry version through controlled application startup/reload. A running node retains the handler it resolved at the beginning of that execution; replacement affects later node claims/executions only.
+
+## Durable worker registry semantics
+
+- `WorkflowWorker` now retains the live `AgentRegistry` reference, matching `WorkflowOrchestrator`; a controlled handler replacement is visible to nodes claimed after the replacement.
+- When callers provide a plain `Mapping`, the worker still takes an isolated dictionary snapshot. This avoids unexpected mutation through arbitrary mapping implementations.
+- A handler already resolved for an executing node is not swapped mid-execution. Registry replacement affects subsequent handler resolution only.
+- This is an in-process registry behavior, not cross-process hot deployment. Multi-worker deployments still require a coordinated release/reload policy.
