@@ -383,6 +383,38 @@ describe("assetReviewApi billing import contracts", () => {
     );
   });
 
+  it("creates and lists append-only billing review notes with evidence references", async () => {
+    vi.mocked(request).mockResolvedValueOnce({
+      items: [{
+        note_id: "note-1", project_id: "project-one", task_id: "task-1",
+        parent_note_id: null, note_type: "review", content: "请核对账单差异",
+        created_by: 7, created_at: 100,
+        evidence: [{ evidence_id: "evidence-1", filename: "invoice.pdf", sha256: "a".repeat(64), byte_size: 8 }],
+      }], total: 1, limit: 50, offset: 0,
+    });
+    const listed = await assetReviewApi.listBillingReviewTaskNotes("project one", "task/1");
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project%20one/billing-review-tasks/task%2F1/notes?limit=50&offset=0",
+    );
+    expect(listed.items[0].evidence[0].evidence_id).toBe("evidence-1");
+
+    vi.mocked(request).mockResolvedValueOnce({ note: listed.items[0] });
+    await assetReviewApi.createBillingReviewTaskNote("project one", "task/1", {
+      note_type: "reply", content: "已核对", parent_note_id: "note-1",
+      evidence_ids: ["evidence-1"],
+    });
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project%20one/billing-review-tasks/task%2F1/notes",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          note_type: "reply", content: "已核对", parent_note_id: "note-1",
+          evidence_ids: ["evidence-1"],
+        }),
+      },
+    );
+  });
+
   it("lists, uploads and downloads immutable billing review task evidence", async () => {
     vi.mocked(request).mockResolvedValueOnce({
       items: [{
