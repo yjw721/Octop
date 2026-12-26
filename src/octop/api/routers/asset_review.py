@@ -1615,22 +1615,41 @@ async def cancel_workflow_run(
 async def list_project_model_invocations(
     project_id: str,
     report_id: str | None = None,
-    limit: int = 100,
+    workflow_run_id: str | None = None,
+    node_execution_id: str | None = None,
+    status: str | None = None,
+    pricing_status: str | None = None,
+    model_ref: str | None = None,
+    created_after: int | None = None,
+    created_before: int | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
-    """List privacy-preserving model usage metadata for project members."""
+    """List privacy-preserving, paginated model invocation details."""
     repo = _repo(server)
     _project_or_404(repo, project_id, user)
     if report_id:
         report = repo.get_report(report_id)
         if report is None or str(report.get("project_id")) != project_id:
             raise HTTPException(status_code=404, detail="report not found")
-    return {
-        "items": repo.list_model_invocations(
-            project_id=project_id, report_id=report_id, limit=limit
+    try:
+        return repo.list_model_invocation_details(
+            project_id=project_id,
+            report_id=report_id,
+            workflow_run_id=workflow_run_id,
+            node_execution_id=node_execution_id,
+            status=status,
+            pricing_status=pricing_status,
+            model_ref=model_ref,
+            created_after=created_after,
+            created_before=created_before,
+            limit=limit,
+            offset=offset,
         )
-    }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/projects/{project_id}/model-invocation-summary")
