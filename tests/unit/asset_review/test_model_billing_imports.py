@@ -1392,4 +1392,32 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
     assert [item["event_type"] for item in events["items"]] == [
         "queued", "claimed", "failed", "retried", "dead_lettered",
     ]
+
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_billing_review_tasks SET due_at = 11000 "
+            "WHERE project_id = ? AND task_id = ?",
+            (project_id, task["task_id"]),
+        )
+    rescheduled = repo.enqueue_due_billing_sla_notifications(
+        project_id=project_id, as_of=10880,
+    )
+    assert rescheduled["created"] == 1
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_billing_review_tasks SET status = 'completed' "
+            "WHERE project_id = ? AND task_id = ?",
+            (project_id, task["task_id"]),
+        )
+    assert repo.claim_billing_notifications(
+        worker_id="notification-worker-c", now=10881,
+    ) == []
+    cancelled = repo.list_billing_notifications(
+        project_id=project_id, task_id=task["task_id"], status="cancelled",
+    )
+    assert cancelled["total"] == 1
+    cancelled_events = repo.list_billing_notification_events(
+        project_id=project_id, notification_id=cancelled["items"][0]["notification_id"],
+    )
+    assert cancelled_events["items"][-1]["event_type"] == "cancelled"
     pool.close()
