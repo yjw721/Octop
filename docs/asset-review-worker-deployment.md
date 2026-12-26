@@ -992,7 +992,10 @@ The registry is an operational snapshot, not an immutable audit log and not a
 leader-election mechanism. Worker IDs must remain unique among simultaneously
 running processes. A restarted process may reuse an ID after the previous
 process has stopped or its heartbeat has gone stale; orchestration should still
-prefer distinct stable IDs per replica to preserve attribution.
+prefer distinct stable IDs per replica to preserve attribution. Heartbeats are
+refreshed after each worker iteration and during long provider deliveries when
+the delivery lease is renewed, so a healthy long-running send is not reported
+stale merely because the provider call has not returned yet.
 
 
 ### Operations API
