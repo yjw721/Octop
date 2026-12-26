@@ -363,7 +363,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           rows={4}
           placeholder={'JSON 字段映射示例：{"external_record_key":"record.id","model_ref":"model","operation":"usage.operation","occurred_at":"timestamp","currency":"billing.currency","amount":"billing.amount"}'}
         />
-        <Card size="small" title="已启用映射版本" style={{ marginTop: 12 }}>
+        <Card size="small" title="字段映射版本" style={{ marginTop: 12 }}>
           <Table
             rowKey="mapping_id"
             size="small"
