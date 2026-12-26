@@ -212,6 +212,35 @@ export interface AssetReviewModelBudgetRevision {
   created_at: number;
 }
 
+export interface AssetReviewModelBudgetAlertEvent {
+  event_id: string;
+  project_id: string;
+  budget_id: string;
+  event_key: string;
+  event_type: "threshold_reached" | "over_budget";
+  threshold_percent?: number | null;
+  currency: string;
+  budget_amount: string;
+  consumed_amount: string;
+  consumption_percent: number;
+  period_start: number;
+  period_end: number;
+  status: "open" | "acknowledged" | "closed";
+  observed_at: number;
+  updated_at: number;
+  updated_by?: number | null;
+}
+
+export interface AssetReviewModelBudgetAlertEventHistory {
+  history_id: string;
+  event_id: string;
+  project_id: string;
+  actor_user_id: number;
+  action: "acknowledged" | "closed" | "reopened";
+  comment: string;
+  created_at: number;
+}
+
 export interface AssetReviewModelBudgetSummary {
   budget_id: string;
   project_id: string;
@@ -500,6 +529,51 @@ export const assetReviewApi = {
   listModelBudgetRevisions: (projectId: string, budgetId: string, limit = 50, offset = 0) =>
     request<{ items: AssetReviewModelBudgetRevision[]; limit: number; offset: number }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/model-budgets/${encodeURIComponent(budgetId)}/revisions?limit=${limit}&offset=${offset}`,
+    ),
+  evaluateModelBudgetAlertEvents: (projectId: string) =>
+    request<{ created_count: number; items: AssetReviewModelBudgetAlertEvent[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budget-alert-events/evaluate`,
+      { method: "POST" },
+    ),
+  listModelBudgetAlertEvents: (
+    projectId: string,
+    filters?: { status?: AssetReviewModelBudgetAlertEvent["status"]; limit?: number; offset?: number },
+  ) => {
+    const params = new URLSearchParams();
+    if (filters?.status) params.set("status", filters.status);
+    params.set("limit", String(filters?.limit ?? 50));
+    params.set("offset", String(filters?.offset ?? 0));
+    return request<{
+      items: AssetReviewModelBudgetAlertEvent[];
+      total: number;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budget-alert-events?${params.toString()}`,
+    );
+  },
+  updateModelBudgetAlertEventStatus: (
+    projectId: string,
+    eventId: string,
+    status: AssetReviewModelBudgetAlertEvent["status"],
+    comment = "",
+  ) =>
+    request<{ event: AssetReviewModelBudgetAlertEvent }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budget-alert-events/${encodeURIComponent(eventId)}/status`,
+      { method: "POST", body: JSON.stringify({ status, comment }) },
+    ),
+  listModelBudgetAlertEventHistory: (
+    projectId: string,
+    eventId: string,
+    limit = 50,
+    offset = 0,
+  ) =>
+    request<{
+      items: AssetReviewModelBudgetAlertEventHistory[];
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budget-alert-events/${encodeURIComponent(eventId)}/history?limit=${limit}&offset=${offset}`,
     ),
   listModelBudgets: (projectId: string) =>
     request<{ items: Array<AssetReviewModelBudget & { summary: AssetReviewModelBudgetSummary }> }>(
