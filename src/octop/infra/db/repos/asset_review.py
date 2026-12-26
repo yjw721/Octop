@@ -6030,6 +6030,133 @@ class AssetReviewRepo:
                 "total": int(total["total"] if total is not None else 0),
                 "limit": limit, "offset": offset}
 
+    def summarize_billing_review_sla(
+        self, *, project_id: str, as_of: int | None = None,
+        assigned_to: int | None = None, task_type: str | None = None,
+        created_after: int | None = None, created_before: int | None = None,
+    ) -> dict[str, Any]:
+        """Summarize SLA delivery and processing durations without mutating task state."""
+        evaluated_at = now_ts() if as_of is None else int(as_of)
+        if evaluated_at < 0:
+            raise ValueError("as_of must be a non-negative Unix timestamp")
+        if created_after is not None and created_after < 0:
+            raise ValueError("created_after must be a non-negative Unix timestamp")
+        if created_before is not None and created_before < 0:
+            raise ValueError("created_before must be a non-negative Unix timestamp")
+        if created_after is not None and created_before is not None and created_after > created_before:
+            raise ValueError("created_after must not be later than created_before")
+        where = ["t.project_id = ?"]
+        params: list[Any] = [project_id]
+        for column, value in (
+            ("t.assigned_to", assigned_to), ("t.task_type", task_type),
+            ("t.created_at >= ", created_after), ("t.created_at <= ", created_before),
+        ):
+            if value is not None:
+                if column.endswith(" "):
+                    where.append(column + "?")
+                else:
+                    where.append(column + " = ?")
+                params.append(value)
+        predicate = " AND ".join(where)
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT t.task_id, t.task_type, t.assigned_to, u.username AS assignee_username, "
+                "t.status, t.created_at, t.completed_at, t.due_at "
+                "FROM asset_review_billing_review_tasks t "
+                "LEFT JOIN users u ON u.id = t.assigned_to "
+                f"WHERE {predicate} ORDER BY t.created_at, t.task_id",
+                tuple(params),
+            ).fetchall()
+
+        def blank() -> dict[str, Any]:
+            return {
+                "total_tasks": 0, "sla_tasks": 0, "completed_tasks": 0,
+                "completed_on_time": 0, "completed_late": 0, "active_overdue": 0,
+                "completion_rate": None, "on_time_rate": None,
+                "average_processing_seconds": None, "average_lateness_seconds": None,
+                "average_active_overdue_seconds": None,
+            }
+
+        def accumulate(target: dict[str, Any], row: Any) -> None:
+            target["total_tasks"] += 1
+            due_at = row["due_at"]
+            completed_at = row["completed_at"]
+            created_at = int(row["created_at"])
+            is_completed = row["status"] == "completed" and completed_at is not None
+            if due_at is not None:
+                target["sla_tasks"] += 1
+            if is_completed:
+                target["completed_tasks"] += 1
+                duration = max(0, int(completed_at) - created_at)
+                target.setdefault("_processing_total", 0)
+                target["_processing_total"] += duration
+                if due_at is not None:
+                    if int(completed_at) <= int(due_at):
+                        target["completed_on_time"] += 1
+                    else:
+                        target["completed_late"] += 1
+                        target.setdefault("_lateness_total", 0)
+                        target["_lateness_total"] += int(completed_at) - int(due_at)
+            elif due_at is not None and row["status"] in {"open", "assigned", "in_progress"}:
+                overdue = max(0, evaluated_at - int(due_at))
+                if overdue > 0:
+                    target["active_overdue"] += 1
+                    target.setdefault("_active_overdue_total", 0)
+                    target["_active_overdue_total"] += overdue
+
+        overall = blank()
+        by_task_type: dict[str, dict[str, Any]] = {}
+        by_assignee: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            accumulate(overall, row)
+            type_key = str(row["task_type"] or "unclassified")
+            type_metrics = by_task_type.setdefault(type_key, {"key": type_key, **blank()})
+            accumulate(type_metrics, row)
+            assignee_key = str(row["assigned_to"]) if row["assigned_to"] is not None else "unassigned"
+            assignee_metrics = by_assignee.setdefault(assignee_key, {
+                "key": assignee_key,
+                "label": row["assignee_username"] or ("未分配" if assignee_key == "unassigned" else assignee_key),
+                **blank(),
+            })
+            accumulate(assignee_metrics, row)
+
+        def finalize(metrics: dict[str, Any]) -> dict[str, Any]:
+            completed = metrics["completed_tasks"]
+            sla_completed = metrics["completed_on_time"] + metrics["completed_late"]
+            metrics["completion_rate"] = (
+                round(completed / metrics["total_tasks"], 6) if metrics["total_tasks"] else None
+            )
+            metrics["on_time_rate"] = (
+                round(metrics["completed_on_time"] / sla_completed, 6) if sla_completed else None
+            )
+            metrics["average_processing_seconds"] = (
+                round(metrics.pop("_processing_total") / completed, 2)
+                if completed else None
+            )
+            lateness_count = metrics["completed_late"]
+            metrics["average_lateness_seconds"] = (
+                round(metrics.pop("_lateness_total") / lateness_count, 2)
+                if lateness_count else None
+            )
+            active_count = metrics["active_overdue"]
+            metrics["average_active_overdue_seconds"] = (
+                round(metrics.pop("_active_overdue_total") / active_count, 2)
+                if active_count else None
+            )
+            return metrics
+
+        return {
+            "project_id": project_id,
+            "as_of": evaluated_at,
+            "filters": {
+                "assigned_to": assigned_to, "task_type": task_type,
+                "created_after": created_after, "created_before": created_before,
+            },
+            "overall": finalize(overall),
+            "by_task_type": [finalize(value) for _, value in sorted(by_task_type.items())],
+            "by_assignee": [finalize(value) for _, value in sorted(by_assignee.items())],
+        }
+
     def list_overdue_billing_review_tasks(
         self, *, project_id: str, as_of: int | None = None,
         assigned_to: int | None = None, limit: int = 50, offset: int = 0,
