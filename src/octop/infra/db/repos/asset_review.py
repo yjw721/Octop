@@ -6632,13 +6632,13 @@ class AssetReviewRepo:
                     notification_id = new_ulid()
                     result = conn.execute(
                         "INSERT INTO asset_review_billing_notification_outbox "
-                        "(notification_id, project_id, task_id, rule_id, recipient_user_id, "
+                        "(notification_id, project_id, task_id, rule_id, task_due_at, recipient_user_id, "
                         "channel_key, dedupe_key, payload_json, status, attempt_count, "
                         "available_at, created_at, updated_at) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?) "
                         "ON CONFLICT(dedupe_key) DO NOTHING",
                         (notification_id, rule["project_id"], rule["task_id"], rule["rule_id"],
-                         recipient, rule["channel_key"], dedupe_key,
+                         due_at, recipient, rule["channel_key"], dedupe_key,
                          json.dumps(payload, ensure_ascii=False, sort_keys=True),
                          evaluated_at, evaluated_at, evaluated_at),
                     )
@@ -6663,6 +6663,34 @@ class AssetReviewRepo:
             raise ValueError("now must be a non-negative Unix timestamp")
         claimed: list[dict[str, Any]] = []
         with self._db.transaction() as conn:
+            stale_query = (
+                "SELECT o.* FROM asset_review_billing_notification_outbox o "
+                "JOIN asset_review_billing_review_tasks t ON t.project_id = o.project_id "
+                "AND t.task_id = o.task_id "
+                "WHERE o.status IN ('pending', 'failed') AND "
+                "(t.status NOT IN ('open', 'assigned', 'in_progress') "
+                "OR t.due_at IS NULL OR t.due_at <> o.task_due_at)"
+            )
+            if self._db.dialect == "postgresql":
+                stale_query += " FOR UPDATE OF o"
+            stale_rows = conn.execute(stale_query).fetchall()
+            for stale in stale_rows:
+                conn.execute(
+                    "UPDATE asset_review_billing_notification_outbox SET status = 'cancelled', "
+                    "updated_at = ?, last_error = 'task state or deadline changed before delivery' "
+                    "WHERE notification_id = ? AND status IN ('pending', 'failed')",
+                    (claimed_at, stale["notification_id"]),
+                )
+                conn.execute(
+                    "INSERT INTO asset_review_billing_notification_events "
+                    "(event_id, project_id, notification_id, event_type, attempt_number, "
+                    "worker_id, detail_json, created_at) "
+                    "VALUES (?, ?, ?, 'cancelled', ?, ?, ?, ?)",
+                    (new_ulid(), stale["project_id"], stale["notification_id"],
+                     int(stale["attempt_count"]), worker_id,
+                     json.dumps({"reason": "task_state_or_deadline_changed"}, sort_keys=True),
+                     claimed_at),
+                )
             query = (
                 "SELECT * FROM asset_review_billing_notification_outbox "
                 "WHERE (status IN ('pending', 'failed') AND available_at <= ?) "
@@ -6797,7 +6825,7 @@ class AssetReviewRepo:
     ) -> dict[str, Any]:
         if not 1 <= limit <= 200 or offset < 0:
             raise ValueError("invalid notification pagination")
-        if status is not None and status not in {"pending", "processing", "sent", "failed", "dead"}:
+        if status is not None and status not in {"pending", "processing", "sent", "failed", "dead", "cancelled"}:
             raise ValueError("unsupported notification status")
         where = ["project_id = ?"]
         params: list[Any] = [project_id]
