@@ -6,6 +6,9 @@ from typing import Any
 import pytest
 
 from octop.infra.asset_review.billing_notification_providers import (
+    BillingNotificationDeliveryError,
+    BillingNotificationPermanentError,
+    BillingNotificationRateLimited,
     BillingNotificationProviderRegistry,
 )
 from octop.infra.asset_review.billing_notification_worker import (
@@ -52,7 +55,7 @@ class FakeRepository:
 
     def finish_billing_notification(self, **kwargs):
         self.finished.append(kwargs)
-        return kwargs
+        return {**kwargs, "status": "dead" if not kwargs.get("retryable", True) else "failed"}
 
 
 def _notification(notification_id: str, channel_key: str = "internal.test") -> dict[str, Any]:
@@ -217,3 +220,43 @@ async def test_worker_skips_provider_when_task_is_no_longer_deliverable() -> Non
     assert provider.sent == []
     assert repository.finished == []
     assert repository.validation_calls[0]["notification_id"] == "notification-stale"
+
+
+@pytest.mark.asyncio
+async def test_worker_dead_letters_permanent_provider_rejections_immediately() -> None:
+    provider = FakeProvider(BillingNotificationPermanentError("invalid recipient"))
+    repository = FakeRepository([_notification("notification-permanent")])
+    worker = BillingNotificationWorkerService(
+        repository=repository, providers=_registry(provider), worker_id="notification-worker",
+    )
+
+    await worker.run_once()
+
+    failure = repository.finished[0]
+    assert failure["retryable"] is False
+    assert failure["error_category"] == "permanent_rejection"
+    assert worker.metrics["dead_lettered"] == 1
+    assert worker.metrics["provider_errors_by_category"] == {"permanent_rejection": 1}
+
+
+@pytest.mark.asyncio
+async def test_worker_honors_provider_rate_limit_retry_after_and_exposes_metrics() -> None:
+    provider = FakeProvider(BillingNotificationRateLimited("slow down", retry_after_seconds=17))
+    repository = FakeRepository([_notification("notification-rate-limited")])
+    worker = BillingNotificationWorkerService(
+        repository=repository, providers=_registry(provider), worker_id="notification-worker",
+        retry_base_seconds=3, retry_max_seconds=30,
+    )
+
+    await worker.run_once()
+
+    failure = repository.finished[0]
+    assert failure["error_category"] == "rate_limited"
+    assert failure["retry_after_seconds"] == 17
+    assert failure["retryable"] is True
+    metrics = worker.metrics
+    assert metrics["claimed"] == 1
+    assert metrics["failed"] == 1
+    assert metrics["provider_errors_by_category"] == {"rate_limited": 1}
+    metrics["provider_errors_by_category"]["rate_limited"] = 99
+    assert worker.metrics["provider_errors_by_category"] == {"rate_limited": 1}
