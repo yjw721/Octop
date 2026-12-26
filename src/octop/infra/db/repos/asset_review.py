@@ -2440,14 +2440,17 @@ class AssetReviewRepo:
             updated = conn.execute(
                 "UPDATE asset_review_workflow_side_effects SET status = ?, "
                 "external_reference = ?, response_sha256 = ?, error_category = ?, "
-                "updated_at = ? WHERE effect_id = ? AND status IN ('submitted', 'unknown')",
+                "updated_at = ? WHERE effect_id = ? "
+                "AND status IN ('submitted', 'unknown')",
                 (
                     status, external_reference, response_sha256, error_category,
                     ts, effect_id,
                 ),
             )
             if updated.rowcount != 1:
-                raise ValueError("workflow side effect is not awaiting provider reconciliation")
+                raise ValueError(
+                    "workflow side effect is not awaiting provider reconciliation"
+                )
             conn.execute(
                 "INSERT INTO asset_review_workflow_side_effect_events "
                 "(event_id, effect_id, run_id, node_execution_id, event_type, "
