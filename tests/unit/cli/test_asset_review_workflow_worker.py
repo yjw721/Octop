@@ -25,6 +25,16 @@ class FakeServer:
         self.started = True
         self.start_kwargs = kwargs
 
+    @property
+    def asset_review_workflow_worker_health(self):
+        worker = self._asset_review_worker_service
+        if worker is None:
+            return {"status": "disabled", "worker_id": None}
+        return {
+            "status": "running" if worker.running else "stopped",
+            "worker_id": worker.worker_id,
+        }
+
     async def stop(self):
         self.stopped = True
 
