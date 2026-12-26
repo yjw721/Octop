@@ -293,6 +293,10 @@ class BillingNotificationWorkerService:
             if not retained:
                 return False
             self._metrics["lease_renewals"] += 1
+            # A long-running provider call may outlive many poll intervals.
+            # Persist liveness alongside lease renewal so the admin health view
+            # does not mark a healthy, actively renewing worker as stale.
+            self._persist_worker_state("running")
 
     def _retry_delay(self, attempt: int) -> int:
         exponent = max(0, min(attempt - 1, 30))
