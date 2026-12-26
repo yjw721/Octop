@@ -50,6 +50,26 @@ export interface AssetReviewWorkflowRun {
   events: Array<Record<string, unknown>>;
 }
 
+export interface AssetReviewModelInvocation {
+  invocation_id: string;
+  project_id?: string | null;
+  report_id?: string | null;
+  model_ref: string;
+  operation: string;
+  prompt_version: string;
+  prompt_sha256: string;
+  response_sha256: string;
+  status: "succeeded" | "failed" | "timed_out";
+  latency_ms: number;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  total_tokens?: number | null;
+  error_category: string;
+  actor_user_id?: number | null;
+  created_at: number;
+  finished_at: number;
+}
+
 export interface AssetReviewProjectMember {
   project_id: string;
   user_id: number;
@@ -280,6 +300,10 @@ export const assetReviewApi = {
     request<{ run: AssetReviewWorkflowRun }>(
       `/asset-review/workflow-runs/${encodeURIComponent(runId)}/cancel`,
       { method: "POST" },
+    ),
+  listModelInvocations: (projectId: string, reportId?: string) =>
+    request<{ items: AssetReviewModelInvocation[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-invocations${reportId ? `?report_id=${encodeURIComponent(reportId)}` : ""}`,
     ),
   listReports: (projectId: string) =>
     request<{ items: AssetReviewReport[] }>(
