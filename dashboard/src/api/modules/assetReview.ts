@@ -246,6 +246,7 @@ export interface AssetReviewBillingImport {
   mapping_version: string;
   source_filename: string;
   source_sha256: string;
+  source_sheet_name?: string;
   status: "staged" | "reconciled" | "accepted" | "rejected";
   record_count: number;
   valid_count: number;
