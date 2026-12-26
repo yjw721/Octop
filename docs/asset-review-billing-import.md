@@ -22,7 +22,12 @@
 
 ## API
 
-POST /api/asset-review/projects/{project_id}/billing-import-batches\nGET /api/asset-review/projects/{project_id}/billing-import-batches\nGET /api/asset-review/projects/{project_id}/billing-import-batches/{batch_id}\nPOST /api/asset-review/projects/{project_id}/billing-imports/file
+POST /api/asset-review/projects/{project_id}/billing-import-batches
+GET /api/asset-review/projects/{project_id}/billing-import-batches
+GET /api/asset-review/projects/{project_id}/billing-import-batches/{batch_id}
+POST /api/asset-review/projects/{project_id}/billing-import-batches/{batch_id}/items/{batch_item_id}/retry
+POST /api/asset-review/projects/{project_id}/billing-import-batches/recover-stale
+POST /api/asset-review/projects/{project_id}/billing-imports/file
 
 查询参数：
 
