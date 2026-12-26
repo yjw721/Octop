@@ -25,6 +25,7 @@ from octop.infra.agents.providers.probe import build_probe_chat_model
 from octop.infra.asset_review.chapter_generation_agent import (
     DEFAULT_CHAPTER_GENERATION_AGENT_TYPE,
 )
+from octop.infra.asset_review.workflow_context import workflow_audit_fields
 from octop.infra.asset_review.chapter_writer import (
     build_chapter_prompt,
     build_citation_trace,
@@ -1612,6 +1613,7 @@ async def generate_report_section(
             repo.record_model_invocation(
                 project_id=str(report["project_id"]),
                 report_id=report_id,
+                **workflow_audit_fields(),
                 actor_user_id=user.id,
                 model_ref=model_ref,
                 operation="chapter_generation",
@@ -1634,6 +1636,7 @@ async def generate_report_section(
             repo.record_model_invocation(
                 project_id=str(report["project_id"]),
                 report_id=report_id,
+                **workflow_audit_fields(),
                 actor_user_id=user.id,
                 model_ref=model_ref,
                 operation="chapter_generation",
@@ -1666,6 +1669,7 @@ async def generate_report_section(
         repo.record_model_invocation(
             project_id=str(report["project_id"]),
             report_id=report_id,
+            **workflow_audit_fields(),
             actor_user_id=user.id,
             model_ref=model_ref,
             operation="chapter_generation",
