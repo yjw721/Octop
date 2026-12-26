@@ -42,6 +42,8 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
   const [recoveryApprovals, setRecoveryApprovals] = useState<
     Record<string, AssetReviewWorkflowRecoveryApproval[]>
   >({});
+  const [recoveryCanRequest, setRecoveryCanRequest] = useState<Record<string, boolean>>({});
+
   const [recoveryRationales, setRecoveryRationales] = useState<Record<string, string>>({});
   const [recoveryDecisionComments, setRecoveryDecisionComments] = useState<
     Record<string, string>
@@ -102,6 +104,7 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
   const loadRecoveryApprovals = async (runId: string) => {
     const result = await assetReviewApi.listWorkflowRecoveryApprovals(runId);
     setRecoveryApprovals((current) => ({ ...current, [runId]: result.items }));
+    setRecoveryCanRequest((current) => ({ ...current, [runId]: result.can_request }));
   };
 
   const analyzeRecovery = async (runId: string) => {
@@ -120,7 +123,10 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
       const result = await assetReviewApi.requestWorkflowRecoveryApproval(runId, rationale);
       setRecoveryApprovals((current) => ({
         ...current,
-        [runId]: [result.approval, ...(current[runId] ?? [])],
+        [runId]: [
+          { ...result.approval, can_decide: false },
+          ...(current[runId] ?? []),
+        ],
       }));
       setRecoveryRationales((current) => ({ ...current, [runId]: "" }));
       message.success("人工复核申请已提交；工作流不会自动重放");
@@ -274,30 +280,34 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
                       </Typography.Text>
                     </Space>
                     <Typography.Text strong>人工复核与审批记录</Typography.Text>
-                    <Input.TextArea
-                      rows={2}
-                      maxLength={4000}
-                      value={recoveryRationales[detail.run_id] ?? ""}
-                      onChange={(event) =>
-                        setRecoveryRationales((current) => ({
-                          ...current,
-                          [detail.run_id]: event.target.value,
-                        }))
-                      }
-                      placeholder="说明需要人工核查的恢复原因与业务影响"
-                    />
-                    <Button
-                      size="small"
-                      disabled={
-                        !(recoveryRationales[detail.run_id] ?? "").trim()
-                        || (recoveryApprovals[detail.run_id] ?? []).some(
-                          (item) => item.status === "pending",
-                        )
-                      }
-                      onClick={() => void requestRecoveryApproval(detail.run_id)}
-                    >
-                      提交人工复核申请
-                    </Button>
+                    {recoveryCanRequest[detail.run_id] && (
+                      <>
+                        <Input.TextArea
+                          rows={2}
+                          maxLength={4000}
+                          value={recoveryRationales[detail.run_id] ?? ""}
+                          onChange={(event) =>
+                            setRecoveryRationales((current) => ({
+                              ...current,
+                              [detail.run_id]: event.target.value,
+                            }))
+                          }
+                          placeholder="说明需要人工核查的恢复原因与业务影响"
+                        />
+                        <Button
+                          size="small"
+                          disabled={
+                            !(recoveryRationales[detail.run_id] ?? "").trim()
+                            || (recoveryApprovals[detail.run_id] ?? []).some(
+                              (item) => item.status === "pending",
+                            )
+                          }
+                          onClick={() => void requestRecoveryApproval(detail.run_id)}
+                        >
+                          提交人工复核申请
+                        </Button>
+                      </>
+                    )}
                     {(recoveryApprovals[detail.run_id] ?? []).map((approval) => (
                       <Card key={approval.approval_id} size="small">
                         <Space direction="vertical" size={4} style={{ width: "100%" }}>
@@ -325,7 +335,7 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
                               审批意见：{approval.decision_comment}
                             </Typography.Text>
                           )}
-                          {approval.status === "pending" && (
+                          {approval.status === "pending" && approval.can_decide && (
                             <>
                               <Input
                                 value={recoveryDecisionComments[approval.approval_id] ?? ""}
