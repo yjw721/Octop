@@ -98,6 +98,8 @@ finish_restore() {
     exit "$restore_exit_code"
 }
 trap finish_restore EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 compose() {
     docker compose --project-name "$PROJECT_NAME" --env-file "$ENV_FILE" \
