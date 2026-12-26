@@ -772,3 +772,12 @@ provider names.
 Billing-to-model-provider association
 
 Each billing mapping profile may specify `model_provider_name`, which must exactly identify the configured OCTOP model-provider name used in model references. This is deliberately separate from the billing `provider_key`: the former identifies the platform model integration, while the latter identifies the billing export source. The association is versioned with the mapping profile and is immutable within a mapping version. Leave it unset only for legacy staging workflows; reconciliation must not infer a provider association from an arbitrary billing key.
+
+
+Provider billing reconciliation (migration 056)
+
+Reconciliation is explicitly triggered by a project manager. The first matching strategy is exact provider request ID within the same project. A mapping profile must declare the OCTOP model provider name; the invocation model reference must begin with that exact configured provider name followed by a slash. Model reference and operation are checked exactly, and token counts are compared when both sides provide them. Multiple invocations with the same request ID are marked ambiguous. Missing request IDs are unmatched; no time-window or model-name-only fallback is used.
+
+A unique identity match stores the linked invocation and compares estimated cost only when the invocation has an estimated total and the currency codes match. A currency mismatch or unavailable estimate is recorded as a comparison state, not converted or treated as zero. A compared variance is informational and does not automatically reject the line, accept the import as an accounting result, change model cost records, or block report generation. An invocation already linked to another billing line is not linked again.
+
+Every evaluated line receives an append-only reconciliation event with the strategy, candidate count, result, metadata mismatch list and cost-comparison detail. Reconciliation is idempotent for rows no longer pending; PostgreSQL locks the import row while processing. Manual confirmation, rejection, rematching and configurable fallback tolerances remain later work.
