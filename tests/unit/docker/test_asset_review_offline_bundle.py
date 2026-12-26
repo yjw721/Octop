@@ -302,7 +302,10 @@ def test_coordinated_restore_seals_and_revalidates_reusable_safety_bundle_before
     assert 'documents.tar.gz"' in script
     assert "seal-snapshot" in script
     assert '--expected-batch-id "$(basename "$SAFETY_DIR")"' in script
-    assert script.index("seal-snapshot") < script.index('--expected-batch-id "$(basename "$SAFETY_DIR")"')
-    assert script.index('--expected-batch-id "$(basename "$SAFETY_DIR")"') < script.index('dropdb --if-exists --force')
+    safety_verify_index = script.index(
+        '--expected-batch-id "$(basename "$SAFETY_DIR")"', script.index("seal-snapshot")
+    )
+    assert script.index("seal-snapshot") < safety_verify_index
+    assert safety_verify_index < script.index('dropdb --if-exists --force')
     assert "database-before.dump" not in script
     assert "documents-before.tar.gz" not in script
