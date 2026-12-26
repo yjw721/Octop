@@ -6,12 +6,15 @@ import hashlib
 import math
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from io import BytesIO
 from typing import Any
 
 from openpyxl import load_workbook
+
+
+PROFILE_SCHEMA_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -603,9 +606,21 @@ def parse_standard_workbook(
                     )
 
         counts = Counter(item["sheet_name"] for item in items)
+        profile_snapshot = asdict(import_profile)
+        profile_digest = hashlib.sha256(
+            json.dumps(
+                profile_snapshot,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
         summary = {
             "filename": filename,
             "sha256": hashlib.sha256(content).hexdigest(),
+            "profile_schema_version": PROFILE_SCHEMA_VERSION,
+            "profile_snapshot": profile_snapshot,
+            "profile_sha256": profile_digest,
             "sheet_count": len(sheet_summaries),
             "item_count": len(items),
             "pending_count": len(items),
