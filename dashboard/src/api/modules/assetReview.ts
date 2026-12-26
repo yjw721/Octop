@@ -560,6 +560,19 @@ export interface AssetReviewBillingReviewTask {
   source_filename: string;
 }
 
+export interface AssetReviewBillingReviewTaskState {
+  task_id: string;
+  project_id: string;
+  import_id: string;
+  line_id: string;
+  status: AssetReviewBillingReviewTask["status"];
+  assigned_to?: number | null;
+  created_by: number;
+  created_at: number;
+  updated_at: number;
+  completed_at?: number | null;
+}
+
 export interface AssetReviewBillingReviewTaskEvent {
   event_id: string;
   task_id: string;
@@ -1338,7 +1351,7 @@ export const assetReviewApi = {
   updateBillingReviewTask: (
     projectId: string, taskId: string,
     body: { assigned_to?: number | null; status?: AssetReviewBillingReviewTask["status"]; comment?: string },
-  ) => request<AssetReviewBillingReviewTask>(
+  ) => request<AssetReviewBillingReviewTaskState>(
     `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}`,
     { method: "PATCH", body: JSON.stringify(body) },
   ),
