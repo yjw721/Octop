@@ -2917,10 +2917,14 @@ class AssetReviewRepo:
                 raise ValueError("pending lines must be reconciled before human review")
             selected_invocation_id = None
             if decision == "confirm":
-                invocation = conn.execute(
+                invocation_sql = (
                     "SELECT invocation_id FROM asset_review_model_invocations "
-                    "WHERE project_id = ? AND invocation_id = ?",
-                    (project_id, invocation_id),
+                    "WHERE project_id = ? AND invocation_id = ?"
+                )
+                if self._db.dialect == "postgresql":
+                    invocation_sql += " FOR UPDATE"
+                invocation = conn.execute(
+                    invocation_sql, (project_id, invocation_id),
                 ).fetchone()
                 if invocation is None:
                     raise LookupError("model invocation not found in this project")
