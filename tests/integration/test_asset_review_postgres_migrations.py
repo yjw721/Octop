@@ -29,7 +29,7 @@ def test_asset_review_postgres_migrations_033_through_059() -> None:
             migrations = [
                 (version, path) for version, path in _discover("postgresql") if 33 <= version <= 59
             ]
-            assert [version for version, _ in migrations] == list(range(33, 60))
+            assert [version for version, _ in migrations] == list(range(33, 61))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -58,7 +58,7 @@ def test_asset_review_postgres_migrations_033_through_059() -> None:
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 59
+            assert version == 60
 
             # A restored database can have an older watermark than its physical
             # schema; the later Asset Review migrations must be replay-safe.
