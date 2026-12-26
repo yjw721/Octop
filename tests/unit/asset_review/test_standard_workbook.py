@@ -377,6 +377,58 @@ def test_profile_instance_normalizes_valid_custom_values() -> None:
     assert normalized.max_rows_per_sheet == 250
 
 
+def test_mapping_rows_use_mapping_id_as_identity_not_target_field_code() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    dictionary.append(["标准字段编码（Field Code）", "字段中文名称"])
+    dictionary.append(["FIELD_A", "评估基准日"])
+    mappings = workbook.create_sheet("03_字段映射")
+    mappings.append(["映射ID", "目标标准字段编码（Field Code）", "源字段名称"])
+    mappings.append(["MAP-001", "FIELD_A", "基准日"])
+    output = BytesIO()
+    workbook.save(output)
+
+    result = parse_standard_workbook(output.getvalue(), "institution.xlsx")
+    mapping = next(item for item in result["items"] if item["sheet_role"] == "field_mapping")
+
+    assert mapping["item_key"] == "映射ID=MAP-001"
+    assert mapping["payload"]["目标标准字段编码（Field Code）"] == "FIELD_A"
+
+
+def test_parser_rejects_duplicate_headers_case_insensitively() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    dictionary.append(["Canonical Code", "Field Name", "canonical code"])
+    dictionary.append(["FIELD_A", "Asset value", "FIELD_A"])
+    output = BytesIO()
+    workbook.save(output)
+
+    with pytest.raises(ValueError, match="重复列名"):
+        parse_standard_workbook(
+            output.getvalue(),
+            "institution.xlsx",
+            profile={
+                "sheet_roles": {"dictionary": ["02_数据字典"]},
+                "required_sheet_roles": ["dictionary"],
+                "metadata_sheet_tokens": [],
+                "minimum_header_columns": 2,
+            },
+        )
+
+
+def test_profile_rejects_role_key_columns_for_unknown_role() -> None:
+    with pytest.raises(ValueError, match="unknown role"):
+        WorkbookImportProfile.from_mapping(
+            {
+                "sheet_roles": {"dictionary": ["Field Catalog"]},
+                "required_sheet_roles": ["dictionary"],
+                "role_key_columns": {"field_mapping": ["Mapping ID"]},
+            }
+        )
+
+
 def test_profile_configures_dictionary_field_name_columns() -> None:
     profile = WorkbookImportProfile.from_mapping(
         {
