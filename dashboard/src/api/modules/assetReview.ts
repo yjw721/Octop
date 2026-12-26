@@ -695,6 +695,11 @@ export const assetReviewApi = {
   }>(
     `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles/${encodeURIComponent(mappingId)}/validations?limit=${limit}&offset=${offset}`,
   ),
+  disableBillingMappingProfile: (projectId: string, mappingId: string) =>
+    request<{ mapping: AssetReviewBillingMapping }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles/${encodeURIComponent(mappingId)}/disable`,
+      { method: "POST" },
+    ),
   publishBillingMappingProfile: (projectId: string, mappingId: string) =>
     request<{ mapping: AssetReviewBillingMapping }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles/${encodeURIComponent(mappingId)}/publish`,
