@@ -138,7 +138,7 @@ Do not commit or distribute a populated .env file.
 First validate the merged Compose configuration:
 
 ```bash
-docker compose --env-file .env \
+docker compose --project-name asset-review --env-file .env \
   -f deploy/docker/docker-compose.yml \
   -f deploy/docker/docker-compose.asset-review-workers.yml \
   -f deploy/docker/docker-compose.asset-review-offline.yml \
@@ -148,7 +148,7 @@ docker compose --env-file .env \
 Then run from this package directory:
 
 ```bash
-docker compose --env-file .env \
+docker compose --project-name asset-review --env-file .env \
   -f deploy/docker/docker-compose.yml \
   -f deploy/docker/docker-compose.asset-review-workers.yml \
   -f deploy/docker/docker-compose.asset-review-offline.yml \
@@ -162,7 +162,7 @@ registered and configured.
 ## 4. Verify runtime
 
 ```bash
-docker compose --env-file .env \
+docker compose --project-name asset-review --env-file .env \
   -f deploy/docker/docker-compose.yml \
   -f deploy/docker/docker-compose.asset-review-workers.yml \
   -f deploy/docker/docker-compose.asset-review-offline.yml \
