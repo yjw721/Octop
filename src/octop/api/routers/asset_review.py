@@ -1780,6 +1780,7 @@ def _choose_chapter_model(
                 "local" if _is_local_model_endpoint(provider) else "remote"
             ),
             model_factory=build_probe_chat_model,
+            model_refs={model_ref},
         )
         registration = model_registry.get(model_ref)
         if registration is None or not registration.capabilities.chat:
