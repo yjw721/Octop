@@ -12,7 +12,7 @@ This directory contains the Docker build and deployment assets for Octop.
 | `../.dockerignore` | Build context ignore rules (applies to both Podman and BuildKit) |
 | `docker_build.sh` | Build image from source (BuildKit cache enabled by default) |
 | `docker-compose.yml` | One-command local / self-hosted deployment |
-| `docker-compose.asset-review-workers.yml` | Optional three-process Asset Review deployment overlay (shared PostgreSQL required) |
+| `docker-compose.asset-review-workers.yml` | Optional three-process Asset Review deployment overlay (shared PostgreSQL required) |\n| `docker-compose.asset-review-offline.yml` | Offline stack overlay with a local PostgreSQL/pgvector service |\n| `export_asset_review_offline.sh` | Export application + PostgreSQL images and checksummed offline installation archive |\n| `asset-review-offline.env.example` | Offline deployment environment template (no real secrets) |
 | `docker-compose.cn.yml` | Same stack, pulls `ghcr.nju.edu.cn/tencentcloud/octop:latest` (no local build) |
 | `docker-compose.postgres.yml` | PostgreSQL (+ pgvector) for dual-backend dev/tests |
 | `docker-compose.cluster.yml` | Lab: one PostgreSQL and two Octop processes with separate data directories |
@@ -70,6 +70,42 @@ and leaves notification delivery disabled by default. Enable the
 adapter is registered and its credentials are injected securely. See
 `docs/asset-review-worker-deployment.md` for role isolation, storage volumes,
 health monitoring and operational constraints.
+
+
+### Asset Review offline delivery package
+
+The offline delivery exporter creates one archive containing the exact local
+application image, PostgreSQL/pgvector image, Compose files, vector-extension
+initialization SQL, deployment instructions, an image manifest and SHA-256
+checksums. It does not pull images or include deployment credentials.
+
+On a connected build machine, build or import both images for the target server
+architecture. For example:
+
+```bash
+OCTOP_IMAGE_REF=octop:asset-review \
+  bash deploy/docker/docker_build.sh octop:asset-review
+
+docker pull pgvector/pgvector:pg16
+
+OCTOP_IMAGE_REF=octop:asset-review \
+OCTOP_POSTGRES_IMAGE_REF=pgvector/pgvector:pg16 \
+  bash deploy/docker/export_asset_review_offline.sh
+```
+
+The resulting archive is written under `dist/offline/` by default. Transfer it
+to the intranet host, extract it, follow its `INSTALL.md`, verify
+`SHA256SUMS`, load `images/asset-review-images.tar`, configure a private
+`.env` file and start the three Compose overlays. The offline overlay starts
+PostgreSQL locally; it is an alternative to the external-PostgreSQL deployment
+example above. The image bundle is platform-specific, so the application and
+database images must both target the destination CPU architecture.
+
+The exporter requires Docker, tar and sha256sum, and both image references must
+already exist in the local Docker image store. It intentionally does not
+silently fetch dependencies. A generated archive is not evidence that a target
+intranet host has passed installation, backup/restore or acceptance testing.
+
 
 ### Faster downloads (China mirrors)
 
