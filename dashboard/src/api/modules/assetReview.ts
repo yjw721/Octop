@@ -218,6 +218,26 @@ export interface AssetReviewBillingMappingEvent {
   created_at: number;
 }
 
+export interface AssetReviewBillingMappingValidation {
+  validation_id: string;
+  project_id: string;
+  mapping_id: string;
+  source_filename: string;
+  source_sha256: string;
+  validation_status: "passed" | "failed";
+  record_count: number;
+  valid_count: number;
+  invalid_count: number;
+  result: {
+    missing_mapping_fields: string[];
+    issues: Array<{ record_index: number; errors: string[] }>;
+    issues_truncated: boolean;
+    issue_limit: number;
+  };
+  actor_user_id: number;
+  created_at: number;
+}
+
 export interface AssetReviewBillingImport {
   import_id: string;
   project_id: string;
@@ -654,6 +674,31 @@ export const assetReviewApi = {
   listBillingMappingProfiles: (projectId: string, includeDisabled = false) =>
     request<{ items: AssetReviewBillingMapping[] }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles?include_disabled=${includeDisabled}`,
+    ),
+  validateBillingMappingProfile: (
+    projectId: string, mappingId: string, file: File, sheetName?: string,
+  ) => {
+    const params = new URLSearchParams({ filename: file.name });
+    if (sheetName) params.set("sheet_name", sheetName);
+    return request<{ validation: AssetReviewBillingMappingValidation }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles/${encodeURIComponent(mappingId)}/validate?${params.toString()}`,
+      { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file },
+    );
+  },
+  listBillingMappingValidations: (
+    projectId: string, mappingId: string, limit = 20, offset = 0,
+  ) => request<{
+    items: AssetReviewBillingMappingValidation[];
+    total: number;
+    limit: number;
+    offset: number;
+  }>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles/${encodeURIComponent(mappingId)}/validations?limit=${limit}&offset=${offset}`,
+  ),
+  publishBillingMappingProfile: (projectId: string, mappingId: string) =>
+    request<{ mapping: AssetReviewBillingMapping }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles/${encodeURIComponent(mappingId)}/publish`,
+      { method: "POST" },
     ),
   listBillingMappingProfileEvents: (
     projectId: string,
