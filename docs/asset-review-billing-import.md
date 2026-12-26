@@ -7,7 +7,7 @@
 - CSV：UTF-8 或 UTF-8 BOM 编码；自动识别逗号、分号、制表符或竖线分隔。
 - XLSX：读取单元格计算结果，不执行工作簿宏；仅接受普通 .xlsx 文件。
 
-工作表识别接口仅读取工作簿元数据，不创建导入批次、不写入账单行。当前不接受 XLS、XLSM、ODS、PDF 或压缩包形式的账单。Dashboard 支持一次选择多个 CSV/XLSX 文件，逐文件独立解析和暂存；单个文件失败不会回滚其他成功文件。多工作表 Excel 在 Dashboard 选择文件后会调用工作表识别接口，返回非空工作表清单；用户可为每个工作簿独立选择工作表，并分别创建导入批次。
+工作表识别接口仅读取工作簿元数据，不创建导入批次、不写入账单行。当前不接受 XLS、XLSM、ODS、PDF 或压缩包形式的账单。Dashboard 支持一次选择多个 CSV/XLSX 文件，并先在数据库创建持久化批次及逐文件子项，再逐文件独立解析和暂存；单个文件失败不会回滚其他成功文件。批次和子项记录包含处理状态、文件摘要、工作表、导入批次 ID、解析行数、错误原因和尝试次数，刷新页面后仍可查询。多工作表 Excel 在 Dashboard 选择文件后会调用工作表识别接口，返回非空工作表清单；用户可为每个工作簿独立选择工作表，并分别创建导入批次。
 
 ## 导入原则
 
@@ -18,11 +18,11 @@
 - 同一文件超过行数、列数或 XLSX 解压后体积限制时会被拒绝。
 - XLSX 有多个非空工作表时必须明确传入 sheet_name，不默认选择第一个工作表。
 - 账单行标准化校验仍由 AssetReviewRepo.create_billing_import 执行；错误行保留为隔离记录。
-- 文件原始字节计算 SHA-256，用于导入幂等；文件名不参与摘要。
+- 文件原始字节计算 SHA-256；导入幂等范围为项目、账单供应商、映射版本、文件摘要和工作表名称。相同工作簿的不同工作表分别形成导入批次；文件名不参与摘要。
 
 ## API
 
-POST /api/asset-review/projects/{project_id}/billing-imports/file
+POST /api/asset-review/projects/{project_id}/billing-import-batches\nGET /api/asset-review/projects/{project_id}/billing-import-batches\nGET /api/asset-review/projects/{project_id}/billing-import-batches/{batch_id}\nPOST /api/asset-review/projects/{project_id}/billing-imports/file
 
 查询参数：
 
