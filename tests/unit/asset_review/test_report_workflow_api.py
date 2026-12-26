@@ -280,16 +280,6 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
             user=_user(reviewer_id),
         )
         issue_id = created["issue"]["issue_id"]
-        requested_changes = await review_report_submission(
-            report_id,
-            ReportReview(
-                decision="request_changes",
-                comment="请补充权属证明材料后重新报送。",
-            ),
-            server=server,
-            user=_user(reviewer_id),
-        )
-        assert requested_changes["report"]["workflow_status"] == "rectification"
         preparer_id = UserRepo(pool).create(
             username="report-workflow-preparer",
             password_hash="hash",
@@ -345,6 +335,29 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
             user=_user(preparer_id),
         )
         assert responded["issue"]["status"] == "responded"
+
+        with pytest.raises(HTTPException) as premature_resolution_error:
+            await update_report_issue(
+                issue_id,
+                ReportIssueUpdate(
+                    decision="resolve",
+                    comment="不应在待审核状态完成问题复核。",
+                ),
+                server=server,
+                user=_user(reviewer_id),
+            )
+        assert premature_resolution_error.value.status_code == 409
+
+        requested_changes = await review_report_submission(
+            report_id,
+            ReportReview(
+                decision="request_changes",
+                comment="请补充权属证明材料后重新报送。",
+            ),
+            server=server,
+            user=_user(reviewer_id),
+        )
+        assert requested_changes["report"]["workflow_status"] == "rectification"
 
         with pytest.raises(HTTPException) as owner_resolution_error:
             await update_report_issue(
