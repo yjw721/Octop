@@ -2228,8 +2228,14 @@ class AssetReviewRepo:
                         new_ulid(), run_id, node.node_id, node.agent_type,
                         json.dumps(list(node.depends_on), ensure_ascii=False),
                         json.dumps(dict(node.input_mapping), ensure_ascii=False),
-                        json.dumps(node.recovery_policy.as_dict(), ensure_ascii=False, sort_keys=True),
-                        node.retry.max_attempts, int(node.retry.delay_seconds), node.timeout_seconds,
+                        json.dumps(
+                            node.recovery_policy.as_dict(),
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        ),
+                        node.retry.max_attempts,
+                        int(node.retry.delay_seconds),
+                        node.timeout_seconds,
                         ts, ts, ts,
                     ),
                 )
