@@ -233,7 +233,14 @@ def test_cancel_workflow_run_cancels_pending_nodes_and_records_event(workflow_re
     cancelled = repo.cancel_workflow_run(run_id=run["run_id"], actor_user_id=owner_id)
     assert cancelled["status"] == "cancelled"
     assert {node["status"] for node in cancelled["nodes"]} == {"cancelled"}
+    node_events = [
+        event for event in cancelled["events"] if event["event_type"] == "node_cancelled"
+    ]
+    assert len(node_events) == len(cancelled["nodes"])
+    assert all(event["actor"] == str(owner_id) for event in node_events)
+    assert all(event["payload"]["reason"] == "workflow_cancelled_by_user" for event in node_events)
     assert cancelled["events"][-1]["event_type"] == "workflow_cancelled"
+    assert cancelled["events"][-1]["payload"]["cancelled_node_count"] == len(cancelled["nodes"])
 
 
 @pytest.mark.asyncio
