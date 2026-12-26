@@ -58,6 +58,7 @@ from octop.api.routers.asset_review import (
     evaluate_project_billing_sla_notifications,
     list_project_billing_notifications,
     list_project_billing_notification_events,
+    get_project_billing_notification_delivery_summary,
     list_project_billing_sla_policies,
     list_project_billing_sla_policy_revisions,
     list_project_overdue_billing_review_tasks,
@@ -1245,6 +1246,23 @@ async def test_billing_sla_notification_api_is_project_scoped_and_manager_contro
         server=server, user=_user(assignee_id),
     )
     assert events["total"] == 1
+    created_at = notifications["items"][0]["created_at"]
+    claimed = repo.claim_billing_notifications(
+        worker_id="notification-api-worker", now=created_at + 1,
+        channel_keys=("test.inbox",),
+    )
+    assert len(claimed) == 1
+    repo.finish_billing_notification(
+        notification_id=notification_id, worker_id="notification-api-worker",
+        succeeded=True, now=created_at + 2,
+    )
+    delivery_summary = await get_project_billing_notification_delivery_summary(
+        project_id=project_id, channel_key="test.inbox",
+        task_type="notify-review", server=server, user=_user(assignee_id),
+    )
+    assert delivery_summary["sent"] == 1
+    assert delivery_summary["delivery_success_rate"] == 1.0
+    assert delivery_summary["by_channel"][0]["channel_key"] == "test.inbox"
     with pytest.raises(HTTPException) as outsider_denied:
         await list_project_billing_notifications(
             project_id=project_id, server=server, user=_user(outsider_id),
