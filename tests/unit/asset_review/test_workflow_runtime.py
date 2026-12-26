@@ -165,6 +165,11 @@ def test_expired_lease_can_be_reclaimed_but_old_worker_cannot_complete(workflow_
             "WHERE node_execution_id = ?",
             (first["node_execution_id"],),
         )
+    assert not repo.heartbeat_workflow_node(
+        node_execution_id=first["node_execution_id"],
+        lease_token=first["lease_token"],
+        lease_seconds=30,
+    )
     second = repo.claim_workflow_node(worker_id="worker-new", lease_seconds=30)
     assert second is not None
     assert second["node_execution_id"] == first["node_execution_id"]
