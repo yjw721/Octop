@@ -181,7 +181,10 @@ def verify(args: argparse.Namespace) -> int:
         raise ValueError("backup batch path must be a real directory")
     batch_info = batch_dir.stat()
     if batch_info.st_uid != os.geteuid() or batch_info.st_mode & 0o022:
-        raise ValueError("backup batch directory must be owned by the operator and not group/world writable")
+        raise ValueError(
+            "backup batch directory must be owned by the operator "
+            "and not group/world writable"
+        )
     batch_dir = batch_dir.resolve(strict=True)
     batch_id = batch_dir.name
     if not _BATCH_ID.fullmatch(batch_id):
