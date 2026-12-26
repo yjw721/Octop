@@ -360,3 +360,84 @@ def test_billing_reconciliation_marks_duplicate_request_ids_ambiguous(tmp_path: 
     assert line["match_status"] == "ambiguous"
     assert line["matched_invocation_id"] is None
     pool.close()
+
+
+def test_human_billing_review_confirms_explicit_invocation_and_audits_rationale(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="feed",
+        model_provider_name="provider", mapping_version="v1",
+        field_map={"external_record_key": "id", "provider_request_id": "request_id",
+                   "model_ref": "model", "operation": "operation",
+                   "currency": "currency", "amount": "amount"},
+    )
+    invocations = []
+    for model in ("provider/model-a", "provider/model-b"):
+        invocations.append(repo.record_model_invocation(
+            project_id=project_id, report_id=None, actor_user_id=owner_id,
+            model_ref=model, operation="generation", provider_request_id="shared-request",
+            status="succeeded", latency_ms=1,
+        ))
+    records = [{
+        "id": "human-review-row", "request_id": "shared-request",
+        "model": "provider/model-a", "operation": "generation",
+        "currency": "USD", "amount": "0.1",
+    }]
+    digest = hashlib.sha256(__import__("json").dumps(
+        records, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="feed.json", source_sha256=digest, records=records,
+    )
+    repo.reconcile_billing_import(
+        project_id=project_id, import_id=staged["import_id"], actor_user_id=owner_id,
+    )
+    line = repo.list_billing_import_lines(
+        project_id=project_id, import_id=staged["import_id"], limit=10,
+    )["items"][0]
+    assert line["match_status"] == "ambiguous"
+    reviewed = repo.review_billing_import_line(
+        project_id=project_id, import_id=staged["import_id"], line_id=line["line_id"],
+        actor_user_id=owner_id, decision="confirm", invocation_id=invocations[0]["invocation_id"],
+        rationale="供应商原始明细与模型调用追踪记录核对一致",
+    )
+    assert reviewed["match_status"] == "matched"
+    assert reviewed["matched_invocation_id"] == invocations[0]["invocation_id"]
+    events = repo.list_billing_reconciliation_events(
+        project_id=project_id, import_id=staged["import_id"], line_id=line["line_id"],
+    )
+    assert events["total"] == 2
+    assert events["items"][0]["event_type"] == "manual_match_confirmed"
+    assert events["items"][0]["details"]["rationale"] == "供应商原始明细与模型调用追踪记录核对一致"
+    pool.close()
+
+
+def test_human_billing_review_rejects_line_without_invocation_link(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="feed",
+        model_provider_name="provider", mapping_version="v1",
+        field_map={"external_record_key": "id", "currency": "currency", "amount": "amount"},
+    )
+    records = [{"id": "reject-row", "currency": "USD", "amount": "0.1"}]
+    digest = hashlib.sha256(__import__("json").dumps(
+        records, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="feed.json", source_sha256=digest, records=records,
+    )
+    repo.reconcile_billing_import(
+        project_id=project_id, import_id=staged["import_id"], actor_user_id=owner_id,
+    )
+    line = repo.list_billing_import_lines(
+        project_id=project_id, import_id=staged["import_id"], limit=10,
+    )["items"][0]
+    reviewed = repo.review_billing_import_line(
+        project_id=project_id, import_id=staged["import_id"], line_id=line["line_id"],
+        actor_user_id=owner_id, decision="reject", rationale="经人工核实，该行不属于平台模型调用",
+    )
+    assert reviewed["match_status"] == "ignored"
+    assert reviewed["matched_invocation_id"] is None
+    pool.close()
