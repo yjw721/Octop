@@ -623,7 +623,7 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                         size="small"
                         type="primary"
                         loading={generatingChapter === key}
-                        disabled={!canEditReport}
+                        disabled={!canPrepareReport}
                         onClick={() => void generateChapter(row, section)}
                       >
                         AI生成章节
@@ -656,7 +656,7 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                                 style={{ width: 300 }}
                                 placeholder="审核意见（存在缺失资料或警示时必填）"
                                 value={reviewComments[draft.draft_id] ?? ""}
-                                disabled={!canEditReport}
+                                disabled={!canReviewChapter}
                                 onChange={(event) => setReviewComments((current) => ({
                                   ...current,
                                   [draft.draft_id]: event.target.value,
