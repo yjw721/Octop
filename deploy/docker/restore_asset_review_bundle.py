@@ -254,14 +254,20 @@ def seal_snapshot(args: argparse.Namespace) -> int:
         raise ValueError("safety snapshot path must be a real directory")
     info = batch_dir.stat()
     if info.st_uid != os.geteuid() or info.st_mode & 0o022:
-        raise ValueError("safety snapshot directory must be owned by the operator and not group/world writable")
+        raise ValueError(
+            "safety snapshot directory must be owned by the operator "
+            "and not group/world writable"
+        )
     batch_dir = batch_dir.resolve(strict=True)
     batch_id = batch_dir.name
     if not _BATCH_ID.fullmatch(batch_id):
         raise ValueError("safety snapshot directory name is invalid")
     if not args.documents_volume_alias or len(args.documents_volume_alias) > 255:
         raise ValueError("document volume alias is invalid")
-    if not args.documents_mount_target.startswith("/") or len(args.documents_mount_target) > 512:
+    if (
+        not args.documents_mount_target.startswith("/")
+        or len(args.documents_mount_target) > 512
+    ):
         raise ValueError("document mount target must be an absolute bounded path")
 
     status = json.loads(Path(args.schema_status_file).read_text(encoding="utf-8"))
@@ -271,7 +277,10 @@ def seal_snapshot(args: argparse.Namespace) -> int:
         raise ValueError("refusing to seal a safety snapshot with a non-current database schema")
     current = status.get("current_version")
     latest = status.get("latest_version")
-    if any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in (current, latest)):
+    if any(
+        isinstance(value, bool) or not isinstance(value, int) or value < 0
+        for value in (current, latest)
+    ):
         raise ValueError("safety snapshot schema versions are invalid")
     if current != latest:
         raise ValueError("safety snapshot schema versions are not equal")
@@ -333,7 +342,10 @@ def main() -> int:
             return seal_snapshot(args)
         return verify(args)
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, tarfile.TarError) as exc:
-        print(f"Backup bundle operation failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(
+            f"Backup bundle operation failed: {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
         return 1
 
 
