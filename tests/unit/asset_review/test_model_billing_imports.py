@@ -720,3 +720,50 @@ def test_billing_import_batch_persists_file_states_and_sheet_scoped_deduplicatio
     assert usage["import_id"] != credits["import_id"]
     assert usage_duplicate["import_id"] == usage["import_id"]
     pool.close()
+
+
+def test_billing_import_batch_retry_and_stale_recovery(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id,
+        provider_key="provider.recovery", mapping_version="v1",
+        field_map={"external_record_key": "id", "model_ref": "model",
+                   "operation": "operation", "occurred_at": "timestamp",
+                   "currency": "currency", "amount": "amount"},
+        enabled=True,
+    )
+    batch = repo.create_billing_import_batch(
+        project_id=project_id, mapping_id=mapping["mapping_id"], created_by=owner_id,
+        items=[{"source_filename": "recovery.csv", "source_sheet_name": ""}],
+    )
+    item = batch["items"][0]
+    repo.update_billing_import_batch_item(
+        project_id=project_id, batch_id=batch["batch_id"],
+        batch_item_id=item["batch_item_id"], status="processing",
+    )
+    repo.update_billing_import_batch_item(
+        project_id=project_id, batch_id=batch["batch_id"],
+        batch_item_id=item["batch_item_id"], status="failed",
+        error_message="temporary parser failure",
+    )
+    retried = repo.retry_billing_import_batch_item(
+        project_id=project_id, batch_id=batch["batch_id"],
+        batch_item_id=item["batch_item_id"],
+    )
+    assert retried["items"][0]["status"] == "pending"
+    assert retried["failed_files"] == 0
+    assert retried["items"][0]["attempt_count"] == 1
+    repo.update_billing_import_batch_item(
+        project_id=project_id, batch_id=batch["batch_id"],
+        batch_item_id=item["batch_item_id"], status="processing",
+    )
+    recovered = repo.recover_stale_billing_import_batch_items(
+        project_id=project_id, stale_before=2**31, batch_id=batch["batch_id"],
+    )
+    assert recovered["recovered_count"] == 1
+    refreshed = repo.get_billing_import_batch(project_id=project_id, batch_id=batch["batch_id"])
+    assert refreshed is not None
+    assert refreshed["items"][0]["status"] == "pending"
+    assert refreshed["items"][0]["attempt_count"] == 2
+    assert "lease timeout" in refreshed["items"][0]["error_message"]
+    pool.close()
