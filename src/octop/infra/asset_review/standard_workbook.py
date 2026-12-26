@@ -158,7 +158,12 @@ class WorkbookImportProfile:
                 roles[role_name] = tuple(normalized_aliases)
             else:
                 roles.pop(role_name, None)
-        role_key_columns_raw = raw.get("role_key_columns", defaults.role_key_columns)
+        default_role_key_columns = {
+            role: columns
+            for role, columns in defaults.role_key_columns.items()
+            if role in roles
+        }
+        role_key_columns_raw = raw.get("role_key_columns", default_role_key_columns)
         if not isinstance(role_key_columns_raw, dict):
             raise ValueError("asset_review_workbook.role_key_columns must be an object")
         role_key_columns: dict[str, tuple[str, ...]] = {}
