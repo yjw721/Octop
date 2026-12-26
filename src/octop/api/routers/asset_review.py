@@ -3515,3 +3515,38 @@ async def download_project_report(
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/projects/{project_id}/billing-analytics")
+async def summarize_project_billing_analytics(
+    project_id: str,
+    provider_key: str | None = None,
+    mapping_id: str | None = None,
+    import_id: str | None = None,
+    model_ref: str | None = None,
+    currency: str | None = None,
+    match_status: str | None = None,
+    created_after: int | None = Query(default=None, ge=0),
+    created_before: int | None = Query(default=None, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Return project-authorized billing, reconciliation and usage comparisons."""
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if import_id and repo.get_billing_import(project_id=project_id, import_id=import_id) is None:
+        raise HTTPException(status_code=404, detail="billing import not found")
+    try:
+        return repo.summarize_billing_imports(
+            project_id=project_id,
+            provider_key=provider_key,
+            mapping_id=mapping_id,
+            import_id=import_id,
+            model_ref=model_ref,
+            currency=currency,
+            match_status=match_status,
+            created_after=created_after,
+            created_before=created_before,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
