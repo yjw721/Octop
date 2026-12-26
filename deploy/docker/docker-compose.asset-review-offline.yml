@@ -1,0 +1,64 @@
+# Offline Asset Review stack. Combine with the base and worker overlays.
+# Configure OCTOP_PG_* and image references in the Compose .env file.
+services:
+  postgres:
+    image: ${OCTOP_POSTGRES_IMAGE_REF:-pgvector/pgvector:pg16}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${OCTOP_PG_USER:-octop}
+      POSTGRES_PASSWORD: ${OCTOP_PG_PASSWORD:?set OCTOP_PG_PASSWORD in the deployment .env}
+      POSTGRES_DB: ${OCTOP_PG_DB:-octop}
+    volumes:
+      - asset-review-postgres-data:/var/lib/postgresql/data
+      - ./postgres/init-vector.sql:/docker-entrypoint-initdb.d/01-vector.sql:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  octop:
+    image: ${OCTOP_IMAGE_REF:-octop:asset-review}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      OCTOP_DATABASE_DRIVER: postgresql
+      OCTOP_DATABASE_URL: ""
+      OCTOP_DATABASE_HOST: postgres
+      OCTOP_DATABASE_PORT: "5432"
+      OCTOP_DATABASE_NAME: ${OCTOP_PG_DB:-octop}
+      OCTOP_DATABASE_USER: ${OCTOP_PG_USER:-octop}
+      OCTOP_DATABASE_PASSWORD: ${OCTOP_PG_PASSWORD:?set OCTOP_PG_PASSWORD in the deployment .env}
+
+  asset-review-workflow-worker:
+    image: ${OCTOP_IMAGE_REF:-octop:asset-review}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      OCTOP_DATABASE_DRIVER: postgresql
+      OCTOP_DATABASE_URL: ""
+      OCTOP_DATABASE_HOST: postgres
+      OCTOP_DATABASE_PORT: "5432"
+      OCTOP_DATABASE_NAME: ${OCTOP_PG_DB:-octop}
+      OCTOP_DATABASE_USER: ${OCTOP_PG_USER:-octop}
+      OCTOP_DATABASE_PASSWORD: ${OCTOP_PG_PASSWORD:?set OCTOP_PG_PASSWORD in the deployment .env}
+
+  asset-review-notification-worker:
+    image: ${OCTOP_IMAGE_REF:-octop:asset-review}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      OCTOP_DATABASE_DRIVER: postgresql
+      OCTOP_DATABASE_URL: ""
+      OCTOP_DATABASE_HOST: postgres
+      OCTOP_DATABASE_PORT: "5432"
+      OCTOP_DATABASE_NAME: ${OCTOP_PG_DB:-octop}
+      OCTOP_DATABASE_USER: ${OCTOP_PG_USER:-octop}
+      OCTOP_DATABASE_PASSWORD: ${OCTOP_PG_PASSWORD:?set OCTOP_PG_PASSWORD in the deployment .env}
+
+volumes:
+  asset-review-postgres-data:
