@@ -66,7 +66,7 @@ async def _return_immediately() -> None:
 
 def test_standalone_command_rejects_blank_worker_id_before_runtime(monkeypatch) -> None:
     FakeServer.instances.clear()
-    monkeypatch.setattr(command_module, "OctopServer", FakeServer)
+    monkeypatch.setattr(server_module, "OctopServer", FakeServer)
     result = CliRunner().invoke(
         command_module.asset_review_notification_worker, ["--worker-id", " "]
     )
