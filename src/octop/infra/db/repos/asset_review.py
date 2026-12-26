@@ -144,7 +144,7 @@ class AssetReviewRepo:
             conn.execute(
                 "INSERT INTO asset_review_project_member_events "
                 "(event_id, project_id, user_id, action, from_role, to_role, actor_user_id, "
-                "VALUES (?, ?, ?, 'added', '', ?, ?, ?)",
+                "created_at) VALUES (?, ?, ?, 'added', '', ?, ?, ?)",
                 (new_ulid(), project_id, user_id, role, added_by, ts),
             )
         member = self.get_project_member(project_id, user_id)
@@ -183,7 +183,7 @@ class AssetReviewRepo:
                 conn.execute(
                     "INSERT INTO asset_review_project_member_events "
                     "(event_id, project_id, user_id, action, from_role, to_role, actor_user_id, "
-                    "VALUES (?, ?, ?, 'role_changed', ?, ?, ?, ?)",
+                    "created_at) VALUES (?, ?, ?, 'role_changed', ?, ?, ?, ?)",
                     (new_ulid(), project_id, user_id, previous_role, role, changed_by, now_ts()),
                 )
         return self.get_project_member(project_id, user_id)
@@ -214,7 +214,7 @@ class AssetReviewRepo:
             conn.execute(
                 "INSERT INTO asset_review_project_member_events "
                 "(event_id, project_id, user_id, action, from_role, to_role, actor_user_id, "
-                "VALUES (?, ?, ?, 'removed', ?, '', ?, ?)",
+                "created_at) VALUES (?, ?, ?, 'removed', ?, '', ?, ?)",
                 (new_ulid(), project_id, user_id, str(current["role"]), removed_by, now_ts()),
             )
             return True
