@@ -122,7 +122,7 @@ def _extract_documents(archive_path: Path, destination: Path) -> dict[str, int]:
                 source = archive.extractfile(member)
                 if source is None:
                     raise ValueError("document archive regular file has no data stream")
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                nofollow = getattr(os, "O_NOFOLLOW", None)\n                if nofollow is None:\n                    raise ValueError("safe document extraction requires O_NOFOLLOW support")\n                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow
                 descriptor = os.open(target, flags, 0o600)
                 try:
                     with os.fdopen(descriptor, "wb", closefd=True) as output:
@@ -143,6 +143,15 @@ def _extract_documents(archive_path: Path, destination: Path) -> dict[str, int]:
         raise
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("manifest contains duplicate object keys")
+        result[key] = value
+    return result
+
+
 def verify(args: argparse.Namespace) -> int:
     batch_dir = Path(args.batch_dir)
     if batch_dir.is_symlink() or not batch_dir.is_dir():
@@ -159,14 +168,14 @@ def verify(args: argparse.Namespace) -> int:
     _regular_file(manifest_path)
     _regular_file(checksum_path)
     checksum_line = checksum_path.read_text(encoding="ascii")
-    match = re.fullmatch(r"([0-9a-f]{64})  manifest\\.json\\n?", checksum_line)
+    match = re.fullmatch(r"([0-9a-f]{64})  manifest\.json\n?", checksum_line)
     if not match:
         raise ValueError("manifest checksum sidecar format is invalid")
     manifest_digest, manifest_size = _digest(manifest_path)
     if manifest_digest != match.group(1):
         raise ValueError("manifest SHA-256 verification failed")
 
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = json.loads(\n        manifest_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object\n    )
     if not isinstance(manifest, dict) or manifest.get("manifest_version") != 1:
         raise ValueError("unsupported backup manifest version")
     if manifest.get("batch_id") != batch_id:
