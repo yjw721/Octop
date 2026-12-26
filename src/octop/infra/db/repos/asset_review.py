@@ -2599,6 +2599,67 @@ class AssetReviewRepo:
             (status, finished, ts, run_id),
         )
 
+    def retry_failed_single_node_workflow_run(
+        self, *, run_id: str, actor_user_id: int,
+    ) -> dict[str, Any]:
+        """Safely requeue a failed one-node run without replaying successful DAG nodes.
+
+        Multi-node recovery is deliberately rejected until dependency-aware
+        downstream invalidation and business-side-effect policies are defined.
+        The original node execution row and event history are retained.
+        """
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            run = conn.execute(
+                "SELECT status FROM asset_review_workflow_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if run is None:
+                raise ValueError("workflow run not found")
+            if str(run["status"]) != "failed":
+                raise ValueError("only failed workflow runs can be manually retried")
+            nodes = conn.execute(
+                "SELECT node_execution_id, node_id, status, attempts, max_attempts "
+                "FROM asset_review_workflow_nodes WHERE run_id = ? ORDER BY id",
+                (run_id,),
+            ).fetchall()
+            if len(nodes) != 1:
+                raise ValueError("manual retry currently supports single-node workflow runs only")
+            node = nodes[0]
+            if str(node["status"]) != "failed":
+                raise ValueError("the workflow node is not in a retryable failed state")
+            conn.execute(
+                "UPDATE asset_review_workflow_nodes SET status = 'pending', attempts = 0, "
+                "available_at = ?, started_at = NULL, finished_at = NULL, "
+                "error_text = '', output_json = '{}', lease_owner = NULL, "
+                "lease_token = NULL, lease_expires_at = NULL, heartbeat_at = NULL, "
+                "updated_at = ? WHERE node_execution_id = ? AND status = 'failed'",
+                (ts, ts, str(node["node_execution_id"])),
+            )
+            conn.execute(
+                "UPDATE asset_review_workflow_runs SET status = 'queued', "
+                "started_at = NULL, finished_at = NULL, updated_at = ? "
+                "WHERE run_id = ? AND status = 'failed'",
+                (ts, run_id),
+            )
+            self._record_workflow_event(
+                conn, run_id=run_id,
+                node_execution_id=str(node["node_execution_id"]),
+                event_type="node_manual_retry_requested",
+                payload={
+                    "node_id": str(node["node_id"]),
+                    "previous_attempts": int(node["attempts"]),
+                    "max_attempts_per_cycle": int(node["max_attempts"]),
+                },
+                actor=str(actor_user_id), created_at=ts,
+            )
+            self._record_workflow_event(
+                conn, run_id=run_id, event_type="workflow_manual_retry_requested",
+                payload={"scope": "single_node", "node_id": str(node["node_id"])},
+                actor=str(actor_user_id), created_at=ts,
+            )
+        return self.get_workflow_run(run_id) or {}
+
     def cancel_workflow_run(
         self, *, run_id: str, actor_user_id: int,
     ) -> dict[str, Any]:
