@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DOCKER_DIR = REPO_ROOT / "deploy" / "docker"
@@ -53,3 +56,51 @@ def test_offline_environment_template_contains_no_real_credentials() -> None:
     assert "OCTOP_IMAGE_REF=" in env_template
     assert "OCTOP_POSTGRES_IMAGE_REF=" in env_template
     assert "OPENAI_API_KEY=" in env_template
+
+
+def test_offline_compose_overlays_resolve_when_compose_is_available(tmp_path: Path) -> None:
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip("Docker CLI is not installed")
+    version = subprocess.run(
+        [docker, "compose", "version"], check=False, capture_output=True, text=True
+    )
+    if version.returncode != 0:
+        pytest.skip("Docker Compose plugin is not installed")
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\\n".join(
+            (
+                "OCTOP_IMAGE_REF=octop:test",
+                "OCTOP_POSTGRES_IMAGE_REF=pgvector/pgvector:pg16",
+                "OCTOP_PG_USER=octop",
+                "OCTOP_PG_PASSWORD=0123456789abcdef0123456789abcdef",
+                "OCTOP_PG_DB=octop",
+                "OCTOP_PORT=8088",
+                "OCTOP_DATA=../../data/octop",
+            )
+        ),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [
+            docker,
+            "compose",
+            "--env-file",
+            str(env_file),
+            "-f",
+            "deploy/docker/docker-compose.yml",
+            "-f",
+            "deploy/docker/docker-compose.asset-review-workers.yml",
+            "-f",
+            "deploy/docker/docker-compose.asset-review-offline.yml",
+            "config",
+            "-q",
+        ],
+        cwd=REPO_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
