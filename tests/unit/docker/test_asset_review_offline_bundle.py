@@ -161,6 +161,11 @@ def test_postgres_restore_requires_explicit_confirmation_and_checks_archive_firs
     assert script.index("pg_restore --list") < script.index("dropdb --if-exists")
     assert "dropdb --if-exists --force" in script
     assert "pg_restore --exit-on-error" in script
+    assert "database-migrate --require-up-to-date --json" in script
+    assert "Keep Web and all Worker services stopped" in script
+    assert script.index("pg_restore --exit-on-error") < script.index(
+        "database-migrate --require-up-to-date --json"
+    )
 
 
 def test_offline_export_includes_database_backup_and_restore_utilities() -> None:
