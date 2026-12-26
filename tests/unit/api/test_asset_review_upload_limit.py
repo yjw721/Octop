@@ -80,6 +80,17 @@ async def test_billing_request_body_accepts_zero_padded_content_length() -> None
     assert request.consumed == 1
 
 @pytest.mark.asyncio
+async def test_billing_request_body_enforces_stream_limit_when_declared_length_is_too_small() -> None:
+    request = _ChunkedRequest([b"1234", b"5678"], headers={"content-length": "4"})
+
+    with pytest.raises(HTTPException) as exc_info:
+        await _read_billing_request_body(request, max_bytes=6)
+
+    assert exc_info.value.status_code == 413
+    assert request.consumed == 2
+
+
+@pytest.mark.asyncio
 async def test_billing_request_body_rejects_malformed_content_length() -> None:
     request = _ChunkedRequest([b"ignored"], headers={"content-length": "8x"})
 
