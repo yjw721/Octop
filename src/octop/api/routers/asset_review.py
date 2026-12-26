@@ -24,6 +24,7 @@ from octop.infra.agents.providers.model_flags import is_chat_eligible_model
 from octop.infra.agents.providers.probe import build_probe_chat_model
 from octop.infra.asset_review.chapter_writer import (
     build_chapter_prompt,
+    build_evidence_manifest,
     parse_chapter_response,
     resolve_prompt_profile,
 )
@@ -1518,14 +1519,31 @@ async def generate_report_section(
         model_ref=model_ref,
         prompt_version=prompt["prompt_version"],
         input_snapshot={
+            "provenance_schema_version": 1,
             "section": {
                 "section_code": section_code,
                 "section_name": section.get("section_name"),
                 "required_field_codes": section.get("required_field_codes") or [],
             },
+            "report_context": {
+                "report_id": report_id,
+                "template_code": report.get("template_code"),
+                "template_version": report.get("template_version"),
+                "standard_package_id": report.get("standard_package_id"),
+                "subject_key": report.get("subject_key"),
+                "period_key": report.get("period_key"),
+                "business_type": report.get("business_type"),
+            },
             "fact_version_ids": sorted(allowed_ids),
+            "evidence_manifest": build_evidence_manifest(facts),
             "guidance": guidance,
             "prompt_profile": prompt_profile,
+            "prompt_sha256": hashlib.sha256(
+                (prompt["system"] + "\\n" + prompt["user"]).encode("utf-8")
+            ).hexdigest(),
+            "prompt_profile_sha256": hashlib.sha256(
+                json.dumps(prompt_profile, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest(),
         },
         created_by=user.id,
     )
@@ -1566,20 +1584,32 @@ async def revise_chapter_draft(
     _require_project_roles(
         repo, str(report["project_id"]), user, {"project_owner", "preparer"}
     )
+    if report.get("workflow_status") not in {"drafting", "rectification"}:
+        raise HTTPException(
+            status_code=409,
+            detail="chapter revisions are allowed only during drafting or rectification",
+        )
     if report.get("status") != "draft":
         raise HTTPException(status_code=409, detail="only draft reports can be edited")
-    if original.get("status") == "accepted":
-        raise HTTPException(status_code=409, detail="accepted chapter drafts are immutable")
+    if original.get("status") == "accepted" and report.get("workflow_status") != "rectification":
+        raise HTTPException(
+            status_code=409,
+            detail="accepted chapter drafts can only be revised during rectification",
+        )
     snapshot = dict(original.get("input_snapshot") or {})
     snapshot["revision_of"] = draft_id
     snapshot["revision_reason"] = body.reason
-    if any(
-        item.get("section_code") == original.get("section_code")
-        and item.get("status") == "reviewed"
-        for item in report.get("sections", [])
+    if (
+        report.get("workflow_status") != "rectification"
+        and any(
+            item.get("section_code") == original.get("section_code")
+            and item.get("status") == "reviewed"
+            for item in report.get("sections", [])
+        )
     ):
         raise HTTPException(
-            status_code=409, detail="reviewed report sections cannot be overwritten"
+            status_code=409,
+            detail="reviewed report sections can only be revised during rectification",
         )
     draft = repo.create_chapter_draft(
         report_id=str(original["report_id"]),
