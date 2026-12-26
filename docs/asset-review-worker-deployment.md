@@ -81,3 +81,21 @@ repository-backed worker path against a migrated SQLite database:
 These are regression tests committed with the implementation. They must still
 be run in the project's supported test environment and supplemented by a
 real application-startup test before declaring end-to-end acceptance.
+
+
+## Server worker-composition regression coverage
+
+`tests/unit/asset_review/test_server_worker_composition.py` adds focused
+coverage for the `OctopServer.start_asset_review_worker()` ownership boundary:
+
+- Confirms the active shared database is wrapped by the Asset Review repository
+  and passed to the lifecycle service.
+- Confirms worker identity, lease and poll settings are read from environment
+  configuration, while explicit method arguments take precedence.
+- Confirms a failed service start does not leave a partially attached worker.
+- Confirms startup is rejected before shared services are ready and repeated
+  starts are idempotent while the attached service is running.
+
+This is a server composition unit test, not a full `OctopServer.start()`
+boot-and-shutdown test. The full application startup path and real worker
+execution still require supported-environment integration verification.
