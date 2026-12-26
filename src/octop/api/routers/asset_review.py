@@ -1825,6 +1825,23 @@ async def publish_project_billing_mapping_profile(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+@router.post("/projects/{project_id}/billing-mapping-profiles/{mapping_id}/disable")
+async def disable_project_billing_mapping_profile(
+    project_id: str,
+    mapping_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        return {"mapping": repo.disable_billing_mapping_profile(
+            project_id=project_id, mapping_id=mapping_id, actor_user_id=user.id,
+        )}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="billing mapping profile not found") from exc
+
+
 @router.get("/projects/{project_id}/billing-mapping-profiles/{mapping_id}/events")
 async def list_project_billing_mapping_profile_events(
     project_id: str,
