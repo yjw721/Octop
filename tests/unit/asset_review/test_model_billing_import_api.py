@@ -12,6 +12,7 @@ from octop.api.routers.asset_review import (
     BillingLineReviewWrite,
     review_project_billing_import_line,
     create_project_billing_import,
+    create_project_billing_file_import,
     list_project_billing_import_lines,
     reconcile_project_billing_import,
     save_project_billing_mapping_profile,
@@ -316,10 +317,11 @@ async def test_billing_file_import_api_rejects_unsupported_extension(tmp_path: P
     request = Request(
         {"type": "http", "method": "POST", "path": "/", "headers": []}, receive,
     )
-    with pytest.raises(ValueError, match="unsupported billing file type"):
+    with pytest.raises(HTTPException) as invalid_file:
         await create_project_billing_file_import(
             project_id=str(project["project_id"]), request=request,
             mapping_id=mapping["mapping_id"], filename="billing.json", sheet_name=None,
             server=SimpleNamespace(services=SimpleNamespace(db=pool)), user=_user(owner_id),
         )
+    assert invalid_file.value.status_code == 422
     pool.close()
