@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import re
 from collections import Counter, defaultdict
@@ -13,6 +12,10 @@ from io import BytesIO
 from typing import Any
 
 from openpyxl import load_workbook
+
+from octop.infra.asset_review.configuration_snapshot import (
+    build_configuration_snapshot,
+)
 
 
 PROFILE_SCHEMA_VERSION = 1
@@ -607,21 +610,16 @@ def parse_standard_workbook(
                     )
 
         counts = Counter(item["sheet_name"] for item in items)
-        profile_snapshot = asdict(import_profile)
-        profile_digest = hashlib.sha256(
-            json.dumps(
-                profile_snapshot,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        ).hexdigest()
+        profile_snapshot = build_configuration_snapshot(
+            asdict(import_profile),
+            schema_version=PROFILE_SCHEMA_VERSION,
+        )
         summary = {
             "filename": filename,
             "sha256": hashlib.sha256(content).hexdigest(),
-            "profile_schema_version": PROFILE_SCHEMA_VERSION,
-            "profile_snapshot": profile_snapshot,
-            "profile_sha256": profile_digest,
+            "profile_schema_version": profile_snapshot["schema_version"],
+            "profile_snapshot": profile_snapshot["configuration"],
+            "profile_sha256": profile_snapshot["sha256"],
             "sheet_count": len(sheet_summaries),
             "item_count": len(items),
             "pending_count": len(items),
