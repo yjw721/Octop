@@ -60,6 +60,9 @@ def test_offline_environment_template_contains_no_real_credentials() -> None:
     assert "OCTOP_DATABASE_URL=" in env_template
     assert "approved secret" in env_template
     assert "OPENAI_API_KEY=" not in env_template
+    assert "OCTOP_DOCUMENTS_SERVICE=" in env_template
+    assert "OCTOP_DOCUMENTS_MOUNT_TARGET=" in env_template
+    assert "OCTOP_BACKUP_WRITER_SERVICES=" in env_template
 
 
 def test_offline_compose_overlays_resolve_when_compose_is_available(tmp_path: Path) -> None:
@@ -173,6 +176,7 @@ def test_offline_export_includes_database_backup_and_restore_utilities() -> None
     script = (DOCKER_DIR / "export_asset_review_offline.sh").read_text(encoding="utf-8")
     assert 'backup_asset_review_postgres.sh "$PACKAGE_DIR/deploy/docker/backup_asset_review_postgres.sh"' in script
     assert 'restore_asset_review_postgres.sh "$PACKAGE_DIR/deploy/docker/restore_asset_review_postgres.sh"' in script
+    assert 'backup_asset_review_bundle.sh "$PACKAGE_DIR/deploy/docker/backup_asset_review_bundle.sh"' in script
 
 
 
@@ -221,3 +225,14 @@ def test_offline_export_includes_coordinated_backup_operator() -> None:
         'cp deploy/docker/backup_asset_review_bundle.sh '
         '"$PACKAGE_DIR/deploy/docker/backup_asset_review_bundle.sh"'
     ) in script
+
+
+def test_coordinated_backup_serializes_with_restore_and_refuses_existing_batch() -> None:
+    script = (DOCKER_DIR / "backup_asset_review_bundle.sh").read_text(encoding="utf-8")
+    restore = (DOCKER_DIR / "restore_asset_review_postgres.sh").read_text(encoding="utf-8")
+    lock_expression = 'LOCK_DIR="$LOCK_ROOT/octop-restore-$LOCK_KEY.lock"'
+    assert lock_expression in script
+    assert lock_expression in restore
+    assert 'mkdir "$LOCK_DIR"' in script
+    assert '[ ! -e "$BATCH_DIR" ] && [ ! -L "$BATCH_DIR" ]' in script
+    assert 'umask 077' in script
