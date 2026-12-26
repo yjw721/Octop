@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hashlib
 import json
 import os
@@ -247,18 +248,92 @@ def verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def seal_snapshot(args: argparse.Namespace) -> int:
+    batch_dir = Path(args.batch_dir)
+    if batch_dir.is_symlink() or not batch_dir.is_dir():
+        raise ValueError("safety snapshot path must be a real directory")
+    info = batch_dir.stat()
+    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError("safety snapshot directory must be owned by the operator and not group/world writable")
+    batch_dir = batch_dir.resolve(strict=True)
+    batch_id = batch_dir.name
+    if not _BATCH_ID.fullmatch(batch_id):
+        raise ValueError("safety snapshot directory name is invalid")
+    if not args.documents_volume_alias or len(args.documents_volume_alias) > 255:
+        raise ValueError("document volume alias is invalid")
+    if not args.documents_mount_target.startswith("/") or len(args.documents_mount_target) > 512:
+        raise ValueError("document mount target must be an absolute bounded path")
+
+    status = json.loads(Path(args.schema_status_file).read_text(encoding="utf-8"))
+    if not isinstance(status, dict) or status.get("dialect") != "postgresql":
+        raise ValueError("safety snapshot schema status is not PostgreSQL")
+    if status.get("up_to_date") is not True:
+        raise ValueError("refusing to seal a safety snapshot with a non-current database schema")
+    current = status.get("current_version")
+    latest = status.get("latest_version")
+    if any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in (current, latest)):
+        raise ValueError("safety snapshot schema versions are invalid")
+    if current != latest:
+        raise ValueError("safety snapshot schema versions are not equal")
+
+    database_path = batch_dir / "database.dump"
+    documents_path = batch_dir / "documents.tar.gz"
+    database_sha, database_size = _digest(database_path)
+    documents_sha, documents_size = _digest(documents_path)
+    manifest = {
+        "manifest_version": 1,
+        "batch_id": batch_id,
+        "created_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "database": {
+            "file": database_path.name,
+            "sha256": database_sha,
+            "size_bytes": database_size,
+            "dialect": "postgresql",
+            "schema_current_version": current,
+            "schema_latest_version": latest,
+        },
+        "documents": {
+            "file": documents_path.name,
+            "sha256": documents_sha,
+            "size_bytes": documents_size,
+            "volume_alias": args.documents_volume_alias,
+            "mount_target": args.documents_mount_target,
+        },
+        "snapshot_kind": "pre_restore_safety",
+    }
+    manifest_path = batch_dir / "manifest.json"
+    checksum_path = batch_dir / "manifest.json.sha256"
+    with manifest_path.open("x", encoding="utf-8") as stream:
+        json.dump(manifest, stream, ensure_ascii=False, sort_keys=True, indent=2)
+        stream.write("\\n")
+    os.chmod(manifest_path, 0o600)
+    manifest_sha, _ = _digest(manifest_path)
+    with checksum_path.open("x", encoding="ascii") as stream:
+        stream.write(f"{manifest_sha}  manifest.json\\n")
+    os.chmod(checksum_path, 0o600)
+    print(json.dumps({"batch_id": batch_id, "manifest_sha256": manifest_sha}, sort_keys=True))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    command = sub.add_parser("verify")
-    command.add_argument("--batch-dir", required=True)
-    command.add_argument("--expected-batch-id", required=True)
-    command.add_argument("--extract-dir", required=True)
+    verify_command = sub.add_parser("verify")
+    verify_command.add_argument("--batch-dir", required=True)
+    verify_command.add_argument("--expected-batch-id", required=True)
+    verify_command.add_argument("--extract-dir", required=True)
+    seal_command = sub.add_parser("seal-snapshot")
+    seal_command.add_argument("--batch-dir", required=True)
+    seal_command.add_argument("--schema-status-file", required=True)
+    seal_command.add_argument("--documents-volume-alias", required=True)
+    seal_command.add_argument("--documents-mount-target", required=True)
     args = parser.parse_args()
     try:
+        if args.command == "seal-snapshot":
+            return seal_snapshot(args)
         return verify(args)
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, tarfile.TarError) as exc:
-        print(f"Backup bundle verification failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(f"Backup bundle operation failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
 
 
