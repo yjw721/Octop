@@ -8,6 +8,7 @@ from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.db.repos.users import UserRepo
+from octop.infra.asset_review.workflow_orchestrator import WorkflowWorker
 
 
 @pytest.fixture
@@ -184,3 +185,74 @@ def test_cancel_workflow_run_cancels_pending_nodes_and_records_event(workflow_re
     assert cancelled["status"] == "cancelled"
     assert {node["status"] for node in cancelled["nodes"]} == {"cancelled"}
     assert cancelled["events"][-1]["event_type"] == "workflow_cancelled"
+
+
+@pytest.mark.asyncio
+async def test_durable_worker_executes_dependency_chain_from_persisted_state(workflow_repo) -> None:
+    _pool, repo, owner_id, project_id = workflow_repo
+    run = repo.create_workflow_run(
+        workflow_config=_config(),
+        input_data={"document_id": "doc-42"},
+        created_by=owner_id,
+        project_id=project_id,
+    )
+    observed = {}
+
+    async def source_handler(context):
+        observed["source"] = context
+        return {"manifest": {"sha256": "manifest-42"}}
+
+    async def writer_handler(context):
+        observed["writer"] = context
+        return {"draft_id": "draft-42"}
+
+    worker = WorkflowWorker(
+        repository=repo,
+        handlers={"source_agent": source_handler, "writer_agent": writer_handler},
+        worker_id="runtime-worker",
+        lease_seconds=9,
+    )
+    first = await worker.run_once()
+    assert first["status"] == "succeeded"
+    second = await worker.run_once()
+    assert second["status"] == "succeeded"
+    final = repo.get_workflow_run(run["run_id"])
+    assert final["status"] == "succeeded"
+    assert observed["source"]["input"]["document_id"] == "doc-42"
+    assert observed["writer"]["input"]["manifest"]["sha256"] == "manifest-42"
+
+
+@pytest.mark.asyncio
+async def test_durable_worker_applies_persisted_timeout_and_retry_policy(workflow_repo) -> None:
+    _pool, repo, owner_id, project_id = workflow_repo
+    run = repo.create_workflow_run(
+        workflow_config={
+            "workflow_id": "timeout-test",
+            "nodes": [{
+                "node_id": "slow",
+                "agent_type": "slow_agent",
+                "timeout_seconds": 0.01,
+                "retry": {"max_attempts": 2, "delay_seconds": 0},
+            }],
+        },
+        input_data={},
+        created_by=owner_id,
+        project_id=project_id,
+    )
+
+    async def slow_handler(_context):
+        import asyncio
+        await asyncio.sleep(0.1)
+        return {"too_late": True}
+
+    worker = WorkflowWorker(
+        repository=repo,
+        handlers={"slow_agent": slow_handler},
+        worker_id="timeout-worker",
+        lease_seconds=9,
+    )
+    result = await worker.run_once()
+    assert result["status"] == "failed"
+    current = repo.get_workflow_run(run["run_id"])
+    assert current["nodes"][0]["status"] == "retry_wait"
+    assert current["nodes"][0]["attempts"] == 1
