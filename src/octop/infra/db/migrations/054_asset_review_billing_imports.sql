@@ -50,7 +50,7 @@ CREATE TABLE asset_review_billing_import_lines (
   normalized_record_json TEXT NOT NULL,
   validation_errors_json TEXT NOT NULL DEFAULT '[]',
   match_status TEXT NOT NULL DEFAULT 'pending' CHECK (match_status IN ('pending', 'matched', 'ambiguous', 'unmatched', 'mismatch', 'ignored')),
-  matched_invocation_id TEXT,
+  matched_invocation_id TEXT REFERENCES asset_review_model_invocations(invocation_id) ON DELETE SET NULL,
   discrepancy_json TEXT NOT NULL DEFAULT '{}',
   created_at INTEGER NOT NULL,
   UNIQUE (import_id, record_index),
