@@ -2510,16 +2510,16 @@ class AssetReviewRepo:
             raise ValueError("created_before cannot be negative")
         if created_after is not None and created_before is not None and created_after >= created_before:
             raise ValueError("created_after must be earlier than created_before")
-        where = ["project_id = ?"]
+        where = ["i.project_id = ?"]
         params: list[Any] = [project_id]
         if report_id is not None:
-            where.append("report_id = ?")
+            where.append("i.report_id = ?")
             params.append(report_id)
         if created_after is not None:
-            where.append("created_at >= ?")
+            where.append("i.created_at >= ?")
             params.append(int(created_after))
         if created_before is not None:
-            where.append("created_at < ?")
+            where.append("i.created_at < ?")
             params.append(int(created_before))
         from decimal import Decimal
         with self._db.connect() as conn:
@@ -2530,10 +2530,7 @@ class AssetReviewRepo:
                 "LEFT JOIN asset_review_workflow_nodes n "
                 "ON n.node_execution_id = i.node_execution_id "
                 "AND n.run_id = i.workflow_run_id WHERE "
-                + " AND ".join(where).replace("project_id = ?", "i.project_id = ?")
-                    .replace("report_id = ?", "i.report_id = ?")
-                    .replace("created_at >= ?", "i.created_at >= ?")
-                    .replace("created_at < ?", "i.created_at < ?")
+                + " AND ".join(where)
                 + " ORDER BY i.pricing_currency, i.model_ref, i.pricing_version, "
                 "i.workflow_run_id, n.node_id, i.operation",
                 tuple(params),
