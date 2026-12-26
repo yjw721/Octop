@@ -260,3 +260,89 @@ async def test_worker_honors_provider_rate_limit_retry_after_and_exposes_metrics
     assert metrics["provider_errors_by_category"] == {"rate_limited": 1}
     metrics["provider_errors_by_category"]["rate_limited"] = 99
     assert worker.metrics["provider_errors_by_category"] == {"rate_limited": 1}
+
+
+class TrackingProvider:
+    def __init__(self, delay: float = 0.02) -> None:
+        self.delay = delay
+        self.active = 0
+        self.max_active = 0
+        self.started_at: list[float] = []
+
+    async def send(self, notification):
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        self.started_at.append(asyncio.get_running_loop().time())
+        try:
+            await asyncio.sleep(self.delay)
+        finally:
+            self.active -= 1
+
+
+def _multi_channel_registry(**providers: TrackingProvider) -> BillingNotificationProviderRegistry:
+    registry = BillingNotificationProviderRegistry()
+    for channel_key, provider in providers.items():
+        registry.register(channel_key, provider)
+    return registry
+
+
+@pytest.mark.asyncio
+async def test_worker_applies_configured_per_channel_concurrency_cap() -> None:
+    provider = TrackingProvider()
+    registry = _multi_channel_registry(**{"internal.test": provider})
+    repository = FakeRepository([_notification(f"parallel-{index}") for index in range(4)])
+    worker = BillingNotificationWorkerService(
+        repository=repository, providers=registry, worker_id="parallel-worker",
+        batch_size=4, channel_policies={"internal.test": {"max_concurrency": 2}},
+    )
+
+    processed = await worker.run_once()
+
+    assert processed == 2
+    assert provider.max_active == 2
+    assert repository.claim_calls[0]["limit"] == 2
+    assert worker.metrics["channel_policies"]["internal.test"]["max_concurrency"] == 2
+
+
+@pytest.mark.asyncio
+async def test_worker_paces_provider_starts_by_channel_minimum_interval() -> None:
+    provider = TrackingProvider(delay=0)
+    registry = _multi_channel_registry(**{"internal.test": provider})
+    repository = FakeRepository([_notification(f"paced-{index}") for index in range(3)])
+    worker = BillingNotificationWorkerService(
+        repository=repository, providers=registry, worker_id="paced-worker",
+        batch_size=3, lease_seconds=60, send_timeout_seconds=30,
+        channel_policies={"internal.test": {
+            "max_concurrency": 3, "min_interval_seconds": 0.02,
+        }},
+    )
+
+    processed = await worker.run_once()
+
+    assert processed == 3
+    assert repository.claim_calls[0]["limit"] == 3
+    assert len(provider.started_at) == 3
+    assert all(
+        later - earlier >= 0.015
+        for earlier, later in zip(provider.started_at, provider.started_at[1:])
+    )
+
+
+def test_worker_rejects_unknown_or_invalid_channel_policies() -> None:
+    provider = FakeProvider()
+    registry = _registry(provider)
+    with pytest.raises(ValueError, match="unregistered channels"):
+        BillingNotificationWorkerService(
+            repository=FakeRepository([]), providers=registry, worker_id="policy-worker",
+            channel_policies={"unknown.channel": {"max_concurrency": 1}},
+        )
+    with pytest.raises(ValueError, match="max_concurrency"):
+        BillingNotificationWorkerService(
+            repository=FakeRepository([]), providers=registry, worker_id="policy-worker",
+            channel_policies={"internal.test": {"max_concurrency": 0}},
+        )
+    with pytest.raises(ValueError, match="min_interval_seconds"):
+        BillingNotificationWorkerService(
+            repository=FakeRepository([]), providers=registry, worker_id="policy-worker",
+            channel_policies={"internal.test": {"min_interval_seconds": -0.1}},
+        )
