@@ -2315,6 +2315,44 @@ class AssetReviewRepo:
             if (item := self.get_workflow_run(str(row["run_id"]))) is not None
         ]
 
+    def list_workflow_run_summaries(
+        self, *, project_id: str, status: str | None = None,
+        limit: int = 50, offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        """Return lightweight task-center rows without hydrating node/event payloads."""
+        clauses = ["r.project_id = ?"]
+        params: list[Any] = [project_id]
+        if status is not None:
+            clauses.append("r.status = ?")
+            params.append(status)
+        where = " WHERE " + " AND ".join(clauses)
+        bounded_limit = max(1, min(int(limit), 200))
+        bounded_offset = max(0, int(offset))
+        query = (
+            "SELECT r.run_id, r.workflow_id, r.project_id, r.report_id, "
+            "r.created_by, r.status, r.created_at, r.updated_at, "
+            "r.started_at, r.finished_at, "
+            "(SELECT COUNT(*) FROM asset_review_workflow_nodes n "
+            " WHERE n.run_id = r.run_id) AS node_count, "
+            "(SELECT COUNT(*) FROM asset_review_workflow_nodes n "
+            " WHERE n.run_id = r.run_id AND n.status = 'succeeded') AS succeeded_nodes, "
+            "(SELECT COUNT(*) FROM asset_review_workflow_nodes n "
+            " WHERE n.run_id = r.run_id AND n.status = 'failed') AS failed_nodes, "
+            "(SELECT COUNT(*) FROM asset_review_workflow_nodes n "
+            " WHERE n.run_id = r.run_id AND n.status = 'running') AS running_nodes, "
+            "(SELECT COUNT(*) FROM asset_review_workflow_nodes n "
+            " WHERE n.run_id = r.run_id AND n.status IN ('pending', 'retry_wait')) AS pending_nodes, "
+            "(SELECT MAX(e.created_at) FROM asset_review_workflow_events e "
+            " WHERE e.run_id = r.run_id) AS latest_event_at "
+            "FROM asset_review_workflow_runs r" + where
+            + " ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?"
+        )
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                query, (*params, bounded_limit, bounded_offset)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def claim_workflow_node(
         self, *, worker_id: str, lease_seconds: int = 60,
     ) -> dict[str, Any] | None:
