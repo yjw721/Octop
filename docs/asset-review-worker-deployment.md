@@ -989,10 +989,13 @@ a deployment-selected stale threshold. The threshold is deliberately not a
 schema constant and is supplied by the caller of the repository query.
 
 The registry is an operational snapshot, not an immutable audit log and not a
-leader-election mechanism. Worker IDs must remain unique among simultaneously
-running processes. A restarted process may reuse an ID after the previous
-process has stopped or its heartbeat has gone stale; orchestration should still
-prefer distinct stable IDs per replica to preserve attribution. Heartbeats are
+leader-election mechanism. Migration 067 adds a per-process `instance_token`
+that fences stale processes. Only the process holding the current token may
+refresh or stop that worker row. A second process using the same logical
+`worker_id` is rejected while the current heartbeat is fresh; a new process
+may take over after the configured stale threshold or after a graceful stop.
+Use distinct stable worker IDs per replica in normal deployments so each
+replica remains independently attributable. Heartbeats are
 refreshed after each worker iteration and during long provider deliveries when
 the delivery lease is renewed, so a healthy long-running send is not reported
 stale merely because the provider call has not returned yet.
@@ -1011,3 +1014,19 @@ range 5–86400 seconds). Non-administrator users receive HTTP 403. The existing
 `GET /api/asset-review/notification-worker/health` endpoint remains the
 current OCTOP process-local view; the plural `notification-workers` endpoint
 is the persisted cross-process registry view.
+
+
+### Worker instance fencing
+
+Migration 067 adds `instance_token` to the worker registry. Each process
+incarnation creates a fresh random token at startup. The database performs a
+conditional upsert: the same token may refresh its heartbeat, while a different
+token may claim the logical worker ID only when the previous row is terminal
+or its heartbeat is older than the configured stale threshold. If another
+active process owns the ID, startup fails with an explicit identity-conflict
+error. A process that has been fenced out stops its delivery loop and cannot
+overwrite the new owner's health row during a late heartbeat or shutdown.
+The token is internal and is intentionally omitted from the admin health API.
+This is a database-backed ownership fence, not a distributed lease for all
+worker operations; notification delivery still relies on its separate
+per-notification outbox lease and provider idempotency contract.
