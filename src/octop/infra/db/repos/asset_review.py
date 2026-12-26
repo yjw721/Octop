@@ -2310,7 +2310,7 @@ class AssetReviewRepo:
         self, *, project_id: str, report_id: str | None = None,
         created_after: int | None = None, created_before: int | None = None,
     ) -> dict[str, Any]:
-        """Aggregate estimates using exact decimal arithmetic, never across currencies."""
+        """Aggregate estimates by currency, model version, workflow run and operation."""
         if not project_id.strip():
             raise ValueError("project_id is required")
         if created_after is not None and created_after < 0:
@@ -2333,13 +2333,16 @@ class AssetReviewRepo:
         from decimal import Decimal
         with self._db.connect() as conn:
             rows = conn.execute(
-                "SELECT model_ref, pricing_version, pricing_currency, pricing_status, total_cost "
-                "FROM asset_review_model_invocations WHERE " + " AND ".join(where)
-                + " ORDER BY pricing_currency, model_ref, pricing_version",
+                "SELECT model_ref, pricing_version, pricing_currency, pricing_status, total_cost, "
+                "workflow_run_id, operation FROM asset_review_model_invocations WHERE "
+                + " AND ".join(where)
+                + " ORDER BY pricing_currency, model_ref, pricing_version, workflow_run_id, operation",
                 tuple(params),
             ).fetchall()
         currencies: dict[str, dict[str, Any]] = {}
-        groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+        model_groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+        workflow_groups: dict[tuple[str, str | None, str], dict[str, Any]] = {}
+        operation_groups: dict[tuple[str, str], dict[str, Any]] = {}
         statuses = {"estimated": 0, "usage_incomplete": 0, "pricing_unavailable": 0, "not_estimated": 0}
         for row in rows:
             item = dict(row)
@@ -2352,21 +2355,44 @@ class AssetReviewRepo:
             currencies.setdefault(currency, {"currency": currency, "invocation_count": 0, "total_cost": Decimal(0)})
             currencies[currency]["invocation_count"] += 1
             currencies[currency]["total_cost"] += amount
-            key = (currency, str(item["model_ref"]), str(item["pricing_version"]))
-            group = groups.setdefault(key, {
-                "currency": currency, "model_ref": key[1], "pricing_version": key[2],
+
+            model_key = (currency, str(item["model_ref"]), str(item["pricing_version"]))
+            model_group = model_groups.setdefault(model_key, {
+                "currency": currency, "model_ref": model_key[1], "pricing_version": model_key[2],
                 "invocation_count": 0, "total_cost": Decimal(0),
             })
-            group["invocation_count"] += 1
-            group["total_cost"] += amount
+            model_group["invocation_count"] += 1
+            model_group["total_cost"] += amount
+
+            workflow_run_id = str(item["workflow_run_id"]) if item["workflow_run_id"] else None
+            operation = str(item["operation"])
+            workflow_key = (currency, workflow_run_id, operation)
+            workflow_group = workflow_groups.setdefault(workflow_key, {
+                "currency": currency, "workflow_run_id": workflow_run_id, "operation": operation,
+                "invocation_count": 0, "total_cost": Decimal(0),
+            })
+            workflow_group["invocation_count"] += 1
+            workflow_group["total_cost"] += amount
+
+            operation_key = (currency, operation)
+            operation_group = operation_groups.setdefault(operation_key, {
+                "currency": currency, "operation": operation,
+                "invocation_count": 0, "total_cost": Decimal(0),
+            })
+            operation_group["invocation_count"] += 1
+            operation_group["total_cost"] += amount
+
         def serialize(items: dict[Any, dict[str, Any]]) -> list[dict[str, Any]]:
             return [
                 {**item, "total_cost": format(item["total_cost"].quantize(Decimal("0.00000001")), "f")}
                 for item in items.values()
             ]
+
         return {
             "estimated_by_currency": serialize(currencies),
-            "estimated_by_model_and_pricing_version": serialize(groups),
+            "estimated_by_model_and_pricing_version": serialize(model_groups),
+            "estimated_by_workflow_run_and_operation": serialize(workflow_groups),
+            "estimated_by_operation": serialize(operation_groups),
             "pricing_status_counts": statuses,
             "filters": {"report_id": report_id, "created_after": created_after, "created_before": created_before},
             "billing_notice": "Application estimates only; not provider invoices or settled charges.",
