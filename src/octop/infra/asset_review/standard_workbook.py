@@ -98,7 +98,10 @@ class WorkbookImportProfile:
         if raw is None:
             return cls()
         if isinstance(raw, cls):
-            return raw
+            raw = {
+                name: getattr(raw, name)
+                for name in cls.__dataclass_fields__
+            }
         if not isinstance(raw, dict):
             raise ValueError("asset_review_workbook configuration must be an object")
         defaults = cls()
