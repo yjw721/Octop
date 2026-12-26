@@ -65,8 +65,9 @@ async def _run_worker(*, worker_id: str | None = None) -> None:
     if normalized_worker_id is not None:
         os.environ[_WORKER_ID_ENV] = normalized_worker_id
 
-    server = OctopServer()
+    server: OctopServer | None = None
     try:
+        server = OctopServer()
         await server.start(serve_background=True)
         health = server.asset_review_notification_worker_health
         if health.get("status") != "running":
@@ -84,7 +85,8 @@ async def _run_worker(*, worker_id: str | None = None) -> None:
         await _wait_for_shutdown_signal()
     finally:
         try:
-            await server.stop()
+            if server is not None:
+                await server.stop()
         finally:
             for name, value in previous.items():
                 if value is None:
