@@ -125,6 +125,23 @@ def test_bundle_verifier_rejects_manifest_checksum_tampering(tmp_path: Path) -> 
     assert "manifest SHA-256 verification failed" in result.stderr
 
 
+def test_bundle_verifier_rejects_oversized_manifest_checksum_sidecar(tmp_path: Path) -> None:
+    batch = _make_bundle(tmp_path)
+    checksum = batch / "manifest.json.sha256"
+    checksum.write_text("0" * 257, encoding="ascii")
+    result = _run_verify(batch, tmp_path / "extracted")
+    assert result.returncode != 0
+    assert "manifest checksum sidecar exceeds the 256-byte validation limit" in result.stderr
+
+
+def test_bundle_verifier_rejects_group_writable_manifest(tmp_path: Path) -> None:
+    batch = _make_bundle(tmp_path)
+    (batch / "manifest.json").chmod(0o664)
+    result = _run_verify(batch, tmp_path / "extracted")
+    assert result.returncode != 0
+    assert "backup manifest must be owned by the operator" in result.stderr
+
+
 @pytest.mark.parametrize(
     "entry",
     [
