@@ -309,3 +309,10 @@ def test_coordinated_restore_seals_and_revalidates_reusable_safety_bundle_before
     assert safety_verify_index < script.index('dropdb --if-exists --force')
     assert "database-before.dump" not in script
     assert "documents-before.tar.gz" not in script
+
+
+def test_coordinated_restore_audit_records_both_bundle_digests() -> None:
+    script = (DOCKER_DIR / "restore_asset_review_bundle.sh").read_text(encoding="utf-8")
+    assert 'SAFETY_MANIFEST_SHA256=' in script
+    assert '--safety-sha256 "$SAFETY_MANIFEST_SHA256"' in script
+    assert 'start --backup-sha256 "$MANIFEST_SHA256" --safety-sha256 "$SAFETY_MANIFEST_SHA256"' in script
