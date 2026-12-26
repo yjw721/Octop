@@ -143,6 +143,8 @@ def test_postgres_backup_script_validates_dump_before_publishing() -> None:
     assert '(cd "$OUTPUT_DIR" && sha256sum "$BACKUP_NAME")' in script
     assert 'ln "$CHECKSUM_TMP_PATH" "$BACKUP_PATH.sha256"' in script
     assert "Refusing to overwrite existing backup" in script
+    assert 'LOCK_DIR="$LOCK_ROOT/octop-restore-$LOCK_KEY.lock"' in script
+    assert 'mkdir "$LOCK_DIR"' in script
 
 
 def test_postgres_restore_requires_explicit_confirmation_and_checks_archive_first() -> None:
