@@ -61,6 +61,7 @@ from octop.api.routers.asset_review import (
     list_project_billing_notification_events,
     get_project_billing_notification_delivery_summary,
     get_asset_review_notification_worker_health,
+    list_notification_worker_health,
     replay_project_billing_notification,
     list_project_billing_sla_policies,
     list_project_billing_sla_policy_revisions,
@@ -1326,3 +1327,32 @@ async def test_notification_worker_health_is_admin_only_and_sanitized() -> None:
     assert result["provider_channels"] == ["internal.chat"]
     assert result["metrics"]["sent"] == 2
     assert "credentials" not in result
+
+
+@pytest.mark.asyncio
+async def test_persisted_notification_worker_health_endpoint_is_admin_only(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    pool = SqlitePool(tmp_path / "notification-worker-health.sqlite3")
+    run_migrations(pool)
+    repo = AssetReviewRepo(pool)
+    repo.record_billing_notification_worker_state(
+        worker_id="notification-worker-a", status="running",
+        metrics={"sent": 7, "failed": 2}, host_name="worker-a", process_id=321,
+        now=100,
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    monkeypatch.setenv("OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_STALE_AFTER_SECONDS", "30")
+
+    with pytest.raises(HTTPException) as denied:
+        await list_notification_worker_health(server=server, user=_user(42))
+    assert denied.value.status_code == 403
+
+    admin = User(id=1, username="health-admin", role="admin", display_name=None)
+    result = await list_notification_worker_health(server=server, user=admin)
+
+    assert result["stale_after_seconds"] == 30
+    assert result["workers"][0]["worker_id"] == "notification-worker-a"
+    assert result["workers"][0]["health_status"] == "stale"
+    assert result["workers"][0]["metrics"]["sent"] == 7
+    pool.close()
