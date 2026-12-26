@@ -5,8 +5,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="${OCTOP_COMPOSE_ENV_FILE:-$REPO_ROOT/.env}"
 PROJECT_NAME="${OCTOP_COMPOSE_PROJECT:-asset-review}"
-PG_USER="${OCTOP_PG_USER:-octop}"
-PG_DB="${OCTOP_PG_DB:-octop}"
+PG_USER="${OCTOP_PG_USER:-}"
+PG_DB="${OCTOP_PG_DB:-}"
 BACKUP_PATH="${1:-}"
 
 [ -n "$BACKUP_PATH" ] || {
@@ -19,6 +19,35 @@ BACKUP_PATH="${1:-}"
 command -v docker >/dev/null 2>&1 || { echo "Docker CLI is required." >&2; exit 1; }
 command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required." >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "Python 3 is required for protected restore auditing." >&2; exit 1; }
+
+read_env_setting() {
+    python3 - "$ENV_FILE" "$1" <<'PY'
+import sys
+
+path, wanted = sys.argv[1:]
+with open(path, encoding="utf-8") as stream:
+    for raw_line in stream:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        key, separator, value = line.partition("=")
+        if not separator or key.strip() != wanted:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].rstrip()
+        print(value)
+        break
+PY
+}
+PG_USER="${PG_USER:-$(read_env_setting OCTOP_PG_USER)}"
+PG_DB="${PG_DB:-$(read_env_setting OCTOP_PG_DB)}"
+PG_USER="${PG_USER:-octop}"
+PG_DB="${PG_DB:-octop}"
 
 if [ "${OCTOP_RESTORE_ALLOW_DESTRUCTIVE:-}" != "YES" ] ||
    [ "${OCTOP_RESTORE_CONFIRM_DB:-}" != "$PG_DB" ]; then
