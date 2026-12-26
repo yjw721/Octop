@@ -30,6 +30,7 @@ from octop.api.routers.asset_review import (
     save_project_billing_mapping_profile,
     summarize_project_billing_analytics,
     export_project_billing_import,
+    list_project_unmatched_model_invocations,
 )
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
@@ -772,6 +773,38 @@ async def test_billing_import_csv_exports_are_project_scoped_and_spreadsheet_saf
         await export_project_billing_import(
             project_id=project_id, import_id=imported["import_id"],
             export_type=export_type, server=server, user=_user(outsider_id),
+        )
+    assert denied.value.status_code == 404
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_unmatched_model_invocation_api_is_project_scoped(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "unmatched-invocation-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="unmatched-api-owner", password_hash="hash", role="user")
+    outsider_id = users.create(username="unmatched-api-outsider", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="Unmatched calls", project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    repo.record_model_invocation(
+        project_id=project_id, report_id=None, actor_user_id=owner_id,
+        model_ref="provider/model-a", operation="generation",
+        provider_request_id="request-a", status="succeeded", latency_ms=12,
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    result = await list_project_unmatched_model_invocations(
+        project_id=project_id, model_ref="provider/model-a",
+        server=server, user=_user(owner_id),
+    )
+    assert result["total"] == 1
+    assert result["items"][0]["provider_request_id"] == "request-a"
+    with pytest.raises(HTTPException) as denied:
+        await list_project_unmatched_model_invocations(
+            project_id=project_id, server=server, user=_user(outsider_id),
         )
     assert denied.value.status_code == 404
     pool.close()
