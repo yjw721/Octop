@@ -2036,6 +2036,9 @@ async def create_project_billing_file_import(
         )
         if batch_item is None:
             raise HTTPException(status_code=404, detail="billing import batch item not found")
+        batch = repo.get_billing_import_batch(project_id=project_id, batch_id=batch_id)
+        if batch is None or str(batch["mapping_id"]) != mapping_id:
+            raise HTTPException(status_code=422, detail="batch mapping does not match the requested mapping")
         if str(batch_item["source_filename"]) != Path(filename).name:
             raise HTTPException(status_code=422, detail="filename does not match the batch item")
         if str(batch_item["source_sheet_name"] or "") != str(sheet_name or ""):
