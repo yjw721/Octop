@@ -15,6 +15,7 @@ from octop.api.routers.asset_review import (
     create_project_billing_import,
     create_project_billing_file_import,
     preview_project_billing_file_mapping,
+    inspect_project_billing_workbook,
     list_project_billing_mapping_profile_events,
     validate_project_billing_mapping_profile,
     publish_project_billing_mapping_profile,
@@ -325,6 +326,48 @@ async def test_billing_file_import_api_parses_csv_and_uses_selected_mapping(tmp_
         project_id=project_id, import_id=result["import"]["import_id"], limit=10,
     )
     assert lines["items"][0]["external_record_key"] == "r-1"
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_workbook_inspection_api_returns_sheets_without_staging_import(
+    tmp_path: Path,
+) -> None:
+    from io import BytesIO
+    from openpyxl import Workbook
+    from starlette.requests import Request
+
+    pool = SqlitePool(tmp_path / "billing-workbook-inspection.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="billing-sheet-owner", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(owner_user_id=owner_id, name="Workbook inspection", project_type="configurable")
+    workbook = Workbook()
+    workbook.active.title = "Usage"
+    workbook.active.append(["id", "amount"])
+    workbook.active.append(["row-1", 0.1])
+    workbook.create_sheet("Credits").append(["id", "amount"])
+    stream = BytesIO()
+    workbook.save(stream)
+    payload = stream.getvalue()
+    delivered = False
+
+    async def receive():
+        nonlocal delivered
+        if delivered:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        delivered = True
+        return {"type": "http.request", "body": payload, "more_body": False}
+
+    request = Request({"type": "http", "method": "POST", "path": "/", "headers": []}, receive)
+    result = await inspect_project_billing_workbook(
+        project_id=str(project["project_id"]), request=request, filename="usage.xlsx",
+        server=SimpleNamespace(services=SimpleNamespace(db=pool)), user=_user(owner_id),
+    )
+    assert result["requires_selection"] is True
+    assert [sheet["name"] for sheet in result["worksheets"]] == ["Usage", "Credits"]
+    assert repo.list_billing_imports(project_id=str(project["project_id"]), limit=10, offset=0)["total"] == 0
     pool.close()
 
 
