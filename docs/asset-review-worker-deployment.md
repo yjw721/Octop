@@ -252,3 +252,11 @@ must continue to use execution-scoped idempotency keys.
 Regression coverage verifies authorization, event attribution, reset behavior
 and rejection of multi-node runs. The test has been committed but has not yet
 been executed in this development session.
+
+
+The Dashboard task center exposes the retry action only for failed runs with
+exactly one node. The API remains authoritative for authorization and state
+validation. The repository uses a transactional compare-and-set on the failed
+run and failed node; concurrent retry requests cannot both reset the same
+execution. If either state update loses the race, the transaction rolls back
+and the caller receives a conflict instead of duplicate retry audit events.
