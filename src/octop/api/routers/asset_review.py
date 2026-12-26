@@ -1673,6 +1673,36 @@ async def list_project_model_budgets(
     }
 
 
+@router.get("/projects/{project_id}/model-budgets/{budget_id}/revisions")
+async def list_project_model_budget_revisions(
+    project_id: str,
+    budget_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    budget = next(
+        (item for item in repo.list_model_budgets(project_id=project_id)
+         if str(item["budget_id"]) == budget_id),
+        None,
+    )
+    if budget is None:
+        raise HTTPException(status_code=404, detail="model budget not found")
+    return {
+        "items": repo.list_model_budget_revisions(
+            project_id=project_id,
+            budget_id=budget_id,
+            limit=limit,
+            offset=offset,
+        ),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 @router.post("/projects/{project_id}/model-budgets", status_code=201)
 async def create_project_model_budget(
     project_id: str,
