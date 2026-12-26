@@ -183,6 +183,23 @@ export interface AssetReviewModelBudget {
   updated_at: number;
 }
 
+export interface AssetReviewModelBudgetRevision {
+  revision_id: string;
+  budget_id: string;
+  project_id: string;
+  actor_user_id: number;
+  action: "created" | "updated" | "enabled" | "disabled";
+  snapshot: {
+    currency: string;
+    budget_amount: string;
+    period_start: number;
+    period_end: number;
+    alert_thresholds: number[];
+    enabled: boolean;
+  };
+  created_at: number;
+}
+
 export interface AssetReviewModelBudgetSummary {
   budget_id: string;
   project_id: string;
@@ -467,6 +484,10 @@ export const assetReviewApi = {
     request<{ run: AssetReviewWorkflowRun }>(
       `/asset-review/workflow-runs/${encodeURIComponent(runId)}/cancel`,
       { method: "POST" },
+    ),
+  listModelBudgetRevisions: (projectId: string, budgetId: string, limit = 50, offset = 0) =>
+    request<{ items: AssetReviewModelBudgetRevision[]; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budgets/${encodeURIComponent(budgetId)}/revisions?limit=${limit}&offset=${offset}`,
     ),
   listModelBudgets: (projectId: string) =>
     request<{ items: Array<AssetReviewModelBudget & { summary: AssetReviewModelBudgetSummary }> }>(
