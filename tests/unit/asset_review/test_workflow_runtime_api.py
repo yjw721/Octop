@@ -15,6 +15,7 @@ from octop.api.routers.asset_review import (
     get_workflow_run_detail,
     list_project_workflow_runs,
     list_project_model_invocation_summary,
+    list_project_model_invocation_cost_summary,
     retry_workflow_run,
 )
 from octop.infra.db.migrate import run_migrations
@@ -501,5 +502,54 @@ async def test_model_invocation_summary_api_enforces_project_scope(tmp_path: Pat
                 server=server, user=_user(owner_id),
             )
         assert invalid.value.status_code == 422
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_model_invocation_cost_summary_api_is_project_scoped_and_currency_safe(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "model-invocation-cost-summary-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(
+        username="model-cost-owner", password_hash="hash", role="user"
+    )
+    outsider_id = users.create(
+        username="model-cost-outsider", password_hash="hash", role="user"
+    )
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="Model cost API project", project_type="configurable"
+    )
+    project_id = str(project["project_id"])
+    for currency, price, version in (("USD", "0.00400000", "usd-v1"), ("EUR", "0.00600000", "eur-v1")):
+        repo.record_model_invocation(
+            project_id=project_id, report_id=None, actor_user_id=owner_id,
+            model_ref="configured/model", operation="chapter_generation",
+            status="succeeded", latency_ms=50, input_tokens=10, output_tokens=20,
+            total_tokens=30, pricing_version=version, pricing_currency=currency,
+            pricing_snapshot={"input_per_million": "1", "output_per_million": "2"},
+            pricing_effective_at=100, input_cost="0.00001000",
+            output_cost="0.00004000", cached_input_cost="0.00000000",
+            total_cost=price, pricing_status="estimated",
+        )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    try:
+        result = await list_project_model_invocation_cost_summary(
+            project_id, server=server, user=_user(owner_id)
+        )
+        currencies = {
+            item["currency"]: item["total_cost"]
+            for item in result["summary"]["estimated_by_currency"]
+        }
+        assert currencies == {"USD": "0.00400000", "EUR": "0.00600000"}
+        assert len(currencies) == 2
+        with pytest.raises(HTTPException) as denied:
+            await list_project_model_invocation_cost_summary(
+                project_id, server=server, user=_user(outsider_id)
+            )
+        assert denied.value.status_code == 404
     finally:
         pool.close()
