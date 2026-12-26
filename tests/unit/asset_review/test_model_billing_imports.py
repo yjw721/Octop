@@ -933,7 +933,7 @@ def test_billing_review_task_queue_is_idempotent_assignable_and_auditable(tmp_pa
     history = repo.list_billing_review_task_events(
         project_id=project_id, task_id=task["task_id"],
     )
-    assert history["total"] == 3
+    assert history["total"] == 4
     assert {event["event_type"] for event in history["items"]} == {
         "created", "assigned", "status_changed",
     }
