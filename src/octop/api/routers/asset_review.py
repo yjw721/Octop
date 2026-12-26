@@ -363,6 +363,9 @@ async def parse_project_document(
 ) -> dict[str, Any]:
     repo = _repo(server)
     document = _document_or_404(repo, document_id, user)
+    _require_project_roles(
+        repo, str(document["project_id"]), user, {"project_owner", "preparer"}
+    )
     try:
         content = read_source(document_id)
         blocks = extract_source_blocks(document["filename"], content)
@@ -414,7 +417,10 @@ async def delete_project_document(
     user: User = Depends(current_user),
 ) -> None:
     repo = _repo(server)
-    _document_or_404(repo, document_id, user)
+    document = _document_or_404(repo, document_id, user)
+    _require_project_roles(
+        repo, str(document["project_id"]), user, {"project_owner", "preparer"}
+    )
     try:
         deleted = repo.delete_document(document_id)
     except ValueError as exc:
@@ -974,7 +980,10 @@ async def publish_report_template(
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
-    _report_template_or_404(repo, template_id, user)
+    template = _report_template_or_404(repo, template_id, user)
+    _require_project_roles(
+        repo, str(template["project_id"]), user, {"project_owner", "preparer"}
+    )
     try:
         template = repo.publish_report_template(template_id=template_id, published_by=user.id)
     except ValueError as exc:
