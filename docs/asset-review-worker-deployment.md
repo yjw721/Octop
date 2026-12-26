@@ -544,3 +544,46 @@ The live chapter-generation invocation path is not yet wired to a
 deployment-provided ModelPricingRegistry. This increment establishes the
 storage and reporting contract first; live calls may remain unpriced until
 explicit registry injection and usage-metadata normalization are implemented.
+
+
+## Deployment pricing registry and live invocation cost capture
+
+The live chapter-generation audit path now optionally loads a deployment-owned
+JSON pricing file from `OCTOP_ASSET_REVIEW_MODEL_PRICING_FILE`. The file may
+contain either an array of pricing entries or an object with an `entries`
+array. It is bounded to 1 MiB and validated by the same version/overlap/rate
+rules as the in-process registry. No vendor or model rates are shipped as
+defaults. An unset path means calls remain `not_estimated`.
+
+Example deployment file:
+
+```json
+{
+  "entries": [
+    {
+      "model_ref": "provider/model",
+      "pricing_version": "contract-2026-01",
+      "currency": "USD",
+      "input_per_million": "2.5",
+      "output_per_million": "10",
+      "cached_input_per_million": "0.5",
+      "effective_from": 1798761600
+    }
+  ]
+}
+```
+
+The invocation service normalizes the canonical `cached_input_tokens` usage
+field in addition to input/output/total tokens. The chapter-generation audit
+resolves the price effective at invocation start, estimates using Decimal
+arithmetic, and persists the immutable rate snapshot and cost components in
+the same audit row. Missing or malformed usage produces `usage_incomplete`;
+no matching price produces `pricing_unavailable`; no configured pricing file
+produces `not_estimated`. Pricing load/estimate errors do not block report
+generation. The price snapshot contains only rate metadata, never prompt or
+response content.
+
+Only the canonical cached-token field is normalized in this increment.
+Provider-specific cached-token aliases require explicit adapter normalization
+and are not guessed. The estimate remains an application estimate, not an
+invoice or settled provider charge.
