@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from octop.infra.asset_review.billing_notification_providers import (
@@ -35,6 +36,7 @@ class BillingNotificationWorkerService:
         max_attempts: int = 5,
         evaluation_interval_seconds: int = 60,
         evaluation_batch_size: int = 500,
+        channel_policies: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         if not worker_id.strip():
             raise ValueError("worker_id is required")
@@ -70,6 +72,25 @@ class BillingNotificationWorkerService:
         self._max_attempts = max_attempts
         self._evaluation_interval_seconds = evaluation_interval_seconds
         self._evaluation_batch_size = evaluation_batch_size
+        configured_policies = dict(channel_policies or {})
+        unknown_channels = set(configured_policies) - set(providers.channel_keys)
+        if unknown_channels:
+            raise ValueError(f"channel policies reference unregistered channels: {sorted(unknown_channels)}")
+        self._channel_policies: dict[str, dict[str, float | int]] = {}
+        for channel_key in providers.channel_keys:
+            policy = dict(configured_policies.get(channel_key, {}))
+            max_concurrency = int(policy.get("max_concurrency", 1))
+            min_interval_seconds = float(policy.get("min_interval_seconds", 0.0))
+            if not 1 <= max_concurrency <= batch_size:
+                raise ValueError(f"channel {channel_key} max_concurrency must be between 1 and batch_size")
+            if not 0.0 <= min_interval_seconds <= 3600.0:
+                raise ValueError(f"channel {channel_key} min_interval_seconds must be between 0 and 3600")
+            self._channel_policies[channel_key] = {
+                "max_concurrency": max_concurrency,
+                "min_interval_seconds": min_interval_seconds,
+            }
+        self._channel_rate_locks: dict[str, asyncio.Lock] = {}
+        self._channel_next_send_at: dict[str, float] = {}
         self._last_evaluation_monotonic: float | None = None
         self._stop_event: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
@@ -89,6 +110,7 @@ class BillingNotificationWorkerService:
         snapshot["provider_errors_by_category"] = dict(self._metrics["provider_errors_by_category"])
         snapshot["running"] = self.running
         snapshot["worker_id"] = self._worker_id
+        snapshot["channel_policies"] = {key: dict(value) for key, value in self._channel_policies.items()}
         return snapshot
 
     async def run_once(self) -> int:
@@ -104,78 +126,93 @@ class BillingNotificationWorkerService:
                 limit=self._evaluation_batch_size,
             )
             self._last_evaluation_monotonic = monotonic_now
-        items = self._repository.claim_billing_notifications(
-            worker_id=self._worker_id,
-            lease_seconds=self._lease_seconds,
-            limit=self._batch_size,
-            channel_keys=self._providers.channel_keys,
-        )
-        self._metrics["claimed"] += len(items)
-        for item in items:
-            provider = self._providers.get(str(item.get("channel_key") or ""))
-            if provider is None:
-                # This should only occur if a provider registry is mutated while
-                # running. Fail safely; never dispatch through an unknown channel.
-                self._repository.finish_billing_notification(
-                    notification_id=item["notification_id"],
-                    worker_id=self._worker_id,
-                    succeeded=False,
-                    error="notification provider is no longer registered",
-                    retry_after_seconds=self._retry_delay(int(item["attempt_count"])),
-                    max_attempts=self._max_attempts,
-                )
-                continue
-            if not self._repository.validate_billing_notification_before_delivery(
-                notification_id=str(item["notification_id"]),
+        items: list[dict[str, Any]] = []
+        for channel_key in self._providers.channel_keys:
+            policy = self._channel_policies[channel_key]
+            max_claims = min(self._batch_size, int(policy["max_concurrency"]))
+            interval = float(policy["min_interval_seconds"])
+            if interval > 0:
+                lease_safe_slots = max(1, int((self._lease_seconds - self._send_timeout_seconds) // interval) + 1)
+                max_claims = min(max_claims, lease_safe_slots)
+            claimed = self._repository.claim_billing_notifications(
                 worker_id=self._worker_id,
-            ):
-                self._metrics["cancelled_before_send"] += 1
-                continue
-            try:
-                await asyncio.wait_for(
-                    provider.send(item),
-                    timeout=self._send_timeout_seconds,
-                )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                structured = exc if isinstance(exc, BillingNotificationDeliveryError) else None
-                category = (
-                    structured.category if structured is not None
-                    else ("timeout" if isinstance(exc, TimeoutError) else "provider_error")
-                )
-                retryable = structured.retryable if structured is not None else True
-                retry_after = structured.retry_after_seconds if structured is not None else None
-                retry_delay = self._retry_delay(int(item["attempt_count"]))
-                if retry_after is not None:
-                    retry_delay = max(retry_delay, retry_after)
-                error = f"{type(exc).__name__}: {exc}"
-                result = self._repository.finish_billing_notification(
-                    notification_id=item["notification_id"], worker_id=self._worker_id,
-                    succeeded=False, error=error, error_category=category,
-                    retryable=retryable, retry_after_seconds=retry_delay,
-                    max_attempts=self._max_attempts,
-                )
-                counts = self._metrics["provider_errors_by_category"]
-                counts[category] = counts.get(category, 0) + 1
-                self._metrics["failed"] += 1
-                if result.get("status") == "dead":
-                    self._metrics["dead_lettered"] += 1
-                self._metrics["last_error_at"] = int(time.time())
-                self._metrics["last_error_category"] = category
-                logger.warning(
-                    "Billing notification delivery failed "
-                    "(notification_id=%s, channel=%s, category=%s)",
-                    item.get("notification_id"), item.get("channel_key"), category,
-                )
-            else:
-                self._repository.finish_billing_notification(
-                    notification_id=item["notification_id"], worker_id=self._worker_id,
-                    succeeded=True, max_attempts=self._max_attempts,
-                )
-                self._metrics["sent"] += 1
-                self._metrics["last_success_at"] = int(time.time())
+                lease_seconds=self._lease_seconds,
+                limit=max_claims,
+                channel_keys=(channel_key,),
+            )
+            items.extend(claimed)
+        self._metrics["claimed"] += len(items)
+        await asyncio.gather(*(self._deliver_notification(item) for item in items))
         return len(items)
+
+
+    async def _deliver_notification(self, item: Mapping[str, Any]) -> None:
+        channel_key = str(item.get("channel_key") or "")
+        provider = self._providers.get(channel_key)
+        if provider is None:
+            self._repository.finish_billing_notification(
+                notification_id=item["notification_id"], worker_id=self._worker_id,
+                succeeded=False, error="notification provider is no longer registered",
+                error_category="provider_unavailable", retryable=True,
+                retry_after_seconds=self._retry_delay(int(item["attempt_count"])),
+                max_attempts=self._max_attempts,
+            )
+            return
+        interval = float(self._channel_policies[channel_key]["min_interval_seconds"])
+        if interval > 0:
+            lock = self._channel_rate_locks.setdefault(channel_key, asyncio.Lock())
+            async with lock:
+                loop = asyncio.get_running_loop()
+                now = loop.time()
+                wait_seconds = max(0.0, self._channel_next_send_at.get(channel_key, now) - now)
+                if wait_seconds:
+                    await asyncio.sleep(wait_seconds)
+                self._channel_next_send_at[channel_key] = loop.time() + interval
+        if not self._repository.validate_billing_notification_before_delivery(
+            notification_id=str(item["notification_id"]), worker_id=self._worker_id,
+        ):
+            self._metrics["cancelled_before_send"] += 1
+            return
+        try:
+            await asyncio.wait_for(provider.send(item), timeout=self._send_timeout_seconds)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            structured = exc if isinstance(exc, BillingNotificationDeliveryError) else None
+            category = (
+                structured.category if structured is not None
+                else ("timeout" if isinstance(exc, TimeoutError) else "provider_error")
+            )
+            retryable = structured.retryable if structured is not None else True
+            retry_after = structured.retry_after_seconds if structured is not None else None
+            retry_delay = self._retry_delay(int(item["attempt_count"]))
+            if retry_after is not None:
+                retry_delay = max(retry_delay, retry_after)
+            result = self._repository.finish_billing_notification(
+                notification_id=item["notification_id"], worker_id=self._worker_id,
+                succeeded=False, error=f"{type(exc).__name__}: {exc}",
+                error_category=category, retryable=retryable,
+                retry_after_seconds=retry_delay, max_attempts=self._max_attempts,
+            )
+            counts = self._metrics["provider_errors_by_category"]
+            counts[category] = counts.get(category, 0) + 1
+            self._metrics["failed"] += 1
+            if result.get("status") == "dead":
+                self._metrics["dead_lettered"] += 1
+            self._metrics["last_error_at"] = int(time.time())
+            self._metrics["last_error_category"] = category
+            logger.warning(
+                "Billing notification delivery failed "
+                "(notification_id=%s, channel=%s, category=%s)",
+                item.get("notification_id"), channel_key, category,
+            )
+        else:
+            self._repository.finish_billing_notification(
+                notification_id=item["notification_id"], worker_id=self._worker_id,
+                succeeded=True, max_attempts=self._max_attempts,
+            )
+            self._metrics["sent"] += 1
+            self._metrics["last_success_at"] = int(time.time())
 
     def _retry_delay(self, attempt: int) -> int:
         exponent = max(0, min(attempt - 1, 30))
