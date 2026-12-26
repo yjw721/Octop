@@ -177,7 +177,9 @@ class WorkbookImportProfile:
             "responsibility_header", defaults.responsibility_header
         )
         if not isinstance(responsibility_header, str) or not responsibility_header.strip():
-            raise ValueError("asset_review_workbook.responsibility_header must be a non-empty string")
+            raise ValueError(
+                "asset_review_workbook.responsibility_header must be a non-empty string"
+            )
         return cls(
             sheet_roles=roles,
             required_sheet_roles=required,
