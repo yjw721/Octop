@@ -154,6 +154,18 @@ export interface AssetReviewModelCostSummary {
     invocation_count: number;
     total_cost: string;
   }>;
+  estimated_by_agent_node: Array<{
+    currency: string;
+    workflow_run_id: string | null;
+    node_execution_id: string | null;
+    node_id: string | null;
+    agent_type: string | null;
+    model_ref: string;
+    pricing_version: string;
+    operation: string;
+    invocation_count: number;
+    total_cost: string;
+  }>;
   estimated_by_operation: Array<{
     currency: string;
     operation: string;
