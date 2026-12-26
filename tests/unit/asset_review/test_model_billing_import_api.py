@@ -79,6 +79,21 @@ async def test_billing_import_api_enforces_project_scope_and_manager_writes(
     )
     mapping = mapping_result["mapping"]
     assert mapping["enabled"] is False
+    with pytest.raises(HTTPException) as direct_publish_denied:
+        await save_project_billing_mapping_profile(
+            project_id=project_id,
+            body=BillingMappingWrite(
+                provider_key="provider.bypass", mapping_version="v1",
+                field_map={
+                    "external_record_key": "id", "model_ref": "model",
+                    "operation": "operation", "occurred_at": "timestamp",
+                    "currency": "currency", "amount": "amount",
+                },
+                enabled=True,
+            ),
+            server=server, user=_user(owner_id),
+        )
+    assert direct_publish_denied.value.status_code == 422
     validation_records = [{
         "id": "validation-row", "model": "local/model", "operation": "generation",
         "timestamp": 1800000000, "currency": "USD", "amount": "0.10",
