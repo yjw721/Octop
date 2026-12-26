@@ -92,9 +92,9 @@ class BillingNotificationWorkerService:
         return snapshot
 
     async def run_once(self) -> int:
+        """Evaluate due rules on schedule, then deliver one bounded outbox batch."""
         self._metrics["iterations"] += 1
         self._metrics["last_iteration_at"] = int(time.time())
-        """Evaluate due rules on schedule, then deliver one bounded outbox batch."""
         monotonic_now = time.monotonic()
         if (
             self._last_evaluation_monotonic is None
@@ -193,6 +193,10 @@ class BillingNotificationWorkerService:
             except asyncio.CancelledError:
                 raise
             except Exception:
+                self._metrics["last_error_at"] = int(time.time())
+                self._metrics["last_error_category"] = "worker_iteration_error"
+                counts = self._metrics["provider_errors_by_category"]
+                counts["worker_iteration_error"] = counts.get("worker_iteration_error", 0) + 1
                 logger.exception("Billing notification worker iteration failed")
                 processed = 0
             if processed == 0 and not stop_event.is_set():
