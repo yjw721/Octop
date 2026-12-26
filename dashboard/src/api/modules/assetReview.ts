@@ -64,6 +64,12 @@ export interface AssetReviewWorkflowRecoveryAnalysis {
     status: string;
     reason: string;
   }>;
+  node_recovery_policies: Array<{
+    node_id: string;
+    side_effect_class: "read_only" | "idempotent_write" | "non_idempotent_write" | "unknown";
+    replay_assessment: string;
+  }>;
+  policy_blocked_node_ids: string[];
   unaffected_node_ids: string[];
   requires_operator_review: boolean;
   requires_operator_approval: true;
