@@ -17,6 +17,7 @@ from octop.api.routers.asset_review import (
     ReportReviewerReassignment,
     create_report_issue,
     finalize_project_report,
+    get_chapter_draft_provenance,
     get_project_report,
     list_assigned_report_review_inbox,
     review_report_submission,
@@ -536,5 +537,56 @@ async def test_accepted_chapter_can_be_revised_as_a_new_version_during_rectifica
         )
         assert revised_accepted is not None and revised_accepted["status"] == "accepted"
         assert repo.get_report(str(report["report_id"]))["sections"][0]["status"] == "reviewed"
+    finally:
+        pool.close()
+
+@pytest.mark.asyncio
+async def test_chapter_provenance_api_returns_only_project_member_evidence(
+    tmp_path: Path,
+) -> None:
+    pool, server, repo, report, owner_id, _reviewer_id, outsider_id = _report_context(tmp_path)
+    try:
+        manifest = {
+            "schema_version": 1,
+            "fact_count": 1,
+            "facts": [
+                {
+                    "fact_version_id": "FACT-V1",
+                    "field_code": "SUBJECT_NAME",
+                    "value": "测试资产组",
+                    "source_document_id": "DOC-1",
+                    "source_locator": {"page": 3},
+                }
+            ],
+            "sha256": "evidence-hash",
+        }
+        draft = repo.create_chapter_draft(
+            report_id=str(report["report_id"]),
+            section_code="C1",
+            content_markdown="评估对象为测试资产组。",
+            citations=[{"fact_version_id": "FACT-V1", "field_code": "SUBJECT_NAME"}],
+            missing_data=[],
+            warnings=[],
+            model_ref="local/test-model",
+            prompt_version="profile-a@1",
+            input_snapshot={
+                "evidence_manifest": manifest,
+                "prompt_sha256": "prompt-hash",
+                "prompt_profile_sha256": "profile-hash",
+            },
+            created_by=owner_id,
+        )
+        result = await get_chapter_draft_provenance(
+            str(draft["draft_id"]), server=server, user=_user(owner_id)
+        )
+        provenance = result["provenance"]
+        assert provenance["evidence_manifest_sha256"] == "evidence-hash"
+        assert provenance["traceable_citation_count"] == 1
+        assert provenance["citations"][0]["evidence"]["value"] == "测试资产组"
+        with pytest.raises(HTTPException) as denied:
+            await get_chapter_draft_provenance(
+                str(draft["draft_id"]), server=server, user=_user(outsider_id)
+            )
+        assert denied.value.status_code == 404
     finally:
         pool.close()
