@@ -98,3 +98,16 @@ def test_migration_status_is_read_only_for_an_uninitialized_database(tmp_path: P
         assert row is None
     finally:
         db.close()
+
+
+def test_migration_status_detects_database_newer_than_application(
+    monkeypatch: Any,
+) -> None:
+    from octop.infra.db import migrate
+
+    monkeypatch.setattr(migrate, "_current_version", lambda _db: 12)
+    monkeypatch.setattr(migrate, "_discover", lambda _dialect: [(10, Path("010.sql"))])
+    status = migrate.migration_status(_FakeDatabase())  # type: ignore[arg-type]
+    assert status["code_behind_database"] is True
+    assert status["up_to_date"] is False
+    assert status["pending_versions"] == []
