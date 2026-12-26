@@ -1406,23 +1406,31 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
         project_id=project_id, as_of=10880,
     )
     assert rescheduled["created"] == 1
+    processing = repo.claim_billing_notifications(
+        worker_id="notification-worker-c", now=10881, lease_seconds=30,
+    )
+    assert len(processing) == 1
+    processing_id = processing[0]["notification_id"]
     with pool.transaction() as conn:
         conn.execute(
             "UPDATE asset_review_billing_review_tasks SET status = 'completed' "
             "WHERE project_id = ? AND task_id = ?",
             (project_id, task["task_id"]),
         )
-    assert repo.claim_billing_notifications(
-        worker_id="notification-worker-c", now=10881,
-    ) == []
+    assert repo.validate_billing_notification_before_delivery(
+        notification_id=processing_id, worker_id="notification-worker-c", now=10882,
+    ) is False
     cancelled = repo.list_billing_notifications(
         project_id=project_id, task_id=task["task_id"], status="cancelled",
     )
     assert cancelled["total"] == 1
     cancelled_events = repo.list_billing_notification_events(
-        project_id=project_id, notification_id=cancelled["items"][0]["notification_id"],
+        project_id=project_id, notification_id=processing_id,
     )
     assert cancelled_events["items"][-1]["event_type"] == "cancelled"
+    assert cancelled_events["items"][-1]["detail"]["reason"] == (
+        "task_state_or_deadline_changed_before_delivery"
+    )
     summary = repo.summarize_billing_notification_delivery(
         project_id=project_id, channel_key="test.inbox", task_type="custom_review",
     )
