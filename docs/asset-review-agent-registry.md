@@ -45,3 +45,10 @@ This increment supplies the registry abstraction and orchestrator compatibility.
 - Workflow configuration may select a registered agent type, but cannot supply callable code.
 - Secrets are resolved by the model gateway/provider layer and must not be stored in workflow input or node output.
 - Registry metadata is descriptive; API authorization and project membership remain enforced by existing service/repository layers.
+
+
+## Runtime replacement semantics
+
+When an AgentRegistry is supplied to WorkflowOrchestrator or WorkflowWorker, the runtime keeps the registry reference rather than copying its current entries. Explicit registration replacement therefore affects subsequent node resolutions without reconstructing the orchestrator/worker. A plain Mapping is still copied at construction to avoid surprising mutation of caller-owned dictionaries.
+
+This is a process-local runtime capability, not a distributed hot-deployment mechanism. In a multi-worker deployment, each process must receive the same approved registry version through controlled application startup/reload. A running node retains the handler it resolved at the beginning of that execution; replacement affects later node claims/executions only.
