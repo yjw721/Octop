@@ -259,17 +259,18 @@ class BillingNotificationWorkerService:
             done, _ = await asyncio.wait(
                 {send_task, renewal_task}, return_when=asyncio.FIRST_COMPLETED,
             )
+            if renewal_task in done:
+                lease_retained = await renewal_task
+                if not lease_retained:
+                    self._metrics["lease_lost"] += 1
+                    raise BillingNotificationLeaseLost(
+                        "notification lease was lost during provider delivery"
+                    )
             if send_task in done:
                 renewal_task.cancel()
                 await asyncio.gather(renewal_task, return_exceptions=True)
                 await send_task
                 return
-            lease_retained = await renewal_task
-            if not lease_retained:
-                self._metrics["lease_lost"] += 1
-                raise BillingNotificationLeaseLost(
-                    "notification lease was lost during provider delivery"
-                )
             await send_task
         except BaseException:
             for task in (send_task, renewal_task):
