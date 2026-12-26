@@ -63,11 +63,18 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       ]);
       setMappings(mappingResult.items);
       setImports(importResult.items);
-      setSelectedMapping((current) =>
-        current && mappingResult.items.some((item) => item.mapping_id === current)
-          ? current
-          : mappingResult.items[0]?.mapping_id,
-      );
+      const nextMappingId = mappingResult.items.some((item) => item.mapping_id === selectedMapping)
+        ? selectedMapping
+        : mappingResult.items[0]?.mapping_id;
+      setSelectedMapping(nextMappingId);
+      if (nextMappingId) {
+        const validationResult = await assetReviewApi.listBillingMappingValidations(
+          projectId, nextMappingId, 20, 0,
+        ).catch(() => ({ items: [], total: 0, limit: 20, offset: 0 }));
+        setMappingValidations(validationResult.items);
+      } else {
+        setMappingValidations([]);
+      }
     } catch (error) {
       message.error(error instanceof Error ? error.message : "账单导入配置加载失败");
     } finally {
