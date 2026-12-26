@@ -21,7 +21,11 @@ class ModelInvocationRequest:
             raise ValueError("model_ref must be a non-empty string")
         if not isinstance(self.operation, str) or not self.operation.strip():
             raise ValueError("operation must be a non-empty string")
-        if not isinstance(self.messages, Sequence) or isinstance(self.messages, (str, bytes)) or not self.messages:
+        if (
+            not isinstance(self.messages, Sequence)
+            or isinstance(self.messages, (str, bytes))
+            or not self.messages
+        ):
             raise ValueError("messages must be a non-empty message sequence")
         if (
             isinstance(self.timeout_seconds, bool)
@@ -54,7 +58,10 @@ def _non_negative_int(value: Any) -> int | None:
 
 
 def _usage_value(
-    usage: dict[str, Any], token_usage: dict[str, Any], primary: str, fallback: str
+    usage: dict[str, Any],
+    token_usage: dict[str, Any],
+    primary: str,
+    fallback: str,
 ) -> int | None:
     value = usage.get(primary)
     if value is None:
@@ -82,13 +89,17 @@ def _response_usage(response: Any) -> tuple[int | None, int | None, int | None]:
 class ModelInvocationService:
     """Execute chat invocations with one bounded, provider-neutral contract."""
 
-    async def invoke(self, model: Any, request: ModelInvocationRequest) -> ModelInvocationResult:
+    async def invoke(
+        self, model: Any, request: ModelInvocationRequest
+    ) -> ModelInvocationResult:
         started = asyncio.get_running_loop().time()
         response = await asyncio.wait_for(
             model.ainvoke(list(request.messages)),
             timeout=request.timeout_seconds,
         )
-        elapsed_ms = max(0, int((asyncio.get_running_loop().time() - started) * 1000))
+        elapsed_ms = max(
+            0, int((asyncio.get_running_loop().time() - started) * 1000)
+        )
         response_content = str(getattr(response, "content", "") or "")
         input_tokens, output_tokens, total_tokens = _response_usage(response)
         return ModelInvocationResult(
