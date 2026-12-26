@@ -89,6 +89,7 @@ class ModelProviderRegistry:
         *,
         locality_resolver: Callable[[Any], str],
         model_factory: Callable[..., Any],
+        model_refs: set[str] | None = None,
     ) -> "ModelProviderRegistry":
         registry = cls()
         for provider in providers:
@@ -108,6 +109,8 @@ class ModelProviderRegistry:
                     model.get("capabilities"), locality=locality
                 )
                 model_ref = f"{provider_name}/{model_id}"
+                if model_refs is not None and model_ref.casefold() not in {item.casefold() for item in model_refs}:
+                    continue
                 registry.register(
                     ModelProviderRegistration(
                         model_ref=model_ref,
