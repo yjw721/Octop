@@ -104,7 +104,7 @@ def test_asset_review_migrations_replay_when_watermark_lags_physical_schema(
             row["name"]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert version == 44
+    assert version == 45
     assert {
         "workflow_status",
         "reviewer_user_id",
