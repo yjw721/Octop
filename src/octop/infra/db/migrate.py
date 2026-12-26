@@ -3147,7 +3147,7 @@ def _expand_page_tab_permissions(db: DatabasePool) -> None:
             )
 
 
-def run_migrations(db: DatabasePool) -> None:
+def _run_migrations_unlocked(db: DatabasePool) -> None:
     if db.dialect == "sqlite":
         _repair_legacy_schema(db)
     for version, path in _discover(db.dialect):
@@ -3260,3 +3260,62 @@ def run_migrations(db: DatabasePool) -> None:
     _grant_bridge_permission(db)
     _expand_page_tab_permissions(db)
     _repair_connector_text_credentials(db)
+
+
+def _migration_lock_timeout_seconds() -> float:
+    """Return the bounded wait for the PostgreSQL cross-process migration lock."""
+    import os
+
+    raw = os.environ.get("OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS", "300")
+    try:
+        timeout = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            "OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS must be a number"
+        ) from exc
+    if not 1 <= timeout <= 86400:
+        raise ValueError(
+            "OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS must be between 1 and 86400"
+        )
+    return timeout
+
+
+def run_migrations(db: DatabasePool) -> None:
+    """Run schema migrations with a database-wide PostgreSQL advisory lock.
+
+    PostgreSQL advisory locks are session-scoped, so the lock connection stays
+    open while the existing migration implementation uses its own connections.
+    SQLite keeps its existing migration path and database locking semantics.
+    """
+    if db.dialect != "postgresql":
+        _run_migrations_unlocked(db)
+        return
+
+    import time
+
+    timeout = _migration_lock_timeout_seconds()
+    lock_key = 0x4F43544F504D4947  # Stable application-specific 64-bit key.
+    deadline = time.monotonic() + timeout
+    with db.connect() as lock_conn:
+        acquired = False
+        try:
+            while time.monotonic() < deadline:
+                row = lock_conn.execute(
+                    "SELECT pg_try_advisory_lock(?) AS acquired",
+                    (lock_key,),
+                ).fetchone()
+                acquired = bool(
+                    row["acquired"] if isinstance(row, Mapping) else row[0]
+                )
+                if acquired:
+                    break
+                time.sleep(min(0.25, max(0.01, deadline - time.monotonic())))
+            if not acquired:
+                raise TimeoutError(
+                    "Timed out waiting for the PostgreSQL schema migration lock "
+                    f"after {timeout:g} seconds. Another process may be migrating."
+                )
+            _run_migrations_unlocked(db)
+        finally:
+            if acquired:
+                lock_conn.execute("SELECT pg_advisory_unlock(?)", (lock_key,))
