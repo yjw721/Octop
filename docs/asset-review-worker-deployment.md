@@ -1551,8 +1551,12 @@ for a coordinated recovery. The coordinated operator:
 - Captures a separate pre-restore PostgreSQL dump and document-volume archive
   under `OCTOP_RESTORE_SAFETY_DIR` (default: `restore-safety` beneath the
   deployment package) before destructive changes. The snapshot directory is
-  retained after success or failure and contains a SHA-256 manifest. Protect
-  and retain it under the deployment's backup policy.
+  retained after success or failure as a standard, independently verifiable
+  backup bundle (`database.dump`, `documents.tar.gz`, `manifest.json` and its
+  SHA-256 sidecar). The operator seals and verifies this bundle before any
+  destructive operation. It can be supplied as the batch directory to the
+  same coordinated restore command to recover the pre-restore state; that
+  recovery invocation creates its own additional safety bundle.
 - Appends a protected restore audit start event keyed to the manifest digest
   before dropping the target database. It restores PostgreSQL, replaces the
   document volume from the validated staging tree, then runs the read-only
