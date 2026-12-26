@@ -34,6 +34,25 @@ export interface AssetReviewWorkflowNode {
   depends_on: string[];
 }
 
+export interface AssetReviewWorkflowRunSummary {
+  run_id: string;
+  workflow_id: string;
+  project_id: string;
+  report_id?: string | null;
+  created_by: number;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  created_at: number;
+  updated_at: number;
+  started_at?: number | null;
+  finished_at?: number | null;
+  node_count: number;
+  succeeded_nodes: number;
+  failed_nodes: number;
+  running_nodes: number;
+  pending_nodes: number;
+  latest_event_at?: number | null;
+}
+
 export interface AssetReviewWorkflowRun {
   run_id: string;
   workflow_id: string;
@@ -294,7 +313,7 @@ export const assetReviewApi = {
     query.set("limit", String(limit));
     query.set("offset", String(offset));
     return request<{
-      items: AssetReviewWorkflowRun[];
+      items: AssetReviewWorkflowRunSummary[];
       has_more: boolean;
       limit: number;
       offset: number;
