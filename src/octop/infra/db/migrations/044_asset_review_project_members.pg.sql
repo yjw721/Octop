@@ -6,8 +6,7 @@ CREATE TABLE IF NOT EXISTS asset_review_project_members (
   role TEXT NOT NULL CHECK (role IN ('project_owner', 'preparer', 'professional_reviewer', 'independent_reviewer', 'viewer')),
   added_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
   created_at BIGINT NOT NULL,
-  UNIQUE(project_id, user_id),
-  CHECK (role <> 'project_owner')
+  UNIQUE(project_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_asset_review_project_members_user
   ON asset_review_project_members(user_id, project_id);
