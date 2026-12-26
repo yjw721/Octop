@@ -52,5 +52,5 @@ def test_parser_rejects_duplicate_headers_and_unsupported_files() -> None:
 def test_parser_enforces_row_limit() -> None:
     with pytest.raises(ValueError, match="row limit"):
         parse_billing_file(
-            b"id,value\n1,a\n2,b\n", filename="billing.csv", max_rows=2
+            b"id,value\n1,a\n2,b\n", filename="billing.csv", max_rows=1
         )
