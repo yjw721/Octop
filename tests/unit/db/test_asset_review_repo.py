@@ -59,10 +59,16 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     }.issubset(tables)
     assert version == 45
     with db.connect() as conn:
+        workflow_node_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(asset_review_workflow_nodes)")
+        }
         item_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(asset_review_standard_items)")
         }
     assert {"sheet_role", "canonical_field_code"}.issubset(item_columns)
+    assert {"lease_token", "lease_expires_at", "heartbeat_at", "retry_delay_seconds"}.issubset(
+        workflow_node_columns
+    )
 
     # Re-running startup migrations must be idempotent.
     run_migrations(db)
