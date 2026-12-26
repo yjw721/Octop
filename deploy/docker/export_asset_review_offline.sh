@@ -170,9 +170,12 @@ MANIFEST_EOF
 
 echo "Creating archive..."
 tar -czf "$ARCHIVE_PATH" -C "$TMP_ROOT" "$PACKAGE_NAME"
+gzip -t "$ARCHIVE_PATH"
 tar -tzf "$ARCHIVE_PATH" >/dev/null
+sha256sum "$ARCHIVE_PATH" > "$ARCHIVE_PATH.sha256"
 
 echo "Offline package created:"
 echo "  $ARCHIVE_PATH"
+echo "  $ARCHIVE_PATH.sha256"
 echo "Package contents:"
 tar -tzf "$ARCHIVE_PATH" | sed -n '1,40p'
