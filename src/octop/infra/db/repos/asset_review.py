@@ -2245,10 +2245,36 @@ class AssetReviewRepo:
                     "JOIN asset_review_workflow_nodes p ON p.run_id = n.run_id AND p.node_id = d.value "
                     "WHERE p.status <> 'succeeded')) "
                     "OR (n.status = 'running' AND n.lease_expires_at <= ? AND n.attempts < n.max_attempts)) "
-                    "ORDER BY n.created_at, n.id FOR UPDATE OF n SKIP LOCKED LIMIT 1"
+                    "ORDER BY n.created_at, n.id LIMIT 1 FOR UPDATE OF n SKIP LOCKED"
                 )
             row = conn.execute(query, (ts, ts)).fetchone()
             if row is None:
+                # Propagate terminal dependency failures so blocked descendants cannot remain queued forever.
+                if self._db.dialect == "postgresql":
+                    dependency_sql = (
+                        "UPDATE asset_review_workflow_nodes n SET status = 'skipped', "
+                        "error_text = 'one or more dependencies failed', finished_at = ?, updated_at = ? "
+                        "WHERE n.status IN ('pending', 'retry_wait') AND EXISTS ("
+                        "SELECT 1 FROM jsonb_array_elements_text(n.depends_on_json::jsonb) d(value) "
+                        "JOIN asset_review_workflow_nodes p ON p.run_id = n.run_id AND p.node_id = d.value "
+                        "WHERE p.status IN ('failed', 'skipped', 'cancelled'))"
+                    )
+                else:
+                    dependency_sql = (
+                        "UPDATE asset_review_workflow_nodes AS n SET status = 'skipped', "
+                        "error_text = 'one or more dependencies failed', finished_at = ?, updated_at = ? "
+                        "WHERE n.status IN ('pending', 'retry_wait') AND EXISTS ("
+                        "SELECT 1 FROM json_each(n.depends_on_json) d "
+                        "JOIN asset_review_workflow_nodes p ON p.run_id = n.run_id AND p.node_id = d.value "
+                        "WHERE p.status IN ('failed', 'skipped', 'cancelled'))"
+                    )
+                conn.execute(dependency_sql, (ts, ts))
+                active_runs = conn.execute(
+                    "SELECT DISTINCT run_id FROM asset_review_workflow_nodes "
+                    "WHERE status IN ('failed', 'skipped')"
+                ).fetchall()
+                for active_run in active_runs:
+                    self._refresh_workflow_run_status(conn, str(active_run["run_id"]), ts)
                 return None
             node = dict(row)
             token = new_ulid()
