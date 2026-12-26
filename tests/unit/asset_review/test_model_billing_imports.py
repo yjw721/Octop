@@ -1532,3 +1532,42 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
             project_id=project_id, created_after=200, created_before=100,
         )
     pool.close()
+
+
+
+def test_billing_notification_worker_heartbeat_is_durable_and_staleness_is_derived(db) -> None:
+    repo = AssetReviewRepo(db)
+    first = repo.record_billing_notification_worker_state(
+        worker_id="notification-worker-a", status="running",
+        metrics={"sent": 3, "failed": 1}, host_name="worker-host", process_id=123,
+        now=100,
+    )
+    assert first["status"] == "running"
+    assert first["metrics"] == {"failed": 1, "sent": 3}
+    assert first["started_at"] == 100
+    refreshed = repo.record_billing_notification_worker_state(
+        worker_id="notification-worker-a", status="running",
+        metrics={"sent": 4}, host_name="worker-host", process_id=123,
+        now=120,
+    )
+    assert refreshed["started_at"] == 100
+    assert refreshed["heartbeat_at"] == 120
+    assert repo.list_billing_notification_workers(stale_after_seconds=30, now=140)[0][
+        "health_status"
+    ] == "running"
+    assert repo.list_billing_notification_workers(stale_after_seconds=10, now=140)[0][
+        "health_status"
+    ] == "stale"
+    stopped = repo.record_billing_notification_worker_state(
+        worker_id="notification-worker-a", status="stopped",
+        metrics={"sent": 4}, host_name="worker-host", process_id=123,
+        now=150,
+    )
+    assert stopped["stopped_at"] == 150
+    restarted = repo.record_billing_notification_worker_state(
+        worker_id="notification-worker-a", status="running",
+        metrics={"sent": 0}, host_name="worker-host", process_id=124,
+        now=200,
+    )
+    assert restarted["started_at"] == 200
+    assert restarted["stopped_at"] is None
