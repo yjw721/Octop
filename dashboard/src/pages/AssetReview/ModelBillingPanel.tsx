@@ -965,6 +965,41 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             expandedRowRender: (row) => (
               <Space direction="vertical" style={{ width: "100%" }}>
                 {row.validation_errors.map((error) => <Typography.Text type="danger" key={error}>{error}</Typography.Text>)}
+                {row.candidate_invocations.length > 0 && (
+                  <>
+                    <Typography.Text strong>候选平台模型调用（{row.candidate_invocations.length}）</Typography.Text>
+                    {row.candidate_invocations.map((candidate) => (
+                      <Card key={candidate.invocation_id} size="small">
+                        <Space direction="vertical" style={{ width: "100%" }} size={4}>
+                          <Typography.Text copyable>{candidate.invocation_id}</Typography.Text>
+                          <Typography.Text>
+                            模型：{candidate.model_ref}；操作：{candidate.operation}
+                          </Typography.Text>
+                          <Typography.Text>
+                            调用时间：{new Date(candidate.created_at * 1000).toLocaleString()}；
+                            状态：{candidate.status}
+                          </Typography.Text>
+                          <Typography.Text>
+                            Input：{candidate.input_tokens ?? "不可用"}；
+                            Output：{candidate.output_tokens ?? "不可用"}；
+                            Total：{candidate.total_tokens ?? "不可用"}
+                          </Typography.Text>
+                          <Typography.Text>
+                            成本：{candidate.pricing_status === "estimated" && candidate.total_cost != null
+                              ? `${candidate.pricing_currency ?? ""} ${candidate.total_cost}`
+                              : "不可比较"}
+                          </Typography.Text>
+                          <Button size="small" onClick={() => {
+                            setReviewLine(row);
+                            setReviewDecision("confirm");
+                            setReviewRationale("");
+                            setReviewInvocationId(candidate.invocation_id);
+                          }}>选择此调用进行人工复核</Button>
+                        </Space>
+                      </Card>
+                    ))}
+                  </>
+                )}
                 <Typography.Text type="secondary">对账差异与匹配依据</Typography.Text>
                 <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(row.discrepancy, null, 2)}</pre>
                 <Typography.Text type="secondary">原始记录</Typography.Text>
