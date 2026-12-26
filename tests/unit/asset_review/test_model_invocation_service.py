@@ -204,3 +204,43 @@ def test_model_invocation_service_ignores_invalid_cached_input_usage() -> None:
         assert result.cached_input_tokens is None
 
     asyncio.run(run())
+
+
+def test_model_invocation_service_extracts_provider_neutral_request_id() -> None:
+    async def run() -> None:
+        response = type("Message", (), {
+            "id": "response-id",
+            "content": "identified",
+            "usage_metadata": {},
+            "response_metadata": {"request_id": "metadata-request-id"},
+        })()
+        result = await ModelInvocationService().invoke(
+            _Model(response=response),
+            ModelInvocationRequest(
+                model_ref="provider/model", operation="unit_test",
+                messages=["prompt"], timeout_seconds=1,
+            ),
+        )
+        assert result.provider_request_id == "response-id"
+
+    asyncio.run(run())
+
+
+def test_model_invocation_service_ignores_non_string_request_identifiers() -> None:
+    async def run() -> None:
+        response = type("Message", (), {
+            "id": None,
+            "content": "identified",
+            "usage_metadata": {},
+            "response_metadata": {"request_id": 123},
+        })()
+        result = await ModelInvocationService().invoke(
+            _Model(response=response),
+            ModelInvocationRequest(
+                model_ref="provider/model", operation="unit_test",
+                messages=["prompt"], timeout_seconds=1,
+            ),
+        )
+        assert result.provider_request_id is None
+
+    asyncio.run(run())
