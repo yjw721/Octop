@@ -127,6 +127,13 @@ class ReportGenerate(BaseModel):
     period_key: str | None = Field(default=None, max_length=128)
 
 
+class WorkflowRunCreate(BaseModel):
+    workflow_config: dict[str, Any]
+    input_data: dict[str, Any] = Field(default_factory=dict)
+    report_id: str | None = Field(default=None, max_length=64)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
+
+
 class ChapterGenerate(BaseModel):
     model_ref: str | None = Field(default=None, max_length=256)
     allow_remote_model: bool = False
@@ -1149,6 +1156,87 @@ async def test_report_template_render(
         "rendered_sha256": hashlib.sha256(rendered).hexdigest(),
         "message": "模板变量均已解析，DOCX 试渲染成功；测试值未写入项目事实或正式报告",
     }
+
+
+@router.post("/projects/{project_id}/workflow-runs", status_code=201)
+async def create_project_workflow_run(
+    project_id: str,
+    body: WorkflowRunCreate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
+    if body.report_id:
+        report = repo.get_report(body.report_id)
+        if report is None or str(report["project_id"]) != project_id:
+            raise HTTPException(status_code=404, detail="report not found")
+    try:
+        run = repo.create_workflow_run(
+            workflow_config=body.workflow_config,
+            input_data=body.input_data,
+            created_by=user.id,
+            project_id=project_id,
+            report_id=body.report_id,
+            idempotency_key=body.idempotency_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"run": run}
+
+
+@router.get("/projects/{project_id}/workflow-runs")
+async def list_project_workflow_runs(
+    project_id: str,
+    status: str | None = None,
+    limit: int = 50,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if status is not None and status not in {"queued", "running", "succeeded", "failed", "cancelled"}:
+        raise HTTPException(status_code=422, detail="unsupported workflow run status")
+    return {"items": repo.list_workflow_runs(project_id=project_id, status=status, limit=limit)}
+
+
+@router.get("/workflow-runs/{run_id}")
+async def get_workflow_run_detail(
+    run_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        _project_or_404(repo, str(run["project_id"]), user)
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    return {"run": run}
+
+
+@router.post("/workflow-runs/{run_id}/cancel")
+async def cancel_workflow_run(
+    run_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        project = _project_or_404(repo, str(run["project_id"]), user)
+        if not user.is_admin and user.id not in {int(run["created_by"]), int(project["owner_user_id"])}:
+            raise HTTPException(status_code=404, detail="workflow run not found")
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    try:
+        return {"run": repo.cancel_workflow_run(run_id=run_id, actor_user_id=user.id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/projects/{project_id}/reports")
