@@ -72,6 +72,15 @@ from octop.infra.users.identity import User
 router = APIRouter(prefix="/asset-review")
 
 
+class WorkflowRecoveryApprovalRequest(BaseModel):
+    rationale: str = Field(min_length=1, max_length=4000)
+
+
+class WorkflowRecoveryApprovalDecision(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    comment: str = Field(default="", max_length=4000)
+
+
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     project_type: str = Field(min_length=1, max_length=100)
@@ -1260,6 +1269,100 @@ async def analyze_workflow_run_recovery(
             detail="workflow recovery analysis is unavailable for inconsistent persisted state",
         ) from exc
     return {"analysis": analysis}
+
+
+@router.post("/workflow-runs/{run_id}/recovery-approvals")
+async def request_workflow_recovery_approval(
+    run_id: str,
+    payload: WorkflowRecoveryApprovalRequest,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Create an auditable operator-review request; never requeues the workflow."""
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        project = _project_or_404(repo, str(run["project_id"]), user)
+        if not user.is_admin and user.id not in {
+            int(run["created_by"]), int(project["owner_user_id"])
+        }:
+            raise HTTPException(status_code=404, detail="workflow run not found")
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    try:
+        analysis = analyze_workflow_recovery(run)
+        if analysis["run_status"] != "failed" or not analysis["failed_node_ids"]:
+            raise ValueError("recovery review requires a failed workflow with failed nodes")
+        approval = repo.create_workflow_recovery_approval(
+            run_id=run_id,
+            requested_by=user.id,
+            rationale=payload.rationale,
+            analysis=analysis,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"approval": approval, "replay_enqueued": False}
+
+
+@router.get("/workflow-runs/{run_id}/recovery-approvals")
+async def list_workflow_recovery_approvals(
+    run_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        _project_or_404(repo, str(run["project_id"]), user)
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    return {"items": repo.list_workflow_recovery_approvals(run_id=run_id)}
+
+
+@router.post("/recovery-approvals/{approval_id}/decision")
+async def decide_workflow_recovery_approval(
+    approval_id: str,
+    payload: WorkflowRecoveryApprovalDecision,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Record an independent decision; an approval is not a replay command."""
+    repo = _repo(server)
+    approval = repo.get_workflow_recovery_approval(approval_id)
+    if approval is None:
+        raise HTTPException(status_code=404, detail="recovery approval not found")
+    run = repo.get_workflow_run(str(approval["run_id"]))
+    if run is None:
+        raise HTTPException(status_code=404, detail="recovery approval not found")
+    if run.get("project_id"):
+        project = _project_or_404(repo, str(run["project_id"]), user)
+        member = repo.get_project_member(str(run["project_id"]), user.id)
+        can_decide = (
+            user.is_admin
+            or user.id == int(project["owner_user_id"])
+            or (
+                member is not None
+                and member["role"] in {"professional_reviewer", "independent_reviewer"}
+            )
+        )
+    else:
+        can_decide = user.is_admin
+    if not can_decide or int(approval["requested_by"]) == user.id:
+        raise HTTPException(status_code=404, detail="recovery approval not found")
+    try:
+        decided = repo.decide_workflow_recovery_approval(
+            approval_id=approval_id,
+            actor_user_id=user.id,
+            decision=payload.decision,
+            comment=payload.comment,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"approval": decided, "replay_enqueued": False}
 
 
 @router.post("/workflow-runs/{run_id}/retry")
