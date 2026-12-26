@@ -238,4 +238,28 @@ describe("assetReviewApi billing import contracts", () => {
     expect(imported.import.import_id).toBe("import-one");
   });
 
+  it("retries failed items and recovers stale processing items", async () => {
+    vi.mocked(request)
+      .mockResolvedValueOnce({ batch: { batch_id: "batch-one", status: "pending" } })
+      .mockResolvedValueOnce({
+        recovered_count: 1,
+        items: [{ batch_id: "batch-one", batch_item_id: "item-one" }],
+      });
+    const retried = await assetReviewApi.retryBillingImportBatchItem(
+      "project-one", "batch-one", "item-one",
+    );
+    const recovered = await assetReviewApi.recoverStaleBillingImportBatchItems(
+      "project-one", { staleAfterSeconds: 1200, batchId: "batch-one" },
+    );
+    expect(request).toHaveBeenNthCalledWith(
+      1,
+      "/asset-review/projects/project-one/billing-import-batches/batch-one/items/item-one/retry",
+      { method: "POST" },
+    );
+    expect(String(vi.mocked(request).mock.calls[1][0])).toContain("stale_after_seconds=1200");
+    expect(String(vi.mocked(request).mock.calls[1][0])).toContain("batch_id=batch-one");
+    expect(retried.batch.batch_id).toBe("batch-one");
+    expect(recovered.recovered_count).toBe(1);
+  });
+
 });
