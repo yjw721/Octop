@@ -120,6 +120,10 @@ export const assetReviewApi = {
     request<{ items: AssetReviewProjectMember[] }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/members`,
     ),
+  searchProjectUserDirectory: (projectId: string, query: string) =>
+    request<{ items: Array<{ user_id: number; username: string; display_name?: string | null; email?: string | null }> }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/user-directory?q=${encodeURIComponent(query)}`,
+    ),
   listProjectMemberEvents: (projectId: string) =>
     request<{ items: AssetReviewProjectMemberEvent[] }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/member-events`,
