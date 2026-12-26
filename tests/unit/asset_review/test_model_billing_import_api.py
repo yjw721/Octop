@@ -947,6 +947,7 @@ async def test_billing_review_task_api_enforces_project_membership_and_assignmen
     )
     evidence = uploaded["evidence"]
     assert evidence["filename"] == "provider-invoice.pdf"
+    assert evidence["description"] == "供应商原始账单"
     assert evidence["sha256"] == hashlib.sha256(payload).hexdigest()
     evidence_list = await list_project_billing_review_task_evidence(
         project_id=project_id, task_id=task_id, server=server, user=_user(assignee_id),
