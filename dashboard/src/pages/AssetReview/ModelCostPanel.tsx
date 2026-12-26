@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, Col, Empty, Row, Statistic, Table, Tag, message } from "antd";
+import { Alert, Button, Card, Col, DatePicker, Empty, Row, Select, Space, Statistic, Table, Tag, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import type { Dayjs } from "dayjs";
 import { RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
-import type { AssetReviewModelCostSummary } from "../../api/modules/assetReview";
+import type { AssetReviewModelCostSummary, AssetReviewReport } from "../../api/modules/assetReview";
 
 type CurrencyCost = AssetReviewModelCostSummary["estimated_by_currency"][number];
 type ModelCost = AssetReviewModelCostSummary["estimated_by_model_and_pricing_version"][number];
@@ -17,23 +18,50 @@ const statusLabels: Record<string, string> = {
 
 export default function ModelCostPanel({ projectId }: { projectId: string }) {
   const [summary, setSummary] = useState<AssetReviewModelCostSummary | null>(null);
+  const [reports, setReports] = useState<AssetReviewReport[]>([]);
+  const [reportId, setReportId] = useState<string>();
+  const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null]>([null, null]);
   const [loading, setLoading] = useState(false);
+  const [reportsLoading, setReportsLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await assetReviewApi.getModelInvocationCostSummary(projectId);
+      const [start, end] = dateRange;
+      const result = await assetReviewApi.getModelInvocationCostSummary(projectId, {
+        reportId,
+        createdAfter: start ? start.startOf("day").unix() : undefined,
+        createdBefore: end ? end.add(1, "day").startOf("day").unix() : undefined,
+      });
       setSummary(result.summary);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "模型成本统计加载失败");
     } finally {
       setLoading(false);
     }
-  }, [projectId]);
+  }, [dateRange, projectId, reportId]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let active = true;
+    setReportsLoading(true);
+    assetReviewApi.listReports(projectId)
+      .then((result) => {
+        if (active) setReports(result.items);
+      })
+      .catch((error) => {
+        if (active) message.error(error instanceof Error ? error.message : "报告列表加载失败");
+      })
+      .finally(() => {
+        if (active) setReportsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
 
   const currencyColumns: ColumnsType<CurrencyCost> = [
     { title: "币种", dataIndex: "currency", key: "currency", width: 100 },
@@ -76,6 +104,37 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
         message="以下金额为系统按已配置价格和 Token 用量计算的估算值，不代表模型供应商账单或实际结算金额。不同币种分别统计，不进行汇率换算或跨币种合计。"
         style={{ marginBottom: 16 }}
       />
+      <Space wrap style={{ marginBottom: 16, width: "100%" }}>
+        <Select
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          placeholder="全部报告"
+          style={{ minWidth: 240 }}
+          loading={reportsLoading}
+          value={reportId}
+          onChange={setReportId}
+          options={reports.map((report) => ({
+            value: report.report_id,
+            label: `${report.template_name} · V${report.version} · ${report.report_id}`,
+          }))}
+        />
+        <DatePicker.RangePicker
+          allowClear
+          value={dateRange}
+          onChange={(values) => setDateRange(values ? [values[0], values[1]] : [null, null])}
+          placeholder={["开始日期", "结束日期"]}
+        />
+        <Button type="primary" onClick={() => void load()} loading={loading}>应用筛选</Button>
+        <Button
+          onClick={() => {
+            setReportId(undefined);
+            setDateRange([null, null]);
+          }}
+        >
+          清除筛选
+        </Button>
+      </Space>
       <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
         {Object.entries(statusLabels).map(([status, label]) => (
           <Col xs={12} sm={6} key={status}>
@@ -92,7 +151,7 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
           columns={currencyColumns}
           dataSource={summary?.estimated_by_currency ?? []}
           pagination={false}
-          locale={{ emptyText: <Empty description="当前没有可汇总的成本估算" /> }}
+          locale={{ emptyText: <Empty description="当前筛选条件下没有可汇总的成本估算" /> }}
         />
       </Card>
       <Card size="small" title="按模型及价格版本汇总">
