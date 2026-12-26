@@ -55,3 +55,11 @@ Migration 058 新增不可变的 `asset_review_billing_mapping_validations` 验�
 - `POST /api/asset-review/projects/{project_id}/billing-mapping-profiles/{mapping_id}/publish`：仅允许最新验证通过的版本发布。
 
 验证记录在 SQLite 与 PostgreSQL 中均通过数据库触发器禁止更新和删除。验证与发布对映射行加锁串行化，避免验证结果与发布状态并发竞争。验证通过仅表示映射规则与该次样本文件的数据质量检查通过，不代表供应商账单金额已与平台调用完成财务核对。
+
+
+### 停用与回滚
+
+- `POST /api/asset-review/projects/{project_id}/billing-mapping-profiles/{mapping_id}/disable`：项目负责人/管理员停用当前版本，追加不可变 `disabled` 事件。
+- 已发布版本停用后，原验证记录保留。若需要恢复该版本，可在最新验证记录仍为 `passed` 时调用发布接口重新启用，追加新的 `enabled` 事件。
+- 如果映射规则需要变化，不应复用旧版本号或覆盖配置；应创建新版本、重新执行全文件验证，再发布。
+- 停用映射不会删除历史导入批次、账单明细或对账审计事件；已存在批次仍保留其原 mapping_id 和 mapping_version。
