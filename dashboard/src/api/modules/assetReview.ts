@@ -126,6 +126,7 @@ export interface AssetReviewModelInvocation {
   prompt_version: string;
   prompt_sha256: string;
   response_sha256: string;
+  provider_request_id?: string | null;
   status: "succeeded" | "failed" | "timed_out";
   latency_ms: number;
   input_tokens?: number | null;
