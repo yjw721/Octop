@@ -284,6 +284,19 @@ class WorkflowWorker:
         self._lease_seconds = max(5, min(int(lease_seconds), 3600))
 
     @staticmethod
+    def _classify_workflow_error(error: BaseException) -> str:
+        """Map execution failures to a bounded, non-sensitive audit taxonomy."""
+        if isinstance(error, TimeoutError):
+            return "timeout"
+        if isinstance(error, (ValueError, TypeError)):
+            return "validation_error"
+        module = type(error).__module__.lower()
+        name = type(error).__name__.lower()
+        if "provider" in module or "model" in module or "provider" in name:
+            return "provider_error"
+        return "execution_error"
+
+    @staticmethod
     def _resolve_input_mapping(
         mapping: Mapping[str, str],
         workflow_input: Mapping[str, Any],
@@ -349,6 +362,7 @@ class WorkflowWorker:
                     error=error,
                     worker_id=self._worker_id,
                     retry_delay_seconds=int(claimed.get("retry_delay_seconds") or 0),
+                    error_category="handler_unavailable",
                 )
             except ValueError:
                 return {"status": "lease_lost", "node_execution_id": node_execution_id}
@@ -423,6 +437,7 @@ class WorkflowWorker:
                     error=f"{type(exc).__name__}: {exc}",
                     worker_id=self._worker_id,
                     retry_delay_seconds=int(claimed.get("retry_delay_seconds") or 0),
+                    error_category=self._classify_workflow_error(exc),
                 )
             except ValueError:
                 return {"status": "lease_lost", "node_execution_id": node_execution_id}
