@@ -215,7 +215,6 @@ def _report_or_404(repo: AssetReviewRepo, report_id: str, user: User) -> dict[st
     allowed = (
         user.is_admin
         or repo.get_project_member_role(str(project["project_id"]), user.id) is not None
-        or int(report.get("reviewer_user_id") or 0) == user.id
     )
     if not allowed:
         raise HTTPException(status_code=404, detail="report not found")
