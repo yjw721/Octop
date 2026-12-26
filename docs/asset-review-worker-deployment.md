@@ -925,3 +925,41 @@ remain in the notification event history.
 ### Worker health endpoint
 
 OCTOP administrators can query the process-local notification worker snapshot through `GET /api/asset-review/notification-worker/health`. The response reports whether the worker is disabled, running or stopped; the worker identity; registered channel identifiers; and the worker's in-memory counters and recent error/success timestamps. The endpoint is administrator-only because it reports process-level operational information rather than project-scoped business data. It does not expose provider credentials, notification payloads or recipient addresses. A disabled worker is a valid state when the deployment has not explicitly enabled external delivery. Metrics reset when the process restarts; use the append-only notification event history for durable delivery evidence.
+
+
+### Per-channel concurrency and send pacing
+
+Each registered channel may receive a policy through
+`OCTOP_ASSET_REVIEW_NOTIFICATION_CHANNEL_POLICIES_JSON`, a JSON object keyed
+by the exact registered channel identifier. Each value supports
+`max_concurrency` (1 through the configured batch size) and
+`min_interval_seconds` (0 through 3600). Unspecified channels default to one
+in-flight delivery and no additional pacing. The worker claims no more rows
+for a channel than its configured concurrency permits; when pacing is enabled,
+it also bounds the claimed count so the last scheduled send can start before
+the original lease has insufficient time remaining for the configured send
+timeout. This avoids building an unleased in-memory backlog behind a channel
+semaphore.
+
+These limits are process-local. With multiple worker replicas, each replica
+applies its own policy independently; the aggregate concurrency and rate can
+therefore multiply by the number of enabled replicas. This configuration is
+not a cluster-wide quota. A provider with a strict account-wide quota must
+also enforce it at the provider adapter or use a shared distributed limiter;
+no Redis dependency or global quota guarantee is implied by this setting.
+
+Example (replace the channel identifier and values with deployment-approved
+settings):
+
+```json
+{
+  "internal.chat": {
+    "max_concurrency": 3,
+    "min_interval_seconds": 0.2
+  },
+  "internal.email": {
+    "max_concurrency": 2,
+    "min_interval_seconds": 0
+  }
+}
+```
