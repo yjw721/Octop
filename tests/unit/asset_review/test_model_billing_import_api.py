@@ -29,6 +29,7 @@ from octop.api.routers.asset_review import (
     reconcile_project_billing_import,
     save_project_billing_mapping_profile,
     summarize_project_billing_analytics,
+    export_project_billing_import,
 )
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
@@ -717,6 +718,60 @@ async def test_billing_analytics_api_enforces_project_scope_and_filters(tmp_path
     with pytest.raises(HTTPException) as denied:
         await summarize_project_billing_analytics(
             project_id=project_id, server=server, user=_user(outsider_id),
+        )
+    assert denied.value.status_code == 404
+    pool.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("export_type,expected_header", [
+    ("raw", "record_index,external_record_key,raw_record"),
+    ("normalized", "record_index,external_record_key,provider_request_id,model_ref"),
+    ("reconciliation", "match_status,matched_invocation_id,discrepancy"),
+])
+async def test_billing_import_csv_exports_are_project_scoped_and_spreadsheet_safe(
+    tmp_path: Path, export_type: str, expected_header: str,
+) -> None:
+    pool = SqlitePool(tmp_path / f"billing-export-{export_type}.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username=f"billing-export-owner-{export_type}", password_hash="hash", role="user")
+    outsider_id = users.create(username=f"billing-export-outsider-{export_type}", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="Billing export", project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="provider.export",
+        mapping_version="v1",
+        field_map={
+            "external_record_key": "id", "model_ref": "model", "operation": "operation",
+            "occurred_at": "timestamp", "currency": "currency", "amount": "amount",
+        },
+        enabled=True,
+    )
+    imported = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="export.csv", source_sha256=hashlib.sha256(export_type.encode()).hexdigest(),
+        records=[{
+            "id": "row-export", "model": "model/a", "operation": "generation",
+            "timestamp": 1800000000, "currency": "USD", "amount": "=1+1",
+        }],
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool, config=SimpleNamespace(max_billing_export_rows=100)))
+    response = await export_project_billing_import(
+        project_id=project_id, import_id=imported["import_id"],
+        export_type=export_type, server=server, user=_user(owner_id),
+    )
+    body = b"".join([chunk async for chunk in response.body_iterator]).decode("utf-8-sig")
+    assert expected_header in body
+    if export_type == "raw":
+        assert "'=1+1" in body
+    with pytest.raises(HTTPException) as denied:
+        await export_project_billing_import(
+            project_id=project_id, import_id=imported["import_id"],
+            export_type=export_type, server=server, user=_user(outsider_id),
         )
     assert denied.value.status_code == 404
     pool.close()
