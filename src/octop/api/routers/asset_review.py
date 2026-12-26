@@ -1234,6 +1234,34 @@ async def get_workflow_run_detail(
     return {"run": run}
 
 
+@router.post("/workflow-runs/{run_id}/retry")
+async def retry_workflow_run(
+    run_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Request a guarded manual retry; only project owners/creators may do so."""
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        project = _project_or_404(repo, str(run["project_id"]), user)
+        if not user.is_admin and user.id not in {
+            int(run["created_by"]), int(project["owner_user_id"])
+        }:
+            raise HTTPException(status_code=404, detail="workflow run not found")
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    try:
+        retried = repo.retry_failed_single_node_workflow_run(
+            run_id=run_id, actor_user_id=user.id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"run": retried}
+
+
 @router.post("/workflow-runs/{run_id}/cancel")
 async def cancel_workflow_run(
     run_id: str,
