@@ -7,6 +7,9 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
+from octop.infra.asset_review.billing_notification_errors import (
+    BillingNotificationWorkerIdentityConflict,
+)
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import now_ts
 from octop.infra.utils.ulid import new_ulid
@@ -6746,7 +6749,7 @@ class AssetReviewRepo:
             ).fetchone()
         result = dict(row)
         if result.get("instance_token") != normalized_token:
-            raise RuntimeError(
+            raise BillingNotificationWorkerIdentityConflict(
                 f"notification worker_id '{normalized_id}' is owned by another active instance"
             )
         raw_metrics = result.pop("metrics_json")
