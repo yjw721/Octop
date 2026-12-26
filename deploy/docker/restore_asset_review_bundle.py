@@ -55,6 +55,24 @@ def _read_text(path: Path, encoding: str) -> str:
         return stream.read()
 
 
+def _read_limited_text(path: Path, encoding: str, *, max_bytes: int, label: str) -> str:
+    descriptor, info = _open_regular(path)
+    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        os.close(descriptor)
+        raise ValueError(f"{label} must be owned by the operator and not group/world writable")
+    if info.st_size > max_bytes:
+        os.close(descriptor)
+        raise ValueError(f"{label} exceeds the {max_bytes}-byte validation limit")
+    with os.fdopen(descriptor, "rb") as stream:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f"{label} exceeds the {max_bytes}-byte validation limit")
+    try:
+        return raw.decode(encoding)
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{label} must use {encoding}") from exc
+
+
 def _safe_basename(value: Any, expected: str) -> str:
     if not isinstance(value, str) or value != expected or Path(value).name != value:
         raise ValueError(f"manifest component filename must be {expected!r}")
@@ -196,7 +214,9 @@ def verify(args: argparse.Namespace) -> int:
     checksum_path = batch_dir / "manifest.json.sha256"
     _regular_file(manifest_path)
     _regular_file(checksum_path)
-    checksum_line = _read_text(checksum_path, "ascii")
+    checksum_line = _read_limited_text(
+        checksum_path, "ascii", max_bytes=256, label="manifest checksum sidecar"
+    )
     match = re.fullmatch(r"([0-9a-f]{64})  manifest\.json\n?", checksum_line)
     if not match:
         raise ValueError("manifest checksum sidecar format is invalid")
@@ -207,9 +227,10 @@ def verify(args: argparse.Namespace) -> int:
     if manifest_digest != match.group(1):
         raise ValueError("manifest SHA-256 verification failed")
 
-    manifest = json.loads(
-        _read_text(manifest_path, "utf-8"), object_pairs_hook=_unique_object
+    manifest_text = _read_limited_text(
+        manifest_path, "utf-8", max_bytes=1024 * 1024, label="backup manifest"
     )
+    manifest = json.loads(manifest_text, object_pairs_hook=_unique_object)
     if (
         not isinstance(manifest, dict)
         or isinstance(manifest.get("manifest_version"), bool)
