@@ -1444,4 +1444,28 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
         repo.summarize_billing_notification_delivery(
             project_id=project_id, created_after=200, created_before=100,
         )
+    replayed = repo.replay_dead_billing_notification(
+        project_id=project_id, notification_id=notification_id,
+        actor_user_id=owner_id, rationale="渠道凭据已更新并完成连通性检查", now=10900,
+    )
+    assert replayed["status"] == "pending"
+    assert replayed["attempt_count"] == 0
+    assert replayed["available_at"] == 10900
+    replay_events = repo.list_billing_notification_events(
+        project_id=project_id, notification_id=notification_id,
+    )
+    replay_event = replay_events["items"][-1]
+    assert replay_event["event_type"] == "retried"
+    assert replay_event["attempt_number"] == 2
+    assert replay_event["detail"] == {
+        "action": "manual_dead_letter_replay",
+        "actor_user_id": owner_id,
+        "previous_attempt_count": 2,
+        "rationale": "渠道凭据已更新并完成连通性检查",
+    }
+    with pytest.raises(ValueError, match="only dead-letter"):
+        repo.replay_dead_billing_notification(
+            project_id=project_id, notification_id=notification_id,
+            actor_user_id=owner_id, rationale="重复恢复", now=10901,
+        )
     pool.close()
