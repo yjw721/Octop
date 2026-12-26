@@ -1,0 +1,19 @@
+-- Append-only version history for project-configured billing review SLA policies.
+CREATE TABLE asset_review_billing_sla_policy_revisions (
+  revision_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES asset_review_projects(project_id) ON DELETE CASCADE,
+  policy_id TEXT NOT NULL REFERENCES asset_review_billing_sla_policies(policy_id) ON DELETE RESTRICT,
+  task_type TEXT NOT NULL,
+  duration_seconds BIGINT NOT NULL,
+  enabled BOOLEAN NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('created', 'updated', 'enabled', 'disabled')),
+  actor_user_id BIGINT NOT NULL REFERENCES users(id),
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX idx_asset_review_billing_sla_policy_revisions
+  ON asset_review_billing_sla_policy_revisions(project_id, policy_id, created_at DESC);
+CREATE FUNCTION octop_reject_billing_sla_policy_revision_mutation() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''billing SLA policy revisions are immutable''; END';
+CREATE TRIGGER trg_asset_review_billing_sla_policy_revisions_no_update
+  BEFORE UPDATE OR DELETE ON asset_review_billing_sla_policy_revisions
+  FOR EACH ROW EXECUTE FUNCTION octop_reject_billing_sla_policy_revision_mutation();
+UPDATE _schema_version SET version = 64;
