@@ -31,6 +31,12 @@ from octop.api.routers.asset_review import (
     summarize_project_billing_analytics,
     export_project_billing_import,
     list_project_unmatched_model_invocations,
+    generate_project_billing_review_tasks,
+    list_project_billing_review_tasks,
+    update_project_billing_review_task,
+    list_project_billing_review_task_events,
+    BillingReviewTaskGenerate,
+    BillingReviewTaskWrite,
 )
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
@@ -807,4 +813,88 @@ async def test_unmatched_model_invocation_api_is_project_scoped(tmp_path: Path) 
             project_id=project_id, server=server, user=_user(outsider_id),
         )
     assert denied.value.status_code == 404
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_review_task_api_enforces_project_membership_and_assignment(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "billing-review-task-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="review-task-owner", password_hash="hash", role="user")
+    assignee_id = users.create(username="review-task-assignee", password_hash="hash", role="user")
+    outsider_id = users.create(username="review-task-outsider", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="Review task project", project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    repo.add_project_member(
+        project_id=project_id, user_id=assignee_id, role="preparer", added_by=owner_id,
+    )
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="task-api-feed",
+        model_provider_name="provider", mapping_version="v1",
+        field_map={"external_record_key": "id", "provider_request_id": "request_id",
+                   "model_ref": "model", "operation": "operation",
+                   "currency": "currency", "amount": "amount"},
+    )
+    repo.record_model_invocation(
+        project_id=project_id, report_id=None, actor_user_id=owner_id,
+        model_ref="provider/model-a", operation="generation",
+        provider_request_id="task-api-request", status="succeeded", latency_ms=1,
+    )
+    records = [{"id": "task-api-row", "request_id": "task-api-request",
+                "model": "provider/model-a", "operation": "generation",
+                "currency": "USD", "amount": "0.1"}]
+    digest = hashlib.sha256(__import__("json").dumps(
+        records, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="tasks.json", source_sha256=digest, records=records,
+    )
+    repo.reconcile_billing_import(
+        project_id=project_id, import_id=staged["import_id"], actor_user_id=owner_id,
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    generated = await generate_project_billing_review_tasks(
+        project_id=project_id,
+        body=BillingReviewTaskGenerate(import_id=staged["import_id"]),
+        server=server, user=_user(owner_id),
+    )
+    assert generated == {"created": 1, "total": 1}
+    listed = await list_project_billing_review_tasks(
+        project_id=project_id, status="open", server=server, user=_user(assignee_id),
+    )
+    assert listed["total"] == 1
+    task_id = listed["items"][0]["task_id"]
+    assigned = await update_project_billing_review_task(
+        project_id=project_id, task_id=task_id,
+        body=BillingReviewTaskWrite(assigned_to=assignee_id),
+        server=server, user=_user(owner_id),
+    )
+    assert assigned["status"] == "assigned"
+    updated = await update_project_billing_review_task(
+        project_id=project_id, task_id=task_id,
+        body=BillingReviewTaskWrite(status="in_progress", comment="开始核查"),
+        server=server, user=_user(assignee_id),
+    )
+    assert updated["status"] == "in_progress"
+    events = await list_project_billing_review_task_events(
+        project_id=project_id, task_id=task_id, server=server, user=_user(assignee_id),
+    )
+    assert events["total"] == 3
+    with pytest.raises(HTTPException) as denied:
+        await list_project_billing_review_tasks(
+            project_id=project_id, server=server, user=_user(outsider_id),
+        )
+    assert denied.value.status_code == 404
+    with pytest.raises(HTTPException) as forbidden:
+        await update_project_billing_review_task(
+            project_id=project_id, task_id=task_id,
+            body=BillingReviewTaskWrite(status="open"),
+            server=server, user=_user(outsider_id),
+        )
+    assert forbidden.value.status_code == 404
     pool.close()
