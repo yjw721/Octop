@@ -48,9 +48,16 @@ from octop.api.routers.asset_review import (
     BillingReviewTaskGenerate,
     BillingReviewTaskWrite,
     BillingSlaPolicyWrite,
+    BillingSlaNotificationRuleWrite,
     BillingTaskExtensionRequestWrite,
     BillingTaskExtensionDecisionWrite,
     save_project_billing_sla_policy,
+    save_project_billing_sla_notification_rule,
+    list_project_billing_sla_notification_rules,
+    list_project_billing_sla_notification_rule_revisions,
+    evaluate_project_billing_sla_notifications,
+    list_project_billing_notifications,
+    list_project_billing_notification_events,
     list_project_billing_sla_policies,
     list_project_billing_sla_policy_revisions,
     list_project_overdue_billing_review_tasks,
@@ -1128,6 +1135,118 @@ async def test_billing_sla_api_enforces_manager_configuration_and_extension_appr
     assert revisions["total"] == 1
     with pytest.raises(HTTPException) as outsider_denied:
         await list_project_billing_task_extension_requests(
+            project_id=project_id, server=server, user=_user(outsider_id),
+        )
+    assert outsider_denied.value.status_code == 404
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_sla_notification_api_is_project_scoped_and_manager_controlled(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "billing-sla-notification-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="sla-notify-owner", password_hash="hash", role="user")
+    assignee_id = users.create(username="sla-notify-assignee", password_hash="hash", role="user")
+    outsider_id = users.create(username="sla-notify-outsider", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="SLA notification project", project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    repo.add_project_member(
+        project_id=project_id, user_id=assignee_id, role="preparer", added_by=owner_id,
+    )
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="sla-notify-feed",
+        mapping_version="v1",
+        field_map={"external_record_key": "id", "model_ref": "model",
+                   "operation": "operation", "currency": "currency", "amount": "amount"},
+    )
+    records = [{"id": "sla-notify-row", "model": "provider/model-a",
+                "operation": "generation", "currency": "USD", "amount": "0.1"}]
+    digest = hashlib.sha256(__import__("json").dumps(
+        records, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="sla-notify.json", source_sha256=digest, records=records,
+    )
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_billing_import_lines SET match_status = 'unmatched' "
+            "WHERE project_id = ? AND import_id = ?",
+            (project_id, staged["import_id"]),
+        )
+    repo.save_billing_sla_policy(
+        project_id=project_id, actor_user_id=owner_id,
+        task_type="notify-review", duration_seconds=3600,
+    )
+    repo.generate_billing_review_tasks(
+        project_id=project_id, actor_user_id=owner_id,
+        import_id=staged["import_id"], task_type="notify-review",
+    )
+    task = repo.list_billing_review_tasks(
+        project_id=project_id, import_id=staged["import_id"],
+    )["items"][0]
+    repo.update_billing_review_task(
+        project_id=project_id, task_id=task["task_id"], actor_user_id=owner_id,
+        assigned_to=assignee_id, update_assignee=True,
+    )
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_billing_review_tasks SET due_at = 10000 "
+            "WHERE project_id = ? AND task_id = ?",
+            (project_id, task["task_id"]),
+        )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    body = BillingSlaNotificationRuleWrite(
+        task_type="notify-review", trigger_type="before_due",
+        threshold_seconds=120, escalation_level=0,
+        recipient_strategy="assignee", channel_key="test.inbox",
+        config={"template_key": "review.reminder"},
+    )
+    with pytest.raises(HTTPException) as denied_write:
+        await save_project_billing_sla_notification_rule(
+            project_id=project_id, body=body, server=server, user=_user(assignee_id),
+        )
+    assert denied_write.value.status_code == 403
+    rule = await save_project_billing_sla_notification_rule(
+        project_id=project_id, body=body, server=server, user=_user(owner_id),
+    )
+    assert rule["task_type"] == "notify-review"
+    listed = await list_project_billing_sla_notification_rules(
+        project_id=project_id, server=server, user=_user(assignee_id),
+    )
+    assert listed["total"] == 1
+    revisions = await list_project_billing_sla_notification_rule_revisions(
+        project_id=project_id, rule_id=rule["rule_id"],
+        server=server, user=_user(assignee_id),
+    )
+    assert revisions["total"] == 1
+    with pytest.raises(HTTPException) as denied_evaluate:
+        await evaluate_project_billing_sla_notifications(
+            project_id=project_id, as_of=9880, server=server, user=_user(assignee_id),
+        )
+    assert denied_evaluate.value.status_code == 403
+    evaluated = await evaluate_project_billing_sla_notifications(
+        project_id=project_id, as_of=9880, server=server, user=_user(owner_id),
+    )
+    assert evaluated["created"] == 1
+    notifications = await list_project_billing_notifications(
+        project_id=project_id, server=server, user=_user(assignee_id),
+    )
+    assert notifications["total"] == 1
+    notification_id = notifications["items"][0]["notification_id"]
+    events = await list_project_billing_notification_events(
+        project_id=project_id, notification_id=notification_id,
+        server=server, user=_user(assignee_id),
+    )
+    assert events["total"] == 1
+    with pytest.raises(HTTPException) as outsider_denied:
+        await list_project_billing_notifications(
             project_id=project_id, server=server, user=_user(outsider_id),
         )
     assert outsider_denied.value.status_code == 404
