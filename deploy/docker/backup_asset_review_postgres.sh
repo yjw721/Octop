@@ -6,18 +6,47 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="${OCTOP_COMPOSE_ENV_FILE:-$REPO_ROOT/.env}"
 OUTPUT_DIR="${OCTOP_BACKUP_DIR:-$REPO_ROOT/dist/backups}"
 PROJECT_NAME="${OCTOP_COMPOSE_PROJECT:-asset-review}"
-PG_USER="${OCTOP_PG_USER:-octop}"
-PG_DB="${OCTOP_PG_DB:-octop}"
+PG_USER="${OCTOP_PG_USER:-}"
+PG_DB="${OCTOP_PG_DB:-}"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_NAME="${OCTOP_BACKUP_NAME:-asset-review-${PG_DB}-${TIMESTAMP}.dump}"
 
-for command_name in docker sha256sum; do
+for command_name in docker sha256sum python3; do
     command -v "$command_name" >/dev/null 2>&1 || {
         echo "Required command not found: $command_name" >&2
         exit 1
     }
 done
 [ -f "$ENV_FILE" ] || { echo "Compose env file not found: $ENV_FILE" >&2; exit 1; }
+
+read_env_setting() {
+    python3 - "$ENV_FILE" "$1" <<'PY'
+import sys
+
+path, wanted = sys.argv[1:]
+with open(path, encoding="utf-8") as stream:
+    for raw_line in stream:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        key, separator, value = line.partition("=")
+        if not separator or key.strip() != wanted:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].rstrip()
+        print(value)
+        break
+PY
+}
+PG_USER="${PG_USER:-$(read_env_setting OCTOP_PG_USER)}"
+PG_DB="${PG_DB:-$(read_env_setting OCTOP_PG_DB)}"
+PG_USER="${PG_USER:-octop}"
+PG_DB="${PG_DB:-octop}"
 case "$BACKUP_NAME" in
     ""|.*|*[!A-Za-z0-9._-]*) echo "Invalid backup filename: $BACKUP_NAME" >&2; exit 2 ;;
 esac
