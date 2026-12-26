@@ -536,6 +536,25 @@ class OctopServer:
             self._asset_review_notification_providers.channel_keys,
         )
 
+    @property
+    def asset_review_notification_worker_health(self) -> dict[str, Any]:
+        """Return a sanitized process-local health snapshot for operations monitoring."""
+        worker = self._asset_review_notification_worker_service
+        if worker is None:
+            return {
+                "status": "disabled",
+                "worker_id": None,
+                "provider_channels": list(self._asset_review_notification_providers.channel_keys),
+                "metrics": None,
+            }
+        running = bool(worker.running)
+        return {
+            "status": "running" if running else "stopped",
+            "worker_id": worker.worker_id,
+            "provider_channels": list(self._asset_review_notification_providers.channel_keys),
+            "metrics": worker.metrics,
+        }
+
     # Backward compat: expose user_manager directly
     @property
     def user_manager(self) -> UserManager | None:
