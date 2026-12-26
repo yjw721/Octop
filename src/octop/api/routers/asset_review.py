@@ -22,6 +22,9 @@ from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 from octop.infra.agents.providers.model_flags import is_chat_eligible_model
 from octop.infra.agents.providers.probe import build_probe_chat_model
+from octop.infra.asset_review.chapter_generation_agent import (
+    DEFAULT_CHAPTER_GENERATION_AGENT_TYPE,
+)
 from octop.infra.asset_review.chapter_writer import (
     build_chapter_prompt,
     build_citation_trace,
@@ -1735,6 +1738,81 @@ async def generate_report_section(
         created_by=user.id,
     )
     return {"draft": draft}
+
+
+@router.post(
+    "/reports/{report_id}/sections/{section_code}/generate-async", status_code=202
+)
+async def enqueue_report_section_generation(
+    report_id: str,
+    section_code: str,
+    body: ChapterGenerate,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Queue chapter generation using a server-defined, single-node workflow."""
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    project = _require_project_roles(
+        repo, str(report["project_id"]), user, {"project_owner", "preparer"}
+    )
+    if report.get("status") != "draft":
+        raise HTTPException(
+            status_code=409, detail="only draft reports can queue chapter generation"
+        )
+    section = next(
+        (item for item in report.get("sections", []) if item.get("section_code") == section_code),
+        None,
+    )
+    if section is None:
+        raise HTTPException(status_code=404, detail="report section not found")
+    if section.get("status") == "reviewed":
+        raise HTTPException(
+            status_code=409, detail="reviewed report sections cannot be overwritten"
+        )
+    if repo.get_report_template(str(report.get("template_id") or "")) is None:
+        raise HTTPException(status_code=409, detail="report template is unavailable")
+
+    # Resolve model eligibility and current user authorization before enqueue;
+    # the handler repeats these checks at execution time.
+    _choose_chapter_model(server, user, project, body)
+    from octop.infra.asset_review.workflow_orchestrator import WorkflowSpec
+
+    workflow_config = {
+        "workflow_id": "asset_review.chapter_generation",
+        "max_concurrency": 1,
+        "nodes": [
+            {
+                "node_id": "generate_chapter",
+                "agent_type": DEFAULT_CHAPTER_GENERATION_AGENT_TYPE,
+                "timeout_seconds": 180,
+                "retry": {"max_attempts": 1, "delay_seconds": 0},
+            }
+        ],
+    }
+    input_data = {
+        "report_id": report_id,
+        "section_code": section_code,
+        "actor_user_id": user.id,
+        "model_ref": body.model_ref,
+        "allow_remote_model": body.allow_remote_model,
+    }
+    try:
+        WorkflowSpec.from_mapping(workflow_config)
+        run = repo.create_workflow_run(
+            workflow_config=workflow_config,
+            input_data=input_data,
+            created_by=user.id,
+            project_id=str(report["project_id"]),
+            report_id=report_id,
+            idempotency_key=idempotency_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"run": run, "queued": run.get("status") == "queued"}
 
 
 @router.get("/reports/{report_id}/sections/{section_code}/drafts")
