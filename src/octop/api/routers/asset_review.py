@@ -1280,7 +1280,13 @@ async def list_workflow_run_side_effects(
             **{
                 key: value
                 for key, value in effect.items()
-                if key not in {"events", "provider_idempotency_key", "request_sha256", "response_sha256"}
+                if key
+                not in {
+                    "events",
+                    "provider_idempotency_key",
+                    "request_sha256",
+                    "response_sha256",
+                }
             },
             "events": [
                 {
