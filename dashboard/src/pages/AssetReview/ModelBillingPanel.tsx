@@ -35,6 +35,10 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [reviewRationale, setReviewRationale] = useState("");
   const [reviewInvocationId, setReviewInvocationId] = useState("");
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyEvents, setHistoryEvents] = useState<Array<Record<string, unknown>>>([]);
+
 
   const load = useCallback(async () => {
     setMappingLoading(true);
@@ -122,6 +126,21 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     }
   };
 
+  const loadBillingHistory = async (importId: string, lineId: string) => {
+    setHistoryLoading(true);
+    try {
+      const result = await assetReviewApi.listBillingReconciliationEvents(projectId, importId, {
+        lineId, limit: 100, offset: 0,
+      });
+      setHistoryEvents(result.items);
+      setHistoryOpen(true);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "对账审计历史加载失败");
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
   const lineColumns: ColumnsType<AssetReviewBillingImportLine> = [
     { title: "账单记录键", dataIndex: "external_record_key", key: "external_record_key", ellipsis: true },
     { title: "模型", dataIndex: "model_ref", key: "model_ref", ellipsis: true },
@@ -136,6 +155,13 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
         : <Tag color="success">通过</Tag>,
     },
     { title: "匹配状态", dataIndex: "match_status", key: "match_status", render: (value: string) => <Tag>{value}</Tag> },
+    {
+      title: "审计历史",
+      key: "history",
+      render: (_, row) => <Button size="small" loading={historyLoading} onClick={() => {
+        if (activeImportId) void loadBillingHistory(activeImportId, row.line_id);
+      }}>查看事件</Button>,
+    },
     {
       title: "人工复核",
       key: "review",
@@ -282,6 +308,30 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             ),
           }}
           locale={{ emptyText: <Empty description="当前批次没有账单明细" /> }}
+        />
+      </Modal>
+      <Modal
+        title="账单对账审计历史"
+        open={historyOpen}
+        onCancel={() => setHistoryOpen(false)}
+        footer={<Button onClick={() => setHistoryOpen(false)}>关闭</Button>}
+        width={900}
+      >
+        <Table
+          rowKey={(row) => String(row.event_id)}
+          size="small"
+          loading={historyLoading}
+          dataSource={historyEvents}
+          pagination={{ pageSize: 10 }}
+          columns={[
+            { title: "事件", dataIndex: "event_type", key: "event_type" },
+            { title: "原状态", dataIndex: "from_status", key: "from_status" },
+            { title: "新状态", dataIndex: "to_status", key: "to_status" },
+            { title: "操作人", dataIndex: "actor_user_id", key: "actor_user_id" },
+            { title: "时间", dataIndex: "created_at", key: "created_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+            { title: "详情", dataIndex: "details", key: "details", render: (value: unknown) => <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxWidth: 360 }}>{JSON.stringify(value, null, 2)}</pre> },
+          ]}
+          locale={{ emptyText: <Empty description="暂无对账审计事件" /> }}
         />
       </Modal>
       <Modal
