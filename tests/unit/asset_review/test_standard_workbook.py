@@ -358,6 +358,25 @@ def test_profile_rejects_malformed_string_configuration(profile: dict[str, objec
         WorkbookImportProfile.from_mapping(profile)
 
 
+def test_profile_instance_is_validated_instead_of_trusted() -> None:
+    invalid_profile = WorkbookImportProfile(max_rows_per_sheet=True)
+
+    with pytest.raises(ValueError, match="max_rows_per_sheet must be an integer"):
+        WorkbookImportProfile.from_mapping(invalid_profile)
+
+
+def test_profile_instance_normalizes_valid_custom_values() -> None:
+    configured_profile = WorkbookImportProfile(
+        field_name_columns=(" Institution Variable ", "Legacy Variable"),
+        max_rows_per_sheet=250,
+    )
+
+    normalized = WorkbookImportProfile.from_mapping(configured_profile)
+
+    assert normalized.field_name_columns == ("Institution Variable", "Legacy Variable")
+    assert normalized.max_rows_per_sheet == 250
+
+
 def test_profile_configures_dictionary_field_name_columns() -> None:
     profile = WorkbookImportProfile.from_mapping(
         {
