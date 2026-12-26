@@ -65,13 +65,21 @@ def build_chapter_generation_handler(server: Any):
             model_ref=model_ref,
             allow_remote_model=allow_remote_model,
         )
-        result = await generate_report_section(
-            report_id=report_id,
-            section_code=section_code,
-            body=body,
-            server=server,
-            user=user,
+        from octop.infra.asset_review.workflow_context import (  # noqa: PLC0415
+            workflow_execution_context,
         )
+
+        with workflow_execution_context(
+            workflow_run_id=context.get("workflow_run_id"),
+            node_execution_id=context.get("node_execution_id"),
+        ):
+            result = await generate_report_section(
+                report_id=report_id,
+                section_code=section_code,
+                body=body,
+                server=server,
+                user=user,
+            )
         draft = result.get("draft") if isinstance(result, Mapping) else None
         if not isinstance(draft, Mapping) or not draft.get("draft_id"):
             raise RuntimeError("chapter generation did not return a persisted draft")
