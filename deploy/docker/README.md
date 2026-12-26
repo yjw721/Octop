@@ -12,6 +12,7 @@ This directory contains the Docker build and deployment assets for Octop.
 | `../.dockerignore` | Build context ignore rules (applies to both Podman and BuildKit) |
 | `docker_build.sh` | Build image from source (BuildKit cache enabled by default) |
 | `docker-compose.yml` | One-command local / self-hosted deployment |
+| `docker-compose.asset-review-workers.yml` | Optional three-process Asset Review deployment overlay (shared PostgreSQL required) |
 | `docker-compose.cn.yml` | Same stack, pulls `ghcr.nju.edu.cn/tencentcloud/octop:latest` (no local build) |
 | `docker-compose.postgres.yml` | PostgreSQL (+ pgvector) for dual-backend dev/tests |
 | `docker-compose.cluster.yml` | Lab: one PostgreSQL and two Octop processes with separate data directories |
@@ -46,6 +47,29 @@ docker run -d \
 ```
 
 Published tags: `ghcr.io/tencentcloud/octop:<version>` and `:latest` are the lite image. `:<version>-full` and `:full` add desktop, OCR, and local embedding. A local build is full unless you pass `--build-arg OCTOP_IMAGE_VARIANT=lite`. `docker-compose.cn.yml` and `docker-compose.cluster.yml` pull `:latest`, the lite image. To use local ONNX embeddings or local OCR in the knowledge base, use `:<version>-full` (see [Knowledge-base dependencies](#knowledge-base-dependencies)).
+
+
+### Asset Review split worker deployment
+
+For an Asset Review deployment that separates HTTP/API, report workflow
+execution and notification delivery into different containers, combine the
+base Compose file with the worker overlay from the repository root:
+
+```bash
+export OCTOP_DATABASE_URL='postgresql://<user>:<password>@<db-host>:5432/<database>'
+docker compose \
+  -f deploy/docker/docker-compose.yml \
+  -f deploy/docker/docker-compose.asset-review-workers.yml \
+  up -d --build
+```
+
+This deployment requires shared PostgreSQL; independent containers must not
+use separate SQLite files. The overlay starts the workflow worker separately
+and leaves notification delivery disabled by default. Enable the
+`notification-delivery` profile only after a real notification Provider
+adapter is registered and its credentials are injected securely. See
+`docs/asset-review-worker-deployment.md` for role isolation, storage volumes,
+health monitoring and operational constraints.
 
 ### Faster downloads (China mirrors)
 
