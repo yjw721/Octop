@@ -1354,3 +1354,9 @@ coordinate external tools that ignore the lock file.
 - POSIX migration-log writes now verify the opened file is owned by the effective user running OCTOP and has exactly one hard link before changing permissions or appending data. This prevents the privileged migration process from appending to a different user's file or modifying an unrelated file through a hard-link alias.
 - Added regression coverage for hard-linked targets and mismatched file ownership. Existing symlink, regular-file, and owner-only mode protections remain in force.
 - Tests are committed but have not been executed in this session; no test-pass claim is made.
+
+## Latest development increment — PostgreSQL backup publication hardening
+- Backup creation now uses unpredictable temporary files created inside the destination directory, applies owner-only file permissions, and validates the custom-format archive before publication.
+- The final archive and checksum sidecar are published with same-filesystem hard links, which atomically refuse an already-existing destination instead of relying on a check-then-rename sequence that could overwrite a file created concurrently.
+- Added static regression assertions for secure temporary-file creation, restrictive permissions, and no-overwrite publication. The test is committed but has not been executed in this session.
+- A failure between archive publication and checksum publication can leave an archive without its sidecar; the backup command reports failure and does not treat that incomplete pair as a verified backup. Operators should remove or quarantine the orphan only after confirming its identity.
