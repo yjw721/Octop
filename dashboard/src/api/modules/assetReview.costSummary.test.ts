@@ -21,6 +21,8 @@ describe("assetReviewApi.getModelInvocationCostSummary", () => {
           { currency: "CNY", invocation_count: 1, total_cost: "0.03000000" },
         ],
         estimated_by_model_and_pricing_version: [],
+        estimated_by_workflow_run_and_operation: [],
+        estimated_by_operation: [],
         pricing_status_counts: {
           estimated: 3,
           usage_incomplete: 1,
