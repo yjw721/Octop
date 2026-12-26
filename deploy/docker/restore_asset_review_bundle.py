@@ -176,7 +176,7 @@ def verify(args: argparse.Namespace) -> int:
         raise ValueError("manifest SHA-256 verification failed")
 
     manifest = json.loads(\n        manifest_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object\n    )
-    if not isinstance(manifest, dict) or manifest.get("manifest_version") != 1:
+    if (\n        not isinstance(manifest, dict)\n        or isinstance(manifest.get("manifest_version"), bool)\n        or manifest.get("manifest_version") != 1\n    ):
         raise ValueError("unsupported backup manifest version")
     if manifest.get("batch_id") != batch_id:
         raise ValueError("manifest batch ID does not match its directory")
