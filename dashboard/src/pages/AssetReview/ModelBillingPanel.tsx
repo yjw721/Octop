@@ -558,7 +558,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           }}>查看明细</Button>
           <Select
             size="small"
-            defaultValue="reconciliation"
+            placeholder="导出 CSV"
             style={{ width: 130 }}
             options={[
               { value: "raw", label: "导出原始账单" },
