@@ -1423,4 +1423,17 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
         project_id=project_id, notification_id=cancelled["items"][0]["notification_id"],
     )
     assert cancelled_events["items"][-1]["event_type"] == "cancelled"
+    summary = repo.summarize_billing_notification_delivery(
+        project_id=project_id, channel_key="test.inbox", task_type="custom_review",
+    )
+    assert summary["total_notifications"] == 2
+    assert summary["dead"] == 1
+    assert summary["cancelled"] == 1
+    assert summary["terminal_delivery_count"] == 1
+    assert summary["delivery_failure_rate"] == 1.0
+    assert summary["by_channel"][0]["channel_key"] == "test.inbox"
+    with pytest.raises(ValueError, match="created_before"):
+        repo.summarize_billing_notification_delivery(
+            project_id=project_id, created_after=200, created_before=100,
+        )
     pool.close()
