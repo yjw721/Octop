@@ -57,8 +57,10 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_workflow_nodes",
         "asset_review_workflow_events",
         "asset_review_model_invocations",
+        "asset_review_workflow_recovery_approvals",
+        "asset_review_workflow_recovery_approval_events",
     }.issubset(tables)
-    assert version == 46
+    assert version == 47
     with db.connect() as conn:
         workflow_node_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(asset_review_workflow_nodes)")
@@ -74,7 +76,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     # Re-running startup migrations must be idempotent.
     run_migrations(db)
     with db.connect() as conn:
-        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 46
+        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 47
 
     # Simulate a database restored at v39 and verify both later upgrades.
     with db.connect() as conn:
