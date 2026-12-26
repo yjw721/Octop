@@ -193,7 +193,9 @@ def _require_project_roles(
     if not user.is_admin:
         role = repo.get_project_member_role(project_id, user.id)
         if role not in allowed_roles:
-            raise HTTPException(status_code=403, detail="project role does not permit this operation")
+            raise HTTPException(
+                status_code=403, detail="project role does not permit this operation"
+            )
     return project
 
 
@@ -1514,7 +1516,9 @@ async def revise_chapter_draft(
         and item.get("status") == "reviewed"
         for item in report.get("sections", [])
     ):
-        raise HTTPException(status_code=409, detail="reviewed report sections cannot be overwritten")
+        raise HTTPException(
+            status_code=409, detail="reviewed report sections cannot be overwritten"
+        )
     draft = repo.create_chapter_draft(
         report_id=str(original["report_id"]),
         section_code=str(original["section_code"]),
