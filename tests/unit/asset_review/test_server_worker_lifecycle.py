@@ -201,3 +201,22 @@ async def test_server_notification_worker_health_tracks_disabled_running_and_sto
 
     worker.running = False
     assert server.asset_review_notification_worker_health["status"] == "stopped"
+
+
+@pytest.mark.asyncio
+async def test_server_workflow_worker_health_tracks_disabled_and_running() -> None:
+    server = OctopServer()
+    assert server.asset_review_workflow_worker_health == {
+        "status": "disabled", "worker_id": None,
+    }
+
+    worker = FakeWorkerService(worker_id="health-workflow-worker")
+    server._asset_review_worker_service = worker
+    assert server.asset_review_workflow_worker_health == {
+        "status": "stopped", "worker_id": "health-workflow-worker",
+    }
+
+    worker.running = True
+    assert server.asset_review_workflow_worker_health == {
+        "status": "running", "worker_id": "health-workflow-worker",
+    }
