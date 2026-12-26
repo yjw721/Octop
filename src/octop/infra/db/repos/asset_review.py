@@ -6763,6 +6763,64 @@ class AssetReviewRepo:
                 claimed.append(item)
         return claimed
 
+    def validate_billing_notification_before_delivery(
+        self, *, notification_id: str, worker_id: str, now: int | None = None,
+    ) -> bool:
+        """Revalidate the task and lease immediately before external delivery.
+
+        This closes the claim-to-send gap for changes already committed to the
+        database. A task can still change after this transaction commits and
+        before a remote provider accepts the message; that cross-system race is
+        documented as best-effort because it cannot be made atomic here.
+        """
+        checked_at = now_ts() if now is None else int(now)
+        if checked_at < 0 or not worker_id.strip():
+            raise ValueError("invalid notification validation context")
+        with self._db.transaction() as conn:
+            query = (
+                "SELECT o.notification_id, o.project_id, o.status, o.lease_owner, "
+                "o.lease_expires_at, o.attempt_count, o.task_due_at, t.status AS task_status, "
+                "t.due_at AS current_due_at "
+                "FROM asset_review_billing_notification_outbox o "
+                "JOIN asset_review_billing_review_tasks t ON t.project_id = o.project_id "
+                "AND t.task_id = o.task_id WHERE o.notification_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE OF o, t"
+            row = conn.execute(query, (notification_id,)).fetchone()
+            if row is None:
+                raise LookupError("billing notification not found")
+            if (
+                row["status"] != "processing"
+                or row["lease_owner"] != worker_id
+                or int(row["lease_expires_at"] or 0) <= checked_at
+            ):
+                return False
+            task_is_active = row["task_status"] in {"open", "assigned", "in_progress"}
+            deadline_is_current = (
+                row["current_due_at"] is not None
+                and int(row["current_due_at"]) == int(row["task_due_at"])
+            )
+            if task_is_active and deadline_is_current:
+                return True
+            reason = "task_state_or_deadline_changed_before_delivery"
+            conn.execute(
+                "UPDATE asset_review_billing_notification_outbox SET status = 'cancelled', "
+                "lease_owner = NULL, lease_expires_at = NULL, updated_at = ?, "
+                "last_error = 'task state or deadline changed before delivery' "
+                "WHERE notification_id = ? AND status = 'processing' AND lease_owner = ?",
+                (checked_at, notification_id, worker_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_billing_notification_events "
+                "(event_id, project_id, notification_id, event_type, attempt_number, "
+                "worker_id, detail_json, created_at) VALUES (?, ?, ?, 'cancelled', ?, ?, ?, ?)",
+                (new_ulid(), row["project_id"], notification_id,
+                 int(row["attempt_count"]), worker_id,
+                 json.dumps({"reason": reason}, sort_keys=True), checked_at),
+            )
+            return False
+
     def finish_billing_notification(
         self, *, notification_id: str, worker_id: str, succeeded: bool,
         error: str = "", retry_after_seconds: int = 60, max_attempts: int = 5,
