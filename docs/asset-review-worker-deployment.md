@@ -99,3 +99,21 @@ coverage for the `OctopServer.start_asset_review_worker()` ownership boundary:
 This is a server composition unit test, not a full `OctopServer.start()`
 boot-and-shutdown test. The full application startup path and real worker
 execution still require supported-environment integration verification.
+
+
+## Chapter-generation business-write idempotency
+
+Durable chapter generation now passes the workflow node execution ID into the
+existing chapter-generation operation as its business-write idempotency key.
+The repository checks the report/section draft history inside the same
+transaction that serializes the write, and persists the key in the draft's
+existing provenance snapshot. If the same node execution reaches the draft
+write again after a lost acknowledgement, the repository returns the original
+draft rather than allocating another version.
+
+This closes the duplicate-draft window after a successful business write. It
+does not prevent a repeated model invocation if a worker fails before the
+draft transaction commits; provider invocation deduplication and billing
+idempotency remain separate concerns. The key is scoped to the report section
+and is derived from the server-created durable node execution ID, never from
+client input.
