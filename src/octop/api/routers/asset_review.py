@@ -1206,10 +1206,15 @@ async def list_project_workflow_runs(
         raise HTTPException(status_code=422, detail="limit must be between 1 and 100")
     if offset < 0:
         raise HTTPException(status_code=422, detail="offset cannot be negative")
-    rows = repo.list_workflow_runs(
+    rows = repo.list_workflow_run_summaries(
         project_id=project_id, status=status, limit=limit + 1, offset=offset
     )
-    return {"items": rows[:limit], "has_more": len(rows) > limit, "limit": limit, "offset": offset}
+    return {
+        "items": rows[:limit],
+        "has_more": len(rows) > limit,
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @router.get("/workflow-runs/{run_id}")
