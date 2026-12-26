@@ -2172,7 +2172,7 @@ class AssetReviewRepo:
                 "cached_input_tokens, pricing_version, pricing_currency, pricing_snapshot_json, "
                 "pricing_effective_at, input_cost, output_cost, cached_input_cost, total_cost, "
                 "pricing_status, error_category, created_at, finished_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     invocation_id, project_id, report_id, workflow_run_id, node_execution_id,
                     actor_user_id, model_ref, operation, prompt_version, prompt_sha256,
