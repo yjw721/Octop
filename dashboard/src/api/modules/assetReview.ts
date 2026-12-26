@@ -673,6 +673,25 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports`,
       { method: "POST", body: JSON.stringify(body) },
     ),
+  reconcileBillingImport: (projectId: string, importId: string) =>
+    request<{
+      import: AssetReviewBillingImport;
+      counts: Record<"matched" | "ambiguous" | "unmatched" | "mismatch", number>;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports/${encodeURIComponent(importId)}/reconcile`,
+      { method: "POST" },
+    ),
+  listBillingReconciliationEvents: (
+    projectId: string, importId: string, filters?: { lineId?: string; limit?: number; offset?: number },
+  ) => {
+    const params = new URLSearchParams();
+    if (filters?.lineId) params.set("line_id", filters.lineId);
+    params.set("limit", String(filters?.limit ?? 50));
+    params.set("offset", String(filters?.offset ?? 0));
+    return request<{ items: Array<Record<string, unknown>>; total: number; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports/${encodeURIComponent(importId)}/reconciliation-events?${params.toString()}`,
+    );
+  },
   listBillingImportLines: (
     projectId: string,
     importId: string,
