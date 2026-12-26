@@ -2306,7 +2306,7 @@ class AssetReviewRepo:
             node = dict(row)
             token = new_ulid()
             attempt = int(node["attempts"]) + 1
-            conn.execute(
+            claim_update = conn.execute(
                 "UPDATE asset_review_workflow_nodes SET status = 'running', attempts = ?, "
                 "lease_owner = ?, lease_token = ?, lease_expires_at = ?, heartbeat_at = ?, "
                 "started_at = COALESCE(started_at, ?), updated_at = ? "
