@@ -50,6 +50,7 @@ from octop.api.routers.asset_review import (
     BillingSlaPolicyWrite,
     BillingSlaNotificationRuleWrite,
     BillingTaskExtensionRequestWrite,
+    BillingNotificationReplayWrite,
     BillingTaskExtensionDecisionWrite,
     save_project_billing_sla_policy,
     save_project_billing_sla_notification_rule,
@@ -59,6 +60,7 @@ from octop.api.routers.asset_review import (
     list_project_billing_notifications,
     list_project_billing_notification_events,
     get_project_billing_notification_delivery_summary,
+    replay_project_billing_notification,
     list_project_billing_sla_policies,
     list_project_billing_sla_policy_revisions,
     list_project_overdue_billing_review_tasks,
@@ -1263,6 +1265,29 @@ async def test_billing_sla_notification_api_is_project_scoped_and_manager_contro
     assert delivery_summary["sent"] == 1
     assert delivery_summary["delivery_success_rate"] == 1.0
     assert delivery_summary["by_channel"][0]["channel_key"] == "test.inbox"
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_billing_notification_outbox SET status = 'dead', "
+            "sent_at = NULL, attempt_count = 3 WHERE project_id = ? AND notification_id = ?",
+            (project_id, notification_id),
+        )
+    with pytest.raises(HTTPException) as assignee_replay_denied:
+        await replay_project_billing_notification(
+            project_id=project_id, notification_id=notification_id,
+            body=BillingNotificationReplayWrite(rationale="渠道配置已修复"),
+            server=server, user=_user(assignee_id),
+        )
+    assert assignee_replay_denied.value.status_code == 403
+    replayed = await replay_project_billing_notification(
+        project_id=project_id, notification_id=notification_id,
+        body=BillingNotificationReplayWrite(rationale="渠道配置已修复并验证"),
+        server=server, user=_user(owner_id),
+    )
+    assert replayed["status"] == "pending"
+    replay_history = repo.list_billing_notification_events(
+        project_id=project_id, notification_id=notification_id,
+    )
+    assert replay_history["items"][-1]["detail"]["actor_user_id"] == owner_id
     with pytest.raises(HTTPException) as outsider_denied:
         await list_project_billing_notifications(
             project_id=project_id, server=server, user=_user(outsider_id),
