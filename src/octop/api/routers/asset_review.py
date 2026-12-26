@@ -106,7 +106,11 @@ def _asset_review_max_upload_bytes(server: OctopServer) -> int:
 
 async def _read_billing_request_body(request: Request, *, max_bytes: int) -> bytes:
     """Read a raw billing upload incrementally and stop before buffering an oversized body."""
-    if max_bytes < 1:
+    if (
+        not isinstance(max_bytes, int)
+        or isinstance(max_bytes, bool)
+        or max_bytes < 1
+    ):
         raise HTTPException(status_code=503, detail="billing upload size limit is invalid")
     declared_length = request.headers.get("content-length")
     if declared_length is not None:
