@@ -2020,13 +2020,19 @@ class AssetReviewRepo:
                         "only a report preparer or project owner can respond to an issue"
                     )
             if decision == "resolve":
-                allowed_resolver = (
-                    int(issue["owner_user_id"])
-                    if str(issue["workflow_status"]) == "drafting"
-                    else int(issue["reviewer_user_id"] or 0)
-                )
+                workflow_status = str(issue["workflow_status"])
+                if workflow_status == "drafting":
+                    allowed_resolver = int(issue["owner_user_id"])
+                elif workflow_status == "rectification":
+                    allowed_resolver = int(issue["reviewer_user_id"] or 0)
+                else:
+                    raise ValueError(
+                        "report issues can only be resolved during drafting or rectification"
+                    )
                 if actor_user_id != allowed_resolver:
-                    raise ValueError("only the assigned reviewer can resolve a rectification issue")
+                    raise ValueError(
+                        "only the project owner during drafting or assigned reviewer during rectification can resolve an issue"
+                    )
             if str(issue["status"]) != expected:
                 raise ValueError(f"only {expected} issues can be {decision}d")
             conn.execute(
