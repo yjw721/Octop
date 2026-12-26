@@ -13,6 +13,7 @@ from octop.api.routers.asset_review import (
     review_project_billing_import_line,
     create_project_billing_import,
     create_project_billing_file_import,
+    preview_project_billing_file_mapping,
     list_project_billing_import_lines,
     reconcile_project_billing_import,
     save_project_billing_mapping_profile,
@@ -324,4 +325,51 @@ async def test_billing_file_import_api_rejects_unsupported_extension(tmp_path: P
             server=SimpleNamespace(services=SimpleNamespace(db=pool)), user=_user(owner_id),
         )
     assert invalid_file.value.status_code == 422
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_file_mapping_preview_does_not_persist_import(tmp_path: Path) -> None:
+    from starlette.requests import Request
+
+    pool = SqlitePool(tmp_path / "billing-preview.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="billing-preview-owner", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="Billing preview", project_type="configurable"
+    )
+    project_id = str(project["project_id"])
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="preview-feed",
+        mapping_version="v1",
+        field_map={
+            "external_record_key": "Record ID", "model_ref": "Model",
+            "operation": "Operation", "occurred_at": "Timestamp",
+            "currency": "Currency", "amount": "Amount",
+        },
+    )
+    payload = b"Record ID,Model,Operation,Timestamp,Currency,Amount\\nr-1,m/model,generate,1800000000,USD,0.1\\n"
+    delivered = False
+
+    async def receive():
+        nonlocal delivered
+        if delivered:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        delivered = True
+        return {"type": "http.request", "body": payload, "more_body": False}
+
+    request = Request(
+        {"type": "http", "method": "POST", "path": "/", "headers": []}, receive,
+    )
+    result = await preview_project_billing_file_mapping(
+        project_id=project_id, request=request, mapping_id=mapping["mapping_id"],
+        filename="preview.csv", sheet_name=None, sample_limit=10,
+        server=SimpleNamespace(services=SimpleNamespace(db=pool)), user=_user(owner_id),
+    )
+    assert result["persisted"] is False
+    assert result["total_record_count"] == 1
+    assert result["samples"][0]["normalized"]["model_ref"] == "m/model"
+    assert repo.list_billing_imports(project_id=project_id, limit=10, offset=0)["total"] == 0
     pool.close()
