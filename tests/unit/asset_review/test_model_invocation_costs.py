@@ -115,7 +115,7 @@ def test_model_cost_summary_attributes_estimates_to_workflow_and_operation(tmp_p
         "invocation_count": 1,
         "total_cost": "0.00010000",
     }]
-    assert summary["estimated_by_agent_node"] == [
+    assert sorted(summary["estimated_by_agent_node"], key=lambda item: item["operation"]) == [
         {
             "currency": "USD",
             "workflow_run_id": workflow_run_id,
