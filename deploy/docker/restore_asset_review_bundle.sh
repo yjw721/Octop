@@ -245,7 +245,7 @@ compose exec -T postgres pg_restore --list < "$DATABASE_PATH" >/dev/null
 SAFETY_ROOT="${OCTOP_RESTORE_SAFETY_DIR:-$REPO_ROOT/restore-safety}"
 mkdir -p "$SAFETY_ROOT"
 chmod 700 "$SAFETY_ROOT"
-SAFETY_DIR="$(mktemp -d "$SAFETY_ROOT/pre-restore-$BATCH_ID.XXXXXXXX")"
+SAFETY_DIR="$(mktemp -d "$SAFETY_ROOT/pre-restore.XXXXXXXX")"
 chmod 700 "$SAFETY_DIR"
 RESTORE_STAGE=pre_restore_safety_snapshot
 compose exec -T postgres pg_dump --format=custom --no-owner --no-acl \
