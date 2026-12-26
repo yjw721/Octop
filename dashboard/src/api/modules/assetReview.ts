@@ -169,6 +169,37 @@ export interface AssetReviewModelCostSummary {
   billing_notice: string;
 }
 
+export interface AssetReviewModelBudget {
+  budget_id: string;
+  project_id: string;
+  currency: string;
+  budget_amount: string;
+  period_start: number;
+  period_end: number;
+  alert_thresholds: number[];
+  enabled: boolean;
+  created_by: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AssetReviewModelBudgetSummary {
+  budget_id: string;
+  project_id: string;
+  currency: string;
+  budget_amount: string;
+  consumed_amount: string;
+  remaining_amount: string;
+  consumption_percent: number;
+  alert_thresholds: number[];
+  reached_thresholds: number[];
+  estimated_invocation_count: number;
+  period_start: number;
+  period_end: number;
+  enabled: boolean;
+  over_budget: boolean;
+}
+
 export interface AssetReviewProjectMember {
   project_id: string;
   user_id: number;
@@ -436,6 +467,25 @@ export const assetReviewApi = {
     request<{ run: AssetReviewWorkflowRun }>(
       `/asset-review/workflow-runs/${encodeURIComponent(runId)}/cancel`,
       { method: "POST" },
+    ),
+  listModelBudgets: (projectId: string) =>
+    request<{ items: Array<AssetReviewModelBudget & { summary: AssetReviewModelBudgetSummary }> }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budgets`,
+    ),
+  createModelBudget: (
+    projectId: string,
+    body: {
+      currency: string;
+      budget_amount: string;
+      period_start: number;
+      period_end: number;
+      alert_thresholds: number[];
+      enabled?: boolean;
+    },
+  ) =>
+    request<{ budget: AssetReviewModelBudget; summary: AssetReviewModelBudgetSummary }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budgets`,
+      { method: "POST", body: JSON.stringify(body) },
     ),
   getModelInvocationCostSummary: (projectId: string, filters?: {
     reportId?: string;
