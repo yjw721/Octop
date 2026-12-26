@@ -1346,7 +1346,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
               }, null, 2)}
             </pre>
             <Typography.Title level={5}>候选模型调用</Typography.Title>
-            <Table
+            <Table<AssetReviewBillingReviewTaskDetail["billing_line"]["candidate_invocations"][number]>
               rowKey="invocation_id"
               size="small"
               pagination={false}
@@ -1358,7 +1358,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
                 { title: "状态", dataIndex: "status", key: "status" },
                 { title: "Token", key: "tokens", render: (_, item) => item.total_tokens ?? ((item.input_tokens ?? 0) + (item.output_tokens ?? 0)) },
                 { title: "成本", key: "cost", render: (_, item) => item.total_cost == null ? "未估算" : `${item.pricing_currency || ""} ${item.total_cost}` },
-                { title: "操作", key: "copy", render: (_, item) => <Button size="small" onClick={() => { void navigator.clipboard?.writeText(item.invocation_id); message.success("已复制调用 ID"); }}>复制 ID</Button> },
+                { title: "操作", key: "copy", render: (_, item) => <Button size="small" onClick={() => { if (!navigator.clipboard?.writeText) { message.warning("当前浏览器不支持剪贴板访问"); return; } void navigator.clipboard.writeText(item.invocation_id).then(() => message.success("已复制调用 ID")).catch(() => message.error("复制失败，请手动选择调用 ID")); }}>复制 ID</Button> },
               ]}
               locale={{ emptyText: <Empty description="没有可展示的候选调用" /> }}
               scroll={{ x: 800 }}
