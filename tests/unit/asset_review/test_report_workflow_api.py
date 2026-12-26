@@ -195,7 +195,7 @@ async def test_report_workflow_api_enforces_reviewer_and_owner_boundaries(
             server=server,
             user=_user(reviewer_id),
         )
-        assert reviewer_view["report"]["reviewer_user_id"] == reviewer_id
+        assert reviewer_view["report"]["reviewer_user_id"] == replacement_reviewer_id
 
         with pytest.raises(HTTPException) as outsider_error:
             await get_project_report(report_id, server=server, user=_user(outsider_id))
