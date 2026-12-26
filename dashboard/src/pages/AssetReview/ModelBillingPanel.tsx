@@ -54,6 +54,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [linesOpen, setLinesOpen] = useState(false);
   const [activeImportId, setActiveImportId] = useState<string>();
   const [linePage, setLinePage] = useState(1);
+  const [lineMatchStatus, setLineMatchStatus] = useState<AssetReviewBillingImportLine["match_status"]>();
   const linePageSize = 50;
   const [lines, setLines] = useState<AssetReviewBillingImportLine[]>([]);
   const [lineTotal, setLineTotal] = useState(0);
@@ -474,6 +475,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     setLinesLoading(true);
     try {
       const result = await assetReviewApi.listBillingImportLines(projectId, importId, {
+        matchStatus: lineMatchStatus,
         limit: linePageSize,
         offset: (page - 1) * linePageSize,
       });
@@ -979,6 +981,30 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
         footer={<Button onClick={() => setLinesOpen(false)}>关闭</Button>}
         width={1000}
       >
+        <Space style={{ marginBottom: 12 }}>
+          <Select
+            allowClear
+            placeholder="按匹配状态筛选"
+            style={{ width: 200 }}
+            value={lineMatchStatus}
+            onChange={(value) => {
+              setLineMatchStatus(value);
+              if (activeImportId) void loadLines(activeImportId, 1);
+            }}
+            options={[
+              { value: "pending", label: "待匹配" },
+              { value: "matched", label: "已匹配" },
+              { value: "ambiguous", label: "多候选" },
+              { value: "unmatched", label: "未匹配" },
+              { value: "mismatch", label: "存在差异" },
+              { value: "ignored", label: "已忽略" },
+            ]}
+          />
+          <Button onClick={() => {
+            setLineMatchStatus(undefined);
+            if (activeImportId) void loadLines(activeImportId, 1);
+          }}>清除筛选</Button>
+        </Space>
         <Table
           rowKey="line_id"
           size="small"
