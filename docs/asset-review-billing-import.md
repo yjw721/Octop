@@ -78,3 +78,17 @@ GET /api/asset-review/projects/{project_id}/billing-analytics
 - 按对账差异原因归集的计数。
 
 该统计接口为只读分析，不改变账单匹配状态、不自动确认财务金额，也不触发会计入账。平台侧“仅平台调用”计数按项目和调用时间/模型筛选，不受供应商映射或单个导入批次筛选限制；因此不能将它解释为某一供应商账单的最终缺失清单。财务核对仍需结合具体导入批次及人工复核记录。
+
+
+## 账单 CSV 导出
+
+GET /api/asset-review/projects/{project_id}/billing-imports/{import_id}/export?export_type={raw|normalized|reconciliation}
+
+导出类型：
+- raw：原始记录字段，便于留存和回溯。
+- normalized：标准化字段、Token、金额及校验错误。
+- reconciliation：标准化账单字段、匹配状态、关联调用 ID、差异明细及校验错误。
+
+导出仅针对单个项目内的指定导入批次，遵循项目访问权限。服务端按页读取，默认单次导出上限为 10,000 行；部署配置可通过 max_billing_export_rows 调整为正整数。超过上限返回 413，不会截断后伪装成完整文件。
+
+CSV 使用 UTF-8 BOM 便于常见表格软件识别。文本字段中可能被电子表格解释为公式的内容会进行前置转义；负数金额保留数值形式。导出是只读操作，不会更改导入批次或对账状态。
