@@ -14,6 +14,7 @@ import {
   type AssetReviewProjectMember,
 } from "../../api/modules/assetReview";
 import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
+import WorkflowTaskPanel from "./WorkflowTaskPanel";
 
 type Props = { projectId: string; businessType: string; memberRole?: string };
 
@@ -335,7 +336,9 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
   ], [download]);
 
   return (
-    <Card
+    <>
+      <WorkflowTaskPanel projectId={projectId} />
+      <Card
       title="报告初稿"
       extra={<Button size="small" icon={<RefreshCw size={14} />} onClick={() => void load()}>刷新</Button>}
       style={{ marginBottom: 16 }}
@@ -906,6 +909,7 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
       {reports[0]?.generation_summary.unresolved_variables.length ? (
         <Typography.Text type="secondary">最近一次初稿尚有变量待补充：{reports[0].generation_summary.unresolved_variables.join("、")}</Typography.Text>
       ) : null}
-    </Card>
+      </Card>
+    </>
   );
 }
