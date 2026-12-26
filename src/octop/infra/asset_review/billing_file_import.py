@@ -21,6 +21,46 @@ DEFAULT_MAX_COLUMNS = 500
 DEFAULT_MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 
 
+def inspect_billing_workbook(
+    content: bytes,
+    *,
+    max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+) -> dict[str, Any]:
+    """Inspect non-empty worksheet names without importing or persisting rows."""
+    if not content:
+        raise ValueError("billing file is empty")
+    if max_uncompressed_bytes < 1:
+        raise ValueError("billing parser limits must be positive")
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            members = archive.infolist()
+            if sum(item.file_size for item in members) > max_uncompressed_bytes:
+                raise ValueError("XLSX file exceeds the configured expanded-size limit")
+            if any(item.filename.lower().endswith("vbaproject.bin") for item in members):
+                raise ValueError("macro-enabled workbooks are not supported")
+    except zipfile.BadZipFile as exc:
+        raise ValueError("XLSX file is not a valid ZIP workbook") from exc
+    try:
+        workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    except Exception as exc:
+        raise ValueError("XLSX workbook could not be opened") from exc
+    try:
+        worksheets = [
+            {"name": worksheet.title, "state": worksheet.sheet_state}
+            for worksheet in workbook.worksheets
+            if worksheet.max_row and worksheet.max_column
+        ]
+        if not worksheets:
+            raise ValueError("XLSX workbook contains no non-empty worksheets")
+        return {
+            "worksheets": worksheets,
+            "requires_selection": len(worksheets) > 1,
+            "worksheet_count": len(worksheets),
+        }
+    finally:
+        workbook.close()
+
+
 def parse_billing_file(
     content: bytes,
     *,
