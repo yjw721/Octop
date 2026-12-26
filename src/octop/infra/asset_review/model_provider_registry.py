@@ -107,13 +107,13 @@ class ModelProviderRegistry:
                 model_id = str(model.get("id") or "").strip()
                 if not model_id:
                     continue
+                model_ref = f"{provider_name}/{model_id}"
+                if allowed_refs is not None and model_ref.casefold() not in allowed_refs:
+                    continue
                 locality = locality_resolver(provider)
                 capabilities = ModelProviderCapabilities.from_mapping(
                     model.get("capabilities"), locality=locality
                 )
-                model_ref = f"{provider_name}/{model_id}"
-                if allowed_refs is not None and model_ref.casefold() not in allowed_refs:
-                    continue
                 registry.register(
                     ModelProviderRegistration(
                         model_ref=model_ref,
