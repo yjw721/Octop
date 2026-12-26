@@ -32,6 +32,7 @@ import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
 import StandardPackagesPanel from "./StandardPackagesPanel";
 import ReportTemplatesPanel from "./ReportTemplatesPanel";
 import ReportsPanel from "./ReportsPanel";
+import ProjectMembersPanel from "./ProjectMembersPanel";
 
 type ProjectForm = {
   name: string;
@@ -599,6 +600,7 @@ export default function AssetReviewPage() {
       <StandardPackagesPanel />
       {selected ? (
         <>
+          <ProjectMembersPanel projectId={selected.project_id} />
           <ReportTemplatesPanel
             projectId={selected.project_id}
             businessType={selected.project_type}
