@@ -6786,3 +6786,39 @@ class AssetReviewRepo:
             item["detail"] = json.loads(item.pop("detail_json") or "{}")
         return {"items": items, "total": int(total["total"] if total is not None else 0),
                 "limit": limit, "offset": offset}
+
+
+    def list_billing_notifications(
+        self, *, project_id: str, task_id: str | None = None,
+        status: str | None = None, limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid notification pagination")
+        if status is not None and status not in {"pending", "processing", "sent", "failed", "dead"}:
+            raise ValueError("unsupported notification status")
+        where = ["project_id = ?"]
+        params: list[Any] = [project_id]
+        if task_id is not None:
+            where.append("task_id = ?")
+            params.append(task_id)
+        if status is not None:
+            where.append("status = ?")
+            params.append(status)
+        predicate = " AND ".join(where)
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_notification_outbox WHERE "
+                + predicate + " ORDER BY created_at DESC, notification_id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_notification_outbox WHERE " + predicate,
+                tuple(params),
+            ).fetchone()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["payload"] = json.loads(item.pop("payload_json") or "{}")
+            items.append(item)
+        return {"items": items, "total": int(total["total"] if total is not None else 0),
+                "limit": limit, "offset": offset}
