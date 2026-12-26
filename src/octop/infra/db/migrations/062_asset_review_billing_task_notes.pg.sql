@@ -19,12 +19,18 @@ CREATE TABLE asset_review_billing_review_task_notes (
 CREATE INDEX idx_asset_review_billing_task_notes
   ON asset_review_billing_review_task_notes(project_id, task_id, created_at DESC, note_id DESC);
 CREATE TABLE asset_review_billing_review_task_note_evidence (
-  note_id TEXT NOT NULL REFERENCES asset_review_billing_review_task_notes(note_id) ON DELETE RESTRICT,
-  evidence_id TEXT NOT NULL REFERENCES asset_review_billing_review_task_evidence(evidence_id) ON DELETE RESTRICT,
+  note_id TEXT NOT NULL,
+  evidence_id TEXT NOT NULL,
   project_id TEXT NOT NULL REFERENCES asset_review_projects(project_id) ON DELETE CASCADE,
   task_id TEXT NOT NULL REFERENCES asset_review_billing_review_tasks(task_id) ON DELETE CASCADE,
   created_at BIGINT NOT NULL,
-  PRIMARY KEY (note_id, evidence_id)
+  PRIMARY KEY (note_id, evidence_id),
+  FOREIGN KEY (note_id, project_id, task_id)
+    REFERENCES asset_review_billing_review_task_notes(note_id, project_id, task_id)
+    ON DELETE RESTRICT,
+  FOREIGN KEY (project_id, task_id, evidence_id)
+    REFERENCES asset_review_billing_review_task_evidence(project_id, task_id, evidence_id)
+    ON DELETE RESTRICT
 );
 CREATE INDEX idx_asset_review_billing_note_evidence
   ON asset_review_billing_review_task_note_evidence(project_id, task_id, note_id);
