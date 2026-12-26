@@ -257,7 +257,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   }, [projectId, selectedMapping]);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { void loadReviewTasks(1, undefined); }, [loadReviewTasks]);
+  useEffect(() => { void loadReviewTasks(1, reviewTaskStatus); }, [loadReviewTasks, reviewTaskStatus]);
 
   const saveMapping = async () => {
     try {
@@ -774,7 +774,6 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
               value={reviewTaskStatus}
               onChange={(value) => {
                 setReviewTaskStatus(value);
-                void loadReviewTasks(1, value);
               }}
               options={[
                 { value: "open", label: "待分配" },
