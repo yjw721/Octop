@@ -12,6 +12,7 @@ Each invocation records:
 - Configured provider/model reference and operation name.
 - Prompt profile/version and SHA-256 digest of the exact system/user prompt pair.
 - SHA-256 digest of the model response text.
+- Provider-issued request identifier when exposed through the provider-neutral response contract; vendor-specific metadata is not guessed.
 - Outcome: succeeded, failed or timed out.
 - End-to-end model latency in milliseconds.
 - Input, output and total token counts when supplied by the provider.
@@ -58,3 +59,7 @@ The current integration instruments synchronous chapter-generation API calls. Du
 - Foreign keys retain audit provenance and prevent referenced project/report/workflow records from being deleted.
 - Tests cover metadata persistence, absence of prompt/response fields, validation, project access isolation and PostgreSQL migration replay.
 - Tests have been committed but require execution in CI and the supported PostgreSQL environment.
+
+## Provider request identifiers
+
+Migration 055 adds an optional `provider_request_id` column and a project-scoped lookup index. The invocation service reads only the provider-neutral response `id` attribute or the generic `response_metadata.id` / `response_metadata.request_id` keys. Missing or non-string identifiers remain null. The value is metadata only; it is not treated as globally unique and does not by itself authorize automatic billing reconciliation. Provider scope, model identity, operation, usage and amount must be considered by a later reconciliation policy.
