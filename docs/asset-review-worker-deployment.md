@@ -1292,6 +1292,8 @@ from schema mutation:
 - The CLI redacts exception messages from terminal output because database-driver
   errors may embed connection details. It reports only the exception class and
   directs operators to the protected migration log and database-server logs.
+- Database-pool shutdown failures are sanitized in the same way; cleanup errors
+  cannot expose driver exception messages or connection credentials in the CLI.
 - The command closes its database pool and returns a non-zero exit on failure.
   It does not create a backup automatically; operators must take and verify a
   database backup before applying production upgrades.
