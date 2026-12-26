@@ -1216,6 +1216,8 @@ async def generate_report_section(
     )
     if section is None:
         raise HTTPException(status_code=404, detail="report section not found")
+    if section.get("status") == "reviewed":
+        raise HTTPException(status_code=409, detail="reviewed report sections cannot be overwritten")
     template = repo.get_report_template(str(report["template_id"]))
     if template is None:
         raise HTTPException(status_code=409, detail="report template is unavailable")
@@ -1362,6 +1364,11 @@ async def revise_chapter_draft(
     snapshot = dict(original.get("input_snapshot") or {})
     snapshot["revision_of"] = draft_id
     snapshot["revision_reason"] = body.reason
+    if any(
+        item.get("section_code") == original.get("section_code") and item.get("status") == "reviewed"
+        for item in report.get("sections", [])
+    ):
+        raise HTTPException(status_code=409, detail="reviewed report sections cannot be overwritten")
     draft = repo.create_chapter_draft(
         report_id=str(original["report_id"]),
         section_code=str(original["section_code"]),
