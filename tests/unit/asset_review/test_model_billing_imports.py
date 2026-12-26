@@ -516,3 +516,77 @@ def test_billing_mapping_lifecycle_is_append_only_and_idempotent(tmp_path: Path)
                 (event_id,),
             )
     pool.close()
+
+
+def test_billing_mapping_must_pass_full_file_validation_before_publish(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="provider.validate",
+        mapping_version="v1",
+        field_map={
+            "external_record_key": "id",
+            "model_ref": "model",
+            "operation": "operation",
+            "occurred_at": "timestamp",
+            "currency": "currency",
+            "amount": "amount",
+        },
+        enabled=False,
+    )
+    mapping_id = mapping["mapping_id"]
+    with pytest.raises(ValueError, match="latest full-file validation"):
+        repo.publish_billing_mapping_profile(
+            project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id
+        )
+
+    invalid_records = [
+        {"id": "row-1", "model": "model/a", "operation": "generation",
+         "timestamp": 1800000000, "currency": "USD", "amount": "0.12"},
+        {"id": "row-2", "model": "model/b", "operation": "generation",
+         "timestamp": "not-a-timestamp", "currency": "US", "amount": "-1"},
+    ]
+    invalid_digest = hashlib.sha256(b"invalid-source").hexdigest()
+    failed = repo.validate_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id,
+        source_filename="invalid.csv", source_sha256=invalid_digest,
+        records=invalid_records,
+    )
+    assert failed["validation_status"] == "failed"
+    assert failed["record_count"] == 2
+    assert failed["valid_count"] == 1
+    assert failed["invalid_count"] == 1
+    with pytest.raises(ValueError, match="latest full-file validation"):
+        repo.publish_billing_mapping_profile(
+            project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id
+        )
+
+    valid_records = [
+        {"id": "row-1", "model": "model/a", "operation": "generation",
+         "timestamp": 1800000000, "currency": "USD", "amount": "0.12"},
+        {"id": "row-2", "model": "model/b", "operation": "generation",
+         "timestamp": 1800000001, "currency": "USD", "amount": "0.23"},
+    ]
+    passed = repo.validate_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id,
+        source_filename="valid.csv", source_sha256=hashlib.sha256(b"valid-source").hexdigest(),
+        records=valid_records,
+    )
+    assert passed["validation_status"] == "passed"
+    assert passed["valid_count"] == 2
+    published = repo.publish_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id
+    )
+    assert published["enabled"] is True
+    history = repo.list_billing_mapping_profile_events(
+        project_id=project_id, mapping_id=mapping_id, limit=10
+    )
+    assert [item["event_type"] for item in reversed(history["items"])] == [
+        "created", "enabled"
+    ]
+    validations = repo.list_billing_mapping_validations(
+        project_id=project_id, mapping_id=mapping_id, limit=10
+    )
+    assert validations["total"] == 2
+    assert validations["items"][0]["validation_status"] == "passed"
+    assert validations["items"][1]["validation_status"] == "failed"
+    pool.close()
