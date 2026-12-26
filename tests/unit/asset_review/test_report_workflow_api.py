@@ -325,6 +325,30 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
             )
         assert outsider_response_error.value.status_code == 409
 
+        repo.update_project_member_role(
+            project_id=str(report["project_id"]),
+            user_id=preparer_id,
+            role="viewer",
+            changed_by=owner_id,
+        )
+        with pytest.raises(HTTPException) as revoked_preparer_error:
+            await update_report_issue(
+                issue_id,
+                ReportIssueUpdate(
+                    decision="respond",
+                    response_text="已失去编写权限的用户不能答复。",
+                ),
+                server=server,
+                user=_user(preparer_id),
+            )
+        assert revoked_preparer_error.value.status_code == 409
+        repo.update_project_member_role(
+            project_id=str(report["project_id"]),
+            user_id=preparer_id,
+            role="preparer",
+            changed_by=owner_id,
+        )
+
         responded = await update_report_issue(
             issue_id,
             ReportIssueUpdate(
