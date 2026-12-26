@@ -2660,6 +2660,19 @@ class AssetReviewRepo:
         validation_id = new_ulid()
         now = now_ts()
         with self._db.transaction() as conn:
+            mapping_sql = (
+                "SELECT enabled FROM asset_review_billing_mapping_profiles "
+                "WHERE project_id = ? AND mapping_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                mapping_sql += " FOR UPDATE"
+            locked_mapping = conn.execute(
+                mapping_sql, (project_id, mapping_id)
+            ).fetchone()
+            if locked_mapping is None:
+                raise LookupError("billing mapping profile not found")
+            if bool(locked_mapping["enabled"]):
+                raise ValueError("published mapping profiles cannot be revalidated; create a new mapping_version")
             conn.execute(
                 "INSERT INTO asset_review_billing_mapping_validations "
                 "(validation_id, project_id, mapping_id, source_filename, source_sha256, "
@@ -2719,25 +2732,43 @@ class AssetReviewRepo:
     def publish_billing_mapping_profile(
         self, *, project_id: str, mapping_id: str, actor_user_id: int
     ) -> dict[str, Any]:
-        profile = self.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id)
-        if profile is None:
-            raise LookupError("billing mapping profile not found")
-        if profile["enabled"]:
-            return profile
-        validations = self.list_billing_mapping_validations(
-            project_id=project_id, mapping_id=mapping_id, limit=1, offset=0
-        )
-        if not validations["items"] or validations["items"][0]["validation_status"] != "passed":
-            raise ValueError("mapping profile must pass its latest full-file validation before publishing")
-        mapping = profile["mapping"]
-        return self.save_billing_mapping_profile(
-            project_id=project_id, actor_user_id=actor_user_id,
-            provider_key=profile["provider_key"],
-            mapping_version=profile["mapping_version"],
-            field_map=mapping.get("field_map", {}),
-            model_provider_name=mapping.get("model_provider_name", ""),
-            enabled=True, mapping_id=mapping_id,
-        )
+        now = now_ts()
+        with self._db.transaction() as conn:
+            mapping_sql = (
+                "SELECT * FROM asset_review_billing_mapping_profiles "
+                "WHERE project_id = ? AND mapping_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                mapping_sql += " FOR UPDATE"
+            profile = conn.execute(mapping_sql, (project_id, mapping_id)).fetchone()
+            if profile is None:
+                raise LookupError("billing mapping profile not found")
+            if bool(profile["enabled"]):
+                return self.get_billing_mapping_profile(
+                    project_id=project_id, mapping_id=mapping_id
+                ) or {}
+            validation = conn.execute(
+                "SELECT validation_status FROM asset_review_billing_mapping_validations "
+                "WHERE project_id = ? AND mapping_id = ? "
+                "ORDER BY created_at DESC, validation_id DESC LIMIT 1",
+                (project_id, mapping_id),
+            ).fetchone()
+            if validation is None or validation["validation_status"] != "passed":
+                raise ValueError(
+                    "mapping profile must pass its latest full-file validation before publishing"
+                )
+            conn.execute(
+                "UPDATE asset_review_billing_mapping_profiles SET enabled = ?, updated_at = ? "
+                "WHERE project_id = ? AND mapping_id = ?",
+                (True, now, project_id, mapping_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_billing_mapping_events "
+                "(event_id, project_id, mapping_id, event_type, from_enabled, "
+                "to_enabled, actor_user_id, created_at) VALUES (?, ?, ?, 'enabled', ?, ?, ?, ?)",
+                (new_ulid(), project_id, mapping_id, False, True, actor_user_id, now),
+            )
+        return self.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id) or {}
 
     def create_billing_import(
         self, *, project_id: str, mapping_id: str, imported_by: int,
