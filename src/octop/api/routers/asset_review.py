@@ -1743,6 +1743,83 @@ async def save_project_billing_mapping_profile(
     return {"mapping": profile}
 
 
+@router.post("/projects/{project_id}/billing-mapping-profiles/{mapping_id}/validate")
+async def validate_project_billing_mapping_profile(
+    project_id: str,
+    mapping_id: str,
+    request: Request,
+    filename: str = Query(min_length=1, max_length=255),
+    sheet_name: str | None = Query(default=None, max_length=128),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Validate every row in a provider file without creating an import batch."""
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    if repo.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id) is None:
+        raise HTTPException(status_code=404, detail="billing mapping profile not found")
+    config = getattr(server.services, "config", None)
+    configured_limit = getattr(config, "max_upload_bytes", None)
+    payload_limit = (
+        configured_limit
+        if isinstance(configured_limit, int) and configured_limit > 0
+        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+    )
+    content = await request.body()
+    if len(content) > payload_limit:
+        raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
+    try:
+        records = parse_billing_file(
+            content, filename=filename, sheet_name=sheet_name, max_rows=10000,
+        )
+        return {"validation": repo.validate_billing_mapping_profile(
+            project_id=project_id, mapping_id=mapping_id, actor_user_id=user.id,
+            source_filename=Path(filename).name,
+            source_sha256=hashlib.sha256(content).hexdigest(), records=records,
+        )}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="billing mapping profile not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-mapping-profiles/{mapping_id}/validations")
+async def list_project_billing_mapping_validations(
+    project_id: str,
+    mapping_id: str,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if repo.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id) is None:
+        raise HTTPException(status_code=404, detail="billing mapping profile not found")
+    return repo.list_billing_mapping_validations(
+        project_id=project_id, mapping_id=mapping_id, limit=limit, offset=offset
+    )
+
+
+@router.post("/projects/{project_id}/billing-mapping-profiles/{mapping_id}/publish")
+async def publish_project_billing_mapping_profile(
+    project_id: str,
+    mapping_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        return {"mapping": repo.publish_billing_mapping_profile(
+            project_id=project_id, mapping_id=mapping_id, actor_user_id=user.id,
+        )}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="billing mapping profile not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/billing-mapping-profiles/{mapping_id}/events")
 async def list_project_billing_mapping_profile_events(
     project_id: str,
