@@ -3659,6 +3659,70 @@ class AssetReviewRepo:
             ).fetchone()
         return {"created": created, "total": int(total["total"] if total is not None else 0)}
 
+    def bulk_assign_billing_review_tasks(
+        self, *, project_id: str, actor_user_id: int,
+        task_ids: list[str], assigned_to: int, comment: str = "",
+    ) -> dict[str, int]:
+        """Assign a bounded set of active tasks atomically and append task events."""
+        normalized_ids = list(dict.fromkeys(str(value).strip() for value in task_ids if str(value).strip()))
+        if not normalized_ids or len(normalized_ids) > 100 or len(normalized_ids) != len(task_ids):
+            raise ValueError("task_ids must contain 1 to 100 unique non-empty task IDs")
+        comment = comment.strip()
+        if len(comment) > 4000:
+            raise ValueError("task comment cannot exceed 4000 characters")
+        placeholders = ", ".join("?" for _ in normalized_ids)
+        with self._db.transaction() as conn:
+            query = (
+                "SELECT task_id, status, assigned_to FROM asset_review_billing_review_tasks "
+                f"WHERE project_id = ? AND task_id IN ({placeholders}) ORDER BY task_id"
+            )
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE"
+            rows = conn.execute(query, (project_id, *normalized_ids)).fetchall()
+            if len(rows) != len(normalized_ids):
+                raise LookupError("one or more billing review tasks were not found in this project")
+            invalid = [
+                str(row["task_id"]) for row in rows
+                if row["status"] in {"completed", "cancelled"}
+            ]
+            if invalid:
+                raise ValueError("completed or cancelled tasks cannot be bulk assigned")
+            now = now_ts()
+            updated = 0
+            unchanged = 0
+            for row in rows:
+                task_id = str(row["task_id"])
+                previous_status = str(row["status"])
+                previous_assignee = row["assigned_to"]
+                next_status = "assigned" if previous_status == "open" else previous_status
+                if previous_assignee == assigned_to and previous_status == next_status:
+                    unchanged += 1
+                    continue
+                conn.execute(
+                    "UPDATE asset_review_billing_review_tasks SET assigned_to = ?, status = ?, "
+                    "updated_at = ? WHERE project_id = ? AND task_id = ?",
+                    (assigned_to, next_status, now, project_id, task_id),
+                )
+                conn.execute(
+                    "INSERT INTO asset_review_billing_review_task_events "
+                    "(event_id, task_id, project_id, actor_user_id, event_type, from_status, to_status, "
+                    "from_assignee, to_assignee, comment, created_at) "
+                    "VALUES (?, ?, ?, ?, 'assigned', ?, ?, ?, ?, ?, ?)",
+                    (new_ulid(), task_id, project_id, actor_user_id, previous_status,
+                     next_status, previous_assignee, assigned_to, comment, now),
+                )
+                if previous_status != next_status:
+                    conn.execute(
+                        "INSERT INTO asset_review_billing_review_task_events "
+                        "(event_id, task_id, project_id, actor_user_id, event_type, from_status, to_status, "
+                        "from_assignee, to_assignee, comment, created_at) "
+                        "VALUES (?, ?, ?, ?, 'status_changed', ?, ?, ?, ?, ?, ?)",
+                        (new_ulid(), task_id, project_id, actor_user_id, previous_status,
+                         next_status, previous_assignee, assigned_to, comment, now),
+                    )
+                updated += 1
+        return {"updated": updated, "unchanged": unchanged, "total": len(normalized_ids)}
+
     def list_billing_review_tasks(
         self, *, project_id: str, status: str | None = None,
         assigned_to: int | None = None, import_id: str | None = None,
