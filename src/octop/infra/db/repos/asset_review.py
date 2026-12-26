@@ -1554,8 +1554,13 @@ class AssetReviewRepo:
                 "WHERE project_id = ? AND user_id = ?",
                 (str(report["project_id"]), reviewer_user_id),
             ).fetchone()
-            if reviewer_membership is None or str(reviewer_membership["role"]) != "independent_reviewer":
-                raise ValueError("assigned reviewer must have the independent_reviewer project role")
+            if (
+                reviewer_membership is None
+                or str(reviewer_membership["role"]) != "independent_reviewer"
+            ):
+                raise ValueError(
+                    "assigned reviewer must have the independent_reviewer project role"
+                )
             if str(report["workflow_status"]) not in {"drafting", "rectification"}:
                 raise ValueError("only drafting or rectification reports can be submitted")
             sections = conn.execute(
