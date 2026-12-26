@@ -130,6 +130,8 @@ def test_restore_script_requires_start_audit_before_database_mutation() -> None:
         "dropdb --if-exists"
     )
     assert 'trap finish_restore EXIT' in script
+    assert "trap 'exit 130' INT" in script
+    assert "trap 'exit 143' TERM" in script
     assert 'python3 "$RESTORE_AUDIT_SCRIPT" finish' in script
     assert 'RESTORE_STAGE="schema_compatibility"' in script
     assert 'RESTORE_STAGE="completed"' in script
