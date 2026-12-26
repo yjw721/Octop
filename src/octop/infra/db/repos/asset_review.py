@@ -2556,6 +2556,189 @@ class AssetReviewRepo:
             "offset": offset,
         }
 
+    def validate_billing_mapping_profile(
+        self, *, project_id: str, mapping_id: str, actor_user_id: int,
+        source_filename: str, source_sha256: str, records: list[dict[str, Any]],
+        issue_limit: int = 100,
+    ) -> dict[str, Any]:
+        import re
+        from decimal import Decimal, InvalidOperation
+
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", source_sha256):
+            raise ValueError("source_sha256 must be a 64-character hexadecimal digest")
+        if not source_filename.strip() or len(source_filename) > 255:
+            raise ValueError("source_filename is required and must be at most 255 characters")
+        if not isinstance(records, list) or not records or len(records) > 10000:
+            raise ValueError("records must contain between 1 and 10000 rows")
+        if not 1 <= issue_limit <= 500:
+            raise ValueError("issue_limit must be between 1 and 500")
+        profile = self.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id)
+        if profile is None:
+            raise LookupError("billing mapping profile not found")
+        field_map = profile.get("mapping", {}).get("field_map", {})
+        required = {"external_record_key", "model_ref", "operation", "occurred_at", "currency", "amount"}
+        missing_mapping_fields = sorted(required - set(field_map))
+        issues: list[dict[str, Any]] = []
+        valid_count = 0
+        seen_keys: set[str] = set()
+        for index, record in enumerate(records):
+            row_errors: list[str] = []
+            if not isinstance(record, dict):
+                row_errors.append("record must be an object")
+                normalized: dict[str, Any] = {}
+            else:
+                normalized = {
+                    key: self._billing_mapping_value(record, source_path)
+                    for key, source_path in field_map.items()
+                }
+            if missing_mapping_fields:
+                row_errors.append("required mapping fields are not configured")
+            for field_name in sorted(required & set(field_map)):
+                if normalized.get(field_name) in (None, ""):
+                    row_errors.append(f"{field_name} is missing")
+            external_key = str(normalized.get("external_record_key") or "").strip()
+            if external_key:
+                if external_key in seen_keys:
+                    row_errors.append("external_record_key is duplicated within this file")
+                seen_keys.add(external_key)
+            model_ref = str(normalized.get("model_ref") or "").strip()
+            operation = str(normalized.get("operation") or "").strip()
+            if model_ref and len(model_ref) > 256:
+                row_errors.append("model_ref exceeds 256 characters")
+            if operation and len(operation) > 128:
+                row_errors.append("operation exceeds 128 characters")
+            raw_timestamp = normalized.get("occurred_at")
+            if raw_timestamp not in (None, ""):
+                try:
+                    if isinstance(raw_timestamp, bool) or (
+                        isinstance(raw_timestamp, float) and not raw_timestamp.is_integer()
+                    ):
+                        raise ValueError
+                    if int(raw_timestamp) < 0:
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError):
+                    row_errors.append("occurred_at must be a non-negative Unix timestamp")
+            currency = str(normalized.get("currency") or "").strip()
+            if currency and (
+                len(currency) != 3 or not currency.isascii() or not currency.isalpha()
+            ):
+                row_errors.append("currency must be a three-letter ASCII code")
+            raw_amount = normalized.get("amount")
+            if raw_amount not in (None, ""):
+                try:
+                    amount = Decimal(str(raw_amount))
+                    if not amount.is_finite() or amount < 0 or len(format(amount, "f")) > 64:
+                        raise InvalidOperation
+                except (InvalidOperation, ValueError):
+                    row_errors.append("amount must be a finite non-negative decimal")
+            for token_name in ("input_tokens", "output_tokens"):
+                raw_token = normalized.get(token_name)
+                if raw_token in (None, ""):
+                    continue
+                try:
+                    if isinstance(raw_token, bool) or (
+                        isinstance(raw_token, float) and not raw_token.is_integer()
+                    ):
+                        raise ValueError
+                    if int(raw_token) < 0:
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError):
+                    row_errors.append(f"{token_name} must be a non-negative integer")
+            if row_errors:
+                if len(issues) < issue_limit:
+                    issues.append({"record_index": index, "errors": row_errors})
+            else:
+                valid_count += 1
+        invalid_count = len(records) - valid_count
+        status = "passed" if not missing_mapping_fields and invalid_count == 0 else "failed"
+        result = {
+            "missing_mapping_fields": missing_mapping_fields,
+            "issues": issues,
+            "issues_truncated": invalid_count > len(issues),
+            "issue_limit": issue_limit,
+        }
+        validation_id = new_ulid()
+        now = now_ts()
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO asset_review_billing_mapping_validations "
+                "(validation_id, project_id, mapping_id, source_filename, source_sha256, "
+                "validation_status, record_count, valid_count, invalid_count, result_json, "
+                "actor_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (validation_id, project_id, mapping_id, source_filename,
+                 source_sha256.lower(), status, len(records), valid_count, invalid_count,
+                 json.dumps(result, ensure_ascii=False, separators=(",", ":")),
+                 actor_user_id, now),
+            )
+        return self.get_billing_mapping_validation(
+            project_id=project_id, mapping_id=mapping_id, validation_id=validation_id
+        ) or {}
+
+    def get_billing_mapping_validation(
+        self, *, project_id: str, mapping_id: str, validation_id: str
+    ) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_billing_mapping_validations "
+                "WHERE project_id = ? AND mapping_id = ? AND validation_id = ?",
+                (project_id, mapping_id, validation_id),
+            ).fetchone()
+        if row is None:
+            return None
+        item = dict(row)
+        item["result"] = json.loads(item.pop("result_json"))
+        return item
+
+    def list_billing_mapping_validations(
+        self, *, project_id: str, mapping_id: str, limit: int = 20, offset: int = 0
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 100 or offset < 0:
+            raise ValueError("invalid billing mapping validation pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_mapping_validations "
+                "WHERE project_id = ? AND mapping_id = ? "
+                "ORDER BY created_at DESC, validation_id DESC LIMIT ? OFFSET ?",
+                (project_id, mapping_id, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_mapping_validations "
+                "WHERE project_id = ? AND mapping_id = ?",
+                (project_id, mapping_id),
+            ).fetchone()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["result"] = json.loads(item.pop("result_json"))
+            items.append(item)
+        return {
+            "items": items, "total": int(total["total"] if total is not None else 0),
+            "limit": limit, "offset": offset,
+        }
+
+    def publish_billing_mapping_profile(
+        self, *, project_id: str, mapping_id: str, actor_user_id: int
+    ) -> dict[str, Any]:
+        profile = self.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id)
+        if profile is None:
+            raise LookupError("billing mapping profile not found")
+        if profile["enabled"]:
+            return profile
+        validations = self.list_billing_mapping_validations(
+            project_id=project_id, mapping_id=mapping_id, limit=1, offset=0
+        )
+        if not validations["items"] or validations["items"][0]["validation_status"] != "passed":
+            raise ValueError("mapping profile must pass its latest full-file validation before publishing")
+        mapping = profile["mapping"]
+        return self.save_billing_mapping_profile(
+            project_id=project_id, actor_user_id=actor_user_id,
+            provider_key=profile["provider_key"],
+            mapping_version=profile["mapping_version"],
+            field_map=mapping.get("field_map", {}),
+            model_provider_name=mapping.get("model_provider_name", ""),
+            enabled=True, mapping_id=mapping_id,
+        )
+
     def create_billing_import(
         self, *, project_id: str, mapping_id: str, imported_by: int,
         source_filename: str, source_sha256: str, records: list[dict[str, Any]],
