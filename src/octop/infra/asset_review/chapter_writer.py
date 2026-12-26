@@ -271,3 +271,51 @@ def build_evidence_manifest(facts: Sequence[Mapping[str, Any]]) -> dict[str, Any
         "facts": records,
         "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
     }
+
+
+def build_citation_trace(draft: Mapping[str, Any]) -> dict[str, Any]:
+    """Resolve draft citations to the immutable evidence snapshot stored at generation time."""
+    snapshot = draft.get("input_snapshot") or {}
+    snapshot = snapshot if isinstance(snapshot, Mapping) else {}
+    manifest = snapshot.get("evidence_manifest") or {}
+    manifest = manifest if isinstance(manifest, Mapping) else {}
+    records = manifest.get("facts") or []
+    records_by_id = {
+        str(item.get("fact_version_id")): item
+        for item in records
+        if isinstance(item, Mapping) and item.get("fact_version_id")
+    }
+    traces: list[dict[str, Any]] = []
+    unresolved: list[dict[str, Any]] = []
+    for citation in draft.get("citations") or []:
+        if not isinstance(citation, Mapping):
+            continue
+        fact_id = str(citation.get("fact_version_id") or "")
+        record = records_by_id.get(fact_id)
+        if record is None:
+            unresolved.append(dict(citation))
+            continue
+        if citation.get("field_code") and str(citation.get("field_code")) != str(record.get("field_code") or ""):
+            unresolved.append(dict(citation))
+            continue
+        traces.append(
+            {
+                "citation": dict(citation),
+                "evidence": dict(record),
+            }
+        )
+    return {
+        "draft_id": draft.get("draft_id"),
+        "report_id": draft.get("report_id"),
+        "section_code": draft.get("section_code"),
+        "version": draft.get("version"),
+        "model_ref": draft.get("model_ref"),
+        "prompt_version": draft.get("prompt_version"),
+        "evidence_manifest_sha256": manifest.get("sha256"),
+        "evidence_count": manifest.get("fact_count", len(records_by_id)),
+        "traceable_citation_count": len(traces),
+        "unresolved_citations": unresolved,
+        "citations": traces,
+        "prompt_sha256": snapshot.get("prompt_sha256"),
+        "prompt_profile_sha256": snapshot.get("prompt_profile_sha256"),
+    }
