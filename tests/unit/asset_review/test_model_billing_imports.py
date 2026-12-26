@@ -1403,6 +1403,7 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
     assert replayed["status"] == "pending"
     assert replayed["attempt_count"] == 0
     assert replayed["available_at"] == 9889
+    assert replayed["dedupe_key"] != claimed[0]["dedupe_key"]
     replay_events = repo.list_billing_notification_events(
         project_id=project_id, notification_id=notification_id,
     )
@@ -1413,6 +1414,8 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
         "action": "manual_dead_letter_replay",
         "actor_user_id": owner_id,
         "previous_attempt_count": 2,
+        "previous_dedupe_key": claimed[0]["dedupe_key"],
+        "dedupe_key": replayed["dedupe_key"],
         "rationale": "渠道凭据已更新并完成连通性检查",
     }
     with pytest.raises(ValueError, match="only dead-letter"):
