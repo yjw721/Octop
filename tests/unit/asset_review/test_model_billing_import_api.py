@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from octop.api.routers.asset_review import (
     BillingImportWrite,
-    BillingMappingWrite,
+    BillingMappingWrite,\n    BillingLineReviewWrite,\n    review_project_billing_import_line,
     create_project_billing_import,
     list_project_billing_import_lines,
     reconcile_project_billing_import,
@@ -197,4 +197,45 @@ async def test_billing_reconciliation_api_returns_safe_unmatched_classification(
         server=SimpleNamespace(services=SimpleNamespace(db=pool)), user=_user(owner_id),
     )
     assert result["counts"]["unmatched"] == 1
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_line_review_api_records_manual_confirmation(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "billing-line-review-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="billing-review-api-owner", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(owner_user_id=owner_id, name="Manual review API", project_type="configurable")
+    project_id = str(project["project_id"])
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="feed",
+        model_provider_name="provider", mapping_version="v1",
+        field_map={"external_record_key": "id", "currency": "currency", "amount": "amount"},
+    )
+    records = [{"id": "api-review-row", "currency": "USD", "amount": "0.1"}]
+    import hashlib, json
+    digest = hashlib.sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="feed.json", source_sha256=digest, records=records,
+    )
+    repo.reconcile_billing_import(
+        project_id=project_id, import_id=staged["import_id"], actor_user_id=owner_id,
+    )
+    line = repo.list_billing_import_lines(project_id=project_id, import_id=staged["import_id"], limit=10)["items"][0]
+    invocation = repo.record_model_invocation(
+        project_id=project_id, report_id=None, actor_user_id=owner_id,
+        model_ref="provider/model", operation="generation", status="succeeded", latency_ms=1,
+    )
+    result = await review_project_billing_import_line(
+        project_id=project_id, import_id=staged["import_id"], line_id=line["line_id"],
+        body=BillingLineReviewWrite(
+            decision="confirm", invocation_id=invocation["invocation_id"],
+            rationale="核对原始调用记录",
+        ),
+        server=SimpleNamespace(services=SimpleNamespace(db=pool)), user=_user(owner_id),
+    )
+    assert result["match_status"] == "matched"
     pool.close()
