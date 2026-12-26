@@ -219,6 +219,12 @@ export default function BillingSlaNotificationPanel({ projectId }: { projectId: 
           <Statistic title="死信" value={deliverySummary?.dead ?? 0} />
         </Col>
         <Col xs={12} sm={8} md={4}>
+          <Statistic title="重试中" value={deliverySummary?.failed ?? 0} />
+        </Col>
+        <Col xs={12} sm={8} md={4}>
+          <Statistic title="已取消" value={deliverySummary?.cancelled ?? 0} />
+        </Col>
+        <Col xs={12} sm={8} md={4}>
           <Statistic
             title="终态送达成功率"
             value={deliverySummary?.delivery_success_rate == null
