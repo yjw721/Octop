@@ -126,6 +126,15 @@ def test_worker_requires_explicit_provider_and_validates_configuration() -> None
             batch_size=0,
         )
 
+    with pytest.raises(ValueError, match="shorter than lease_seconds"):
+        BillingNotificationWorkerService(
+            repository=FakeRepository([]),
+            providers=registry,
+            worker_id="notification-worker",
+            lease_seconds=10,
+            send_timeout_seconds=10,
+        )
+
 
 def test_provider_registry_rejects_invalid_and_duplicate_channel_keys() -> None:
     registry = BillingNotificationProviderRegistry()
