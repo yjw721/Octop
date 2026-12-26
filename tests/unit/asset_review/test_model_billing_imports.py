@@ -320,3 +320,43 @@ def test_billing_reconciliation_does_not_guess_without_request_id(tmp_path: Path
     )["items"][0]
     assert line["discrepancy"]["reason"] == "provider_request_id_missing"
     pool.close()
+
+
+def test_billing_reconciliation_marks_duplicate_request_ids_ambiguous(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="billing-feed",
+        model_provider_name="platform-provider", mapping_version="v1",
+        field_map={
+            "external_record_key": "id", "provider_request_id": "request_id",
+            "model_ref": "model", "operation": "operation", "occurred_at": "timestamp",
+            "currency": "currency", "amount": "amount",
+        },
+    )
+    for _ in range(2):
+        repo.record_model_invocation(
+            project_id=project_id, report_id=None, actor_user_id=owner_id,
+            model_ref="platform-provider/model-a", operation="generation",
+            provider_request_id="duplicate-request", status="succeeded", latency_ms=1,
+        )
+    records = [{
+        "id": "row-ambiguous", "request_id": "duplicate-request",
+        "model": "platform-provider/model-a", "operation": "generation",
+        "timestamp": 1800000000, "currency": "USD", "amount": "0.1",
+    }]
+    import hashlib, json
+    digest = hashlib.sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="billing.json", source_sha256=digest, records=records,
+    )
+    result = repo.reconcile_billing_import(
+        project_id=project_id, import_id=staged["import_id"], actor_user_id=owner_id,
+    )
+    assert result["counts"]["ambiguous"] == 1
+    line = repo.list_billing_import_lines(
+        project_id=project_id, import_id=staged["import_id"], limit=10,
+    )["items"][0]
+    assert line["match_status"] == "ambiguous"
+    assert line["matched_invocation_id"] is None
+    pool.close()
