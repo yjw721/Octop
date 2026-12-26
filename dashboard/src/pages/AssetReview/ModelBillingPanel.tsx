@@ -96,8 +96,9 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
         enabled: false,
       });
       message.success("映射版本已保存为待验证状态；验证通过后才能发布");
-      setSelectedMapping(result.mapping.mapping_id);
       await load();
+      setSelectedMapping(result.mapping.mapping_id);
+      await loadMappingValidations(result.mapping.mapping_id);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "字段映射 JSON 或配置无效");
     }
