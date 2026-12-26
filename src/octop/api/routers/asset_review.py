@@ -2064,9 +2064,9 @@ async def create_project_billing_file_import(
             else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
         )
         content = await request.body()
+        digest = hashlib.sha256(content).hexdigest()
         if len(content) > payload_limit:
             raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
-        digest = hashlib.sha256(content).hexdigest()
         records = parse_billing_file(
             content, filename=filename, sheet_name=sheet_name, max_rows=10000,
         )
@@ -2107,6 +2107,14 @@ async def create_project_billing_file_import(
                 status="failed", source_sha256=digest or None, error_message=str(exc),
             )
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:
+        if batch_id and batch_item_id:
+            repo.update_billing_import_batch_item(
+                project_id=project_id, batch_id=batch_id, batch_item_id=batch_item_id,
+                status="failed", source_sha256=digest or None,
+                error_message="unexpected server-side file import failure",
+            )
+        raise
 
 
 @router.post("/projects/{project_id}/billing-imports/file/preview")
