@@ -2254,7 +2254,8 @@ class AssetReviewRepo:
                 "JOIN asset_review_workflow_runs r ON r.run_id = n.run_id "
                 "WHERE r.status IN ('queued', 'running') "
                 "AND (SELECT COUNT(*) FROM asset_review_workflow_nodes active "
-                "WHERE active.run_id = r.run_id AND active.status = 'running') "
+                "WHERE active.run_id = r.run_id AND active.status = 'running' "
+                "AND active.lease_expires_at > ?) "
                 "< COALESCE(CAST(json_extract(r.config_json, '$.max_concurrency') AS INTEGER), 4) "
                 "AND ("
                 "(n.status IN ('pending', 'retry_wait') AND n.available_at <= ? "
@@ -2271,7 +2272,8 @@ class AssetReviewRepo:
                     "JOIN asset_review_workflow_runs r ON r.run_id = n.run_id "
                     "WHERE r.status IN ('queued', 'running') "
                     "AND (SELECT COUNT(*) FROM asset_review_workflow_nodes active "
-                    "WHERE active.run_id = r.run_id AND active.status = 'running') "
+                    "WHERE active.run_id = r.run_id AND active.status = 'running' "
+                    "AND active.lease_expires_at > ?) "
                     "< COALESCE((r.config_json::jsonb ->> 'max_concurrency')::integer, 4) "
                     "AND ("
                     "(n.status IN ('pending', 'retry_wait') AND n.available_at <= ? "
@@ -2282,7 +2284,7 @@ class AssetReviewRepo:
                     "OR (n.status = 'running' AND n.lease_expires_at <= ? AND n.attempts < n.max_attempts)) "
                     "ORDER BY n.created_at, n.id LIMIT 1 FOR UPDATE OF r, n SKIP LOCKED"
                 )
-            row = conn.execute(query, (ts, ts)).fetchone()
+            row = conn.execute(query, (ts, ts, ts)).fetchone()
             if row is None:
                 # Propagate terminal dependency failures so blocked descendants cannot remain queued forever.
                 if self._db.dialect == "postgresql":
