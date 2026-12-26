@@ -1240,3 +1240,156 @@ def test_billing_review_sla_policy_deadline_extension_and_overdue_queue(tmp_path
                 "WHERE policy_id = ?", (policy["policy_id"],),
             )
     pool.close()
+
+
+
+def test_sla_notification_rules_outbox_deduplication_and_retry_history(
+    tmp_path: Path,
+) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        provider_key="billing-notification-test",
+        mapping_version="v1",
+        field_map={
+            "external_record_key": "id",
+            "model_ref": "model",
+            "operation": "operation",
+            "occurred_at": "timestamp",
+            "currency": "currency",
+            "amount": "amount",
+        },
+    )
+    records = [{
+        "id": "notification-line-1",
+        "model": "provider/model-a",
+        "operation": "usage",
+        "timestamp": 100,
+        "currency": "USD",
+        "amount": "0.10",
+    }]
+    source_digest = hashlib.sha256(b"notification-billing-record").hexdigest()
+    imported = repo.create_billing_import(
+        project_id=project_id,
+        mapping_id=mapping["mapping_id"],
+        imported_by=owner_id,
+        source_filename="notification.csv",
+        source_sha256=source_digest,
+        records=records,
+    )
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_billing_import_lines SET match_status = 'unmatched' "
+            "WHERE project_id = ? AND import_id = ?",
+            (project_id, imported["import_id"]),
+        )
+
+    repo.save_billing_sla_policy(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        task_type="custom_review",
+        duration_seconds=3600,
+    )
+    generated = repo.generate_billing_review_tasks(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        import_id=imported["import_id"],
+        task_type="custom_review",
+    )
+    assert generated["created"] == 1
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_billing_review_tasks SET assigned_to = ?, "
+            "status = 'assigned', due_at = 10000 "
+            "WHERE project_id = ? AND import_id = ?",
+            (owner_id, project_id, imported["import_id"]),
+        )
+        task = conn.execute(
+            "SELECT task_id FROM asset_review_billing_review_tasks "
+            "WHERE project_id = ? AND import_id = ?",
+            (project_id, imported["import_id"]),
+        ).fetchone()
+
+    rule = repo.save_billing_sla_notification_rule(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        task_type="custom_review",
+        trigger_type="before_due",
+        threshold_seconds=60,
+        escalation_level=0,
+        recipient_strategy="assignee",
+        channel_key="test.inbox",
+        config={"template_key": "sla.reminder"},
+    )
+    assert rule["config"] == {"template_key": "sla.reminder"}
+    revised = repo.save_billing_sla_notification_rule(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        rule_id=rule["rule_id"],
+        task_type="custom_review",
+        trigger_type="before_due",
+        threshold_seconds=120,
+        escalation_level=1,
+        recipient_strategy="assignee",
+        channel_key="test.inbox",
+        config={"template_key": "sla.escalation"},
+    )
+    assert revised["escalation_level"] == 1
+    revisions = repo.list_billing_sla_notification_rule_revisions(
+        project_id=project_id, rule_id=rule["rule_id"],
+    )
+    assert revisions["total"] == 2
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        with pool.transaction() as conn:
+            conn.execute(
+                "UPDATE asset_review_billing_sla_notification_rule_revisions "
+                "SET action = 'created' WHERE project_id = ? AND rule_id = ?",
+                (project_id, rule["rule_id"]),
+            )
+
+    queued = repo.enqueue_due_billing_sla_notifications(
+        project_id=project_id, as_of=9880,
+    )
+    assert queued["created"] == 1
+    duplicate = repo.enqueue_due_billing_sla_notifications(
+        project_id=project_id, as_of=9880,
+    )
+    assert duplicate["created"] == 0
+
+    claimed = repo.claim_billing_notifications(
+        worker_id="notification-worker-a", now=9880, lease_seconds=30,
+    )
+    assert len(claimed) == 1
+    notification_id = claimed[0]["notification_id"]
+    failed = repo.finish_billing_notification(
+        notification_id=notification_id,
+        worker_id="notification-worker-a",
+        succeeded=False,
+        error="provider temporarily unavailable",
+        retry_after_seconds=5,
+        max_attempts=2,
+        now=9881,
+    )
+    assert failed["status"] == "failed"
+    retried = repo.claim_billing_notifications(
+        worker_id="notification-worker-b", now=9886, lease_seconds=30,
+    )
+    assert len(retried) == 1
+    dead = repo.finish_billing_notification(
+        notification_id=notification_id,
+        worker_id="notification-worker-b",
+        succeeded=False,
+        error="provider still unavailable",
+        retry_after_seconds=5,
+        max_attempts=2,
+        now=9887,
+    )
+    assert dead["status"] == "dead"
+    events = repo.list_billing_notification_events(
+        project_id=project_id, notification_id=notification_id,
+    )
+    assert [item["event_type"] for item in events["items"]] == [
+        "queued", "claimed", "failed", "retried", "dead_lettered",
+    ]
+    pool.close()
