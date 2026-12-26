@@ -219,6 +219,15 @@ class AssetReviewRepo:
             )
             return True
 
+    def list_project_member_events(self, project_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_project_member_events "
+                "WHERE project_id = ? ORDER BY id DESC LIMIT 500",
+                (project_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def get_project_member_role(self, project_id: str, user_id: int) -> str | None:
         if (project := self.get_project(project_id)) is None:
             return None
