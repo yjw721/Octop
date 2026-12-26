@@ -79,6 +79,7 @@ def build_chapter_generation_handler(server: Any):
                 body=body,
                 server=server,
                 user=user,
+                generation_idempotency_key=str(context.get("node_execution_id") or ""),
             )
         draft = result.get("draft") if isinstance(result, Mapping) else None
         if not isinstance(draft, Mapping) or not draft.get("draft_id"):
