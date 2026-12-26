@@ -234,7 +234,7 @@ def test_coordinated_backup_serializes_with_restore_and_refuses_existing_batch()
     restore = (DOCKER_DIR / "restore_asset_review_postgres.sh").read_text(encoding="utf-8")
     lock_expression = 'LOCK_DIR="$LOCK_ROOT/octop-restore-$LOCK_KEY.lock"'
     assert lock_expression in script
-    assert lock_expression in restore
+    assert 'LOCK_DIR="$LOCK_ROOT/octop-restore-${LOCK_KEY}.lock"' in restore
     assert 'mkdir "$LOCK_DIR"' in script
     assert '[ ! -e "$BATCH_DIR" ] && [ ! -L "$BATCH_DIR" ]' in script
     assert 'umask 077' in script
