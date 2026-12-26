@@ -114,6 +114,38 @@ def test_claim_respects_dependencies_and_lease_token(workflow_repo) -> None:
     assert repo.get_workflow_run(run["run_id"])["status"] == "running"
 
 
+def test_claim_enforces_configured_per_workflow_concurrency(workflow_repo) -> None:
+    _pool, repo, owner_id, project_id = workflow_repo
+    run = repo.create_workflow_run(
+        workflow_config={
+            "workflow_id": "concurrency-limit",
+            "max_concurrency": 1,
+            "nodes": [
+                {"node_id": "first", "agent_type": "worker"},
+                {"node_id": "second", "agent_type": "worker"},
+            ],
+        },
+        input_data={},
+        created_by=owner_id,
+        project_id=project_id,
+    )
+    first = repo.claim_workflow_node(worker_id="worker-a", lease_seconds=30)
+    assert first is not None
+    assert first["node_id"] == "first"
+    # A second independent node is ready but must wait for the configured slot.
+    assert repo.claim_workflow_node(worker_id="worker-b", lease_seconds=30) is None
+    repo.finish_workflow_node(
+        node_execution_id=first["node_execution_id"],
+        lease_token=first["lease_token"],
+        output={"done": True},
+        worker_id="worker-a",
+    )
+    second = repo.claim_workflow_node(worker_id="worker-b", lease_seconds=30)
+    assert second is not None
+    assert second["node_id"] == "second"
+    assert repo.get_workflow_run(run["run_id"])["status"] == "running"
+
+
 def test_failed_node_retries_then_marks_run_failed_and_skips_descendants(workflow_repo) -> None:
     _pool, repo, owner_id, project_id = workflow_repo
     config = _config()
