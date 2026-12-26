@@ -222,3 +222,33 @@ A regression test models a handler with asynchronous cancellation cleanup and
 asserts that cleanup has completed before worker cancellation is propagated.
 The test has been committed but has not yet been executed in this development
 session.
+
+
+## Guarded manual workflow recovery
+
+The API now exposes `POST /asset-review/workflow-runs/{run_id}/retry` for
+manual recovery. It is intentionally conservative in this increment:
+
+- The run must be in terminal `failed` state and contain exactly one node.
+- That node must itself be `failed`; cancelled, running, pending, skipped,
+  and successful nodes are not reset.
+- The operation resets that node's attempt counter for a new retry cycle,
+  clears its previous error/output and lease fields, and returns the run to
+  `queued` atomically.
+- The original node execution identity is retained and append-only
+  `node_manual_retry_requested` and `workflow_manual_retry_requested`
+  events record the operator and retry scope.
+- Only an administrator, the run creator, or the owning project user may
+  request the retry. Other project members cannot trigger it merely by being
+  able to view the task.
+
+Multi-node DAG recovery is rejected with HTTP 409. Replaying a failed node in a
+DAG safely requires dependency-aware descendant analysis, side-effect policies
+and explicit handling for already-succeeded downstream nodes. The endpoint
+does not claim to provide those semantics yet. A manual retry is also not a
+guarantee that an external model/provider call is deduplicated; business writes
+must continue to use execution-scoped idempotency keys.
+
+Regression coverage verifies authorization, event attribution, reset behavior
+and rejection of multi-node runs. The test has been committed but has not yet
+been executed in this development session.
