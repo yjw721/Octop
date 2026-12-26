@@ -881,6 +881,11 @@ def test_billing_review_task_queue_is_idempotent_assignable_and_auditable(tmp_pa
         model_ref="provider/model-a", operation="generation",
         provider_request_id="duplicate-request", status="succeeded", latency_ms=1,
     )
+    repo.record_model_invocation(
+        project_id=project_id, report_id=None, actor_user_id=owner_id,
+        model_ref="provider/model-a", operation="generation",
+        provider_request_id="duplicate-request", status="succeeded", latency_ms=2,
+    )
     records = [{"id": "task-row", "request_id": "duplicate-request",
                 "model": "provider/model-a", "operation": "generation",
                 "currency": "USD", "amount": "0.1"}]
