@@ -636,3 +636,32 @@ excluded from estimation rather than being silently clamped.
 - The project-scoped history endpoint is `GET /projects/{project_id}/model-budgets/{budget_id}/revisions`, with bounded pagination (`limit` 1–200 and non-negative `offset`). Existing project membership visibility checks apply.
 - The Dashboard exposes the immutable revision list from each budget row. It currently displays the acting user ID; resolving user display names can be added through a separately permission-checked identity join.
 - Revision history is audit evidence, not a financial ledger. Historical consumption is still recalculated from immutable model invocation pricing snapshots; budget edits do not rewrite prior invocation costs.
+
+
+## Model cost attribution by durable Agent node
+
+Project cost aggregation now uses the existing invocation-to-workflow-node
+foreign key to expose an additional `estimated_by_agent_node` projection.
+Each group is scoped by currency, workflow run, node execution, persisted node
+identifier, registered agent type, model reference, pricing version and
+operation. The node metadata is joined from the durable workflow-node record;
+no second copy of the agent identity is accepted from model-provider payloads.
+
+Direct model calls without a durable workflow/node remain visible with null
+workflow and node identifiers. They are not assigned to a synthetic Agent
+node. Only rows with `pricing_status=estimated` and a non-null cost contribute
+to amounts; incomplete or unavailable pricing remains visible only in the
+existing pricing-status counts. Currency groups remain separate.
+
+This projection reuses migration 045 workflow-node metadata and migration 046
+invocation attribution. No new migration or hard-coded Agent catalogue is
+introduced. Agent version is not presented because the durable node schema
+does not currently persist a normalized Agent version; adding that dimension
+requires a separately versioned registry/runtime contract rather than
+inferring it from arbitrary workflow JSON.
+
+The Dashboard cost panel includes a paginated Agent-node breakdown. Repository
+regression coverage verifies that a model invocation linked to a durable node
+is attributed to its persisted node ID and agent type, while a direct call
+remains explicitly unassigned. Tests are committed but must be run in the
+supported development/CI environment before this increment is accepted.
