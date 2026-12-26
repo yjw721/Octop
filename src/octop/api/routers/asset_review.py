@@ -257,7 +257,9 @@ def _model_cost_audit_fields(
             "pricing_effective_at": invoked_at,
             "pricing_snapshot": snapshot,
         })
-        if not cached_valid:
+        if not cached_valid or (
+            pricing.cached_input_per_million is not None and cached_tokens is None
+        ):
             fields["pricing_status"] = "usage_incomplete"
             return fields
         estimate = estimate_model_cost(
