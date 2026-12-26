@@ -84,3 +84,52 @@ async def test_durable_worker_claims_executes_and_persists_node_result(tmp_path:
         assert len(observed) == 1
     finally:
         pool.close()
+
+
+def test_expired_single_attempt_lease_is_terminal_and_not_replayed(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "durable-worker-lease-expiry.sqlite3")
+    run_migrations(pool)
+    repo = AssetReviewRepo(pool)
+    workflow = repo.create_workflow_run(
+        workflow_config={
+            "workflow_id": "single-attempt-lease",
+            "max_concurrency": 1,
+            "nodes": [
+                {
+                    "node_id": "generate-section",
+                    "agent_type": "asset_review.chapter_generation",
+                    "retry": {"max_attempts": 1, "delay_seconds": 0},
+                }
+            ],
+        },
+        input_data={"report_id": "report-lease", "section_code": "section-a"},
+        created_by=31,
+        idempotency_key="single-attempt-lease-1",
+    )
+
+    try:
+        claimed = repo.claim_workflow_node(worker_id="worker-before-crash", lease_seconds=30)
+        assert claimed is not None
+        assert claimed["run_id"] == workflow["run_id"]
+
+        # Simulate a process crash after claim. The lease expires before the
+        # business handler is invoked or acknowledged.
+        with pool.transaction() as conn:
+            conn.execute(
+                "UPDATE asset_review_workflow_nodes SET lease_expires_at = 0 "
+                "WHERE node_execution_id = ?",
+                (claimed["node_execution_id"],),
+            )
+
+        assert repo.claim_workflow_node(worker_id="worker-after-crash", lease_seconds=30) is None
+        persisted = repo.get_workflow_run(workflow["run_id"])
+        assert persisted is not None
+        assert persisted["status"] == "failed"
+        assert persisted["nodes"][0]["status"] == "failed"
+        assert persisted["nodes"][0]["attempts"] == 1
+        assert any(
+            event["event_type"] == "node_lease_exhausted"
+            for event in persisted["events"]
+        )
+    finally:
+        pool.close()
