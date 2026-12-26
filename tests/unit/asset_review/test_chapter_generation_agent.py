@@ -69,6 +69,7 @@ async def test_chapter_handler_resolves_active_user_at_execution_and_reuses_gene
         "workflow_run_id": "run-1",
         "node_execution_id": "node-1",
     }
+    assert observed["generation_idempotency_key"] == "node-1"
     assert result == {
         "report_id": "report-1",
         "section_code": "valuation_conclusion",
