@@ -1306,3 +1306,18 @@ silently treating a newer database as current; deploy the matching or newer
 application release instead. A database watermark that cannot be read because
 of a real SQL/connection error is surfaced as an error rather than being
 silently interpreted as version zero.
+
+
+### SQLite multi-process migration serialization
+
+SQLite migration batches are serialized with an operating-system file lock
+next to the configured database file (`<database-file>.migration.lock`). The
+lock is held across the full migration/repair sequence, not just an individual
+SQL transaction. POSIX uses `flock`; Windows uses the CRT byte-range lock.
+The lock is automatically released by the operating system when the process
+exits or its file handle closes. The lock file is retained as a stable lock
+target and is not a migration artifact; on POSIX it is created with owner-only
+permissions. SQLite and PostgreSQL use the same bounded
+`OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS` setting. This coordinates
+OCTOP migration processes that use the same database file; it does not
+coordinate external tools that ignore the lock file.
