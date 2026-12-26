@@ -1331,14 +1331,32 @@ class AssetReviewRepo:
         draft_id = new_ulid()
         ts = now_ts()
         with self._db.transaction() as conn:
-            report_query = "SELECT workflow_status FROM asset_review_reports WHERE report_id = ?"
+            report_query = (
+                "SELECT r.workflow_status, p.owner_user_id, p.project_id "
+                "FROM asset_review_reports r "
+                "JOIN asset_review_projects p ON p.project_id = r.project_id "
+                "WHERE r.report_id = ?"
+            )
             if self._db.dialect == "postgresql":
-                report_query += " FOR UPDATE"
+                report_query += " FOR UPDATE OF r, p"
             report_row = conn.execute(report_query, (report_id,)).fetchone()
             if report_row is None:
                 raise ValueError("report not found")
             if str(report_row["workflow_status"]) not in {"drafting", "rectification"}:
                 raise ValueError("chapter drafts cannot change after report submission")
+            member_query = (
+                "SELECT role FROM asset_review_project_members "
+                "WHERE project_id = ? AND user_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                member_query += " FOR UPDATE"
+            member = conn.execute(
+                member_query, (str(report_row["project_id"]), created_by)
+            ).fetchone()
+            if created_by != int(report_row["owner_user_id"]) and (
+                member is None or str(member["role"]) != "preparer"
+            ):
+                raise ValueError("only project owners or preparers can create chapter drafts")
             section_query = (
                 "SELECT section_id, status FROM asset_review_report_sections "
                 "WHERE report_id = ? AND section_code = ?"
@@ -1438,14 +1456,34 @@ class AssetReviewRepo:
             ).fetchone()
             if draft_hint is None:
                 return None
-            report_query = "SELECT workflow_status FROM asset_review_reports WHERE report_id = ?"
+            report_query = (
+                "SELECT r.workflow_status, p.owner_user_id, p.project_id "
+                "FROM asset_review_reports r "
+                "JOIN asset_review_projects p ON p.project_id = r.project_id "
+                "WHERE r.report_id = ?"
+            )
             if self._db.dialect == "postgresql":
-                report_query += " FOR UPDATE"
+                report_query += " FOR UPDATE OF r, p"
             report_row = conn.execute(report_query, (draft_hint["report_id"],)).fetchone()
             if report_row is None:
                 return None
             if str(report_row["workflow_status"]) not in {"drafting", "rectification"}:
                 raise ValueError("chapter drafts cannot be reviewed after report submission")
+            member_query = (
+                "SELECT role FROM asset_review_project_members "
+                "WHERE project_id = ? AND user_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                member_query += " FOR UPDATE"
+            member = conn.execute(
+                member_query, (str(report_row["project_id"]), reviewed_by)
+            ).fetchone()
+            if reviewed_by != int(report_row["owner_user_id"]) and (
+                member is None or str(member["role"]) != "professional_reviewer"
+            ):
+                raise ValueError(
+                    "only project owners or professional reviewers can review chapter drafts"
+                )
             section_query = (
                 "SELECT section_id FROM asset_review_report_sections "
                 "WHERE report_id = ? AND section_code = ?"
