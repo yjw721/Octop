@@ -1080,4 +1080,15 @@ def test_billing_review_task_queue_is_idempotent_assignable_and_auditable(tmp_pa
                 "DELETE FROM asset_review_billing_review_task_evidence WHERE evidence_id = ?",
                 (evidence_id,),
             )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            conn.execute(
+                "UPDATE asset_review_billing_review_task_notes "
+                "SET content = 'overwritten' WHERE note_id = 'note-1'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            conn.execute(
+                "DELETE FROM asset_review_billing_review_task_note_evidence "
+                "WHERE note_id = 'note-1' AND evidence_id = ?",
+                (evidence_id,),
+            )
     pool.close()
