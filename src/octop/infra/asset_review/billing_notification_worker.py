@@ -109,6 +109,7 @@ class BillingNotificationWorkerService:
         self._metrics: dict[str, Any] = {
             "iterations": 0, "claimed": 0, "sent": 0, "failed": 0,
             "dead_lettered": 0, "cancelled_before_send": 0,
+            "lease_renewals": 0, "lease_lost": 0,
             "provider_errors_by_category": {}, "last_iteration_at": None,
             "last_success_at": None, "last_error_at": None,
             "last_error_category": None,
@@ -200,7 +201,9 @@ class BillingNotificationWorkerService:
             self._metrics["cancelled_before_send"] += 1
             return
         try:
-            await asyncio.wait_for(provider.send(item), timeout=self._send_timeout_seconds)
+            await asyncio.wait_for(
+                self._send_with_lease(provider, item), timeout=self._send_timeout_seconds,
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -239,6 +242,46 @@ class BillingNotificationWorkerService:
             )
             self._metrics["sent"] += 1
             self._metrics["last_success_at"] = int(time.time())
+
+    async def _send_with_lease(self, provider: Any, item: Mapping[str, Any]) -> None:
+        notification_id = str(item["notification_id"])
+        send_task = asyncio.create_task(provider.send(item))
+        renewal_task = asyncio.create_task(
+            self._renew_lease_until_send_finishes(notification_id),
+        )
+        try:
+            done, _ = await asyncio.wait(
+                {send_task, renewal_task}, return_when=asyncio.FIRST_COMPLETED,
+            )
+            if send_task in done:
+                renewal_task.cancel()
+                await asyncio.gather(renewal_task, return_exceptions=True)
+                await send_task
+                return
+            lease_retained = await renewal_task
+            if not lease_retained:
+                self._metrics["lease_lost"] += 1
+                raise RuntimeError("notification lease was lost during provider delivery")
+            await send_task
+        except BaseException:
+            for task in (send_task, renewal_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(send_task, renewal_task, return_exceptions=True)
+            raise
+
+    async def _renew_lease_until_send_finishes(self, notification_id: str) -> bool:
+        interval = max(0.5, self._lease_seconds / 3)
+        while True:
+            await asyncio.sleep(interval)
+            retained = self._repository.renew_billing_notification_lease(
+                notification_id=notification_id,
+                worker_id=self._worker_id,
+                lease_seconds=self._lease_seconds,
+            )
+            if not retained:
+                return False
+            self._metrics["lease_renewals"] += 1
 
     def _retry_delay(self, attempt: int) -> int:
         exponent = max(0, min(attempt - 1, 30))
