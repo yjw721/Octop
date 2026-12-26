@@ -86,12 +86,15 @@ cat > "$PACKAGE_DIR/INSTALL.md" <<'INSTALL_EOF'
 
 ## 1. Verify the transferred archive and package
 
-Before extraction, verify the archive sidecar from the directory containing both files:
+Before extraction, run from the directory containing the archive and its sidecar:
 
 ```bash
-sha256sum -c asset-review-offline-<timestamp>.tar.gz.sha256
-tar -xzf asset-review-offline-<timestamp>.tar.gz
-cd asset-review-offline-<timestamp>
+ARCHIVE="$(find . -maxdepth 1 -type f -name 'asset-review-offline-*.tar.gz' -print -quit)"
+test -n "$ARCHIVE"
+sha256sum -c "${ARCHIVE}.sha256"
+tar -xzf "$ARCHIVE"
+PACKAGE_DIR="${ARCHIVE%.tar.gz}"
+cd "$PACKAGE_DIR"
 ```
 
 Then verify the extracted package and load its images:
@@ -116,9 +119,19 @@ Edit .env before starting:
 
 Do not commit or distribute a populated .env file.
 
-## 3. Start the platform
+## 3. Validate and start the platform
 
-Run from this package directory:
+First validate the merged Compose configuration:
+
+```bash
+docker compose --env-file .env \
+  -f deploy/docker/docker-compose.yml \
+  -f deploy/docker/docker-compose.asset-review-workers.yml \
+  -f deploy/docker/docker-compose.asset-review-offline.yml \
+  config -q
+```
+
+Then run from this package directory:
 
 ```bash
 docker compose --env-file .env \
