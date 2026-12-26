@@ -1267,3 +1267,29 @@ For production upgrades, still run one controlled migration/upgrade window:
 take and verify a database backup, stop business workers where required,
 upgrade the application image, inspect migration logs, then verify application
 health and representative report/review workflows before reopening traffic.
+
+
+## Operator-controlled database migration CLI
+
+The standalone `octop database-migrate` command separates schema inspection
+from schema mutation:
+
+- `octop database-migrate` (or `--json`) reads the installed schema
+  watermark and lists discovered pending migration versions. It does not run
+  DDL or create the migration watermark table.
+- `octop database-migrate --apply` explicitly applies pending migrations
+  using the same `run_migrations()` entry point and PostgreSQL advisory lock
+  as application startup. It verifies that no pending versions remain.
+- Each apply attempt appends `started` and terminal `succeeded` / `failed`
+  records to `$OCTOP_HOME/logs/database-migrations.jsonl` (or the default
+  Octop home). Records contain versions, dialect, timestamps, duration and
+  exception type only; database URLs, credentials and exception messages are
+  excluded. A process crash leaves a `started` record for diagnosis.
+- The command closes its database pool and returns a non-zero exit on failure.
+  It does not create a backup automatically; operators must take and verify a
+  database backup before applying production upgrades.
+
+This is an operator entry point, not a release-acceptance substitute. The
+migration lock coordinates cooperating OCTOP processes, not manual DDL or
+external migration tools that do not acquire the same advisory lock.
+SQLite continues to use its existing migration path.
