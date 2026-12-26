@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
 from octop.infra.db.pool import DatabasePool
@@ -6700,7 +6701,8 @@ class AssetReviewRepo:
                 "ON CONFLICT(worker_id) DO UPDATE SET "
                 "started_at = CASE WHEN excluded.status = 'running' "
                 "AND asset_review_billing_notification_workers.status IN ('stopped', 'failed') "
-                "THEN excluded.heartbeat_at ELSE asset_review_billing_notification_workers.started_at END, "
+                "THEN excluded.heartbeat_at "
+                "ELSE asset_review_billing_notification_workers.started_at END, "
                 "status = excluded.status, host_name = excluded.host_name, "
                 "process_id = excluded.process_id, heartbeat_at = excluded.heartbeat_at, "
                 "stopped_at = excluded.stopped_at, metrics_json = excluded.metrics_json, "
