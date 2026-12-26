@@ -220,3 +220,21 @@ def test_billing_mapping_versions_are_immutable_and_duplicate_keys_are_quarantin
     ]
     assert "duplicated" in lines["items"][1]["validation_errors"][0]
     pool.close()
+
+
+def test_billing_mapping_provider_association_is_part_of_immutable_version(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    field_map = {
+        "external_record_key": "id", "model_ref": "model", "operation": "operation",
+        "occurred_at": "timestamp", "currency": "currency", "amount": "amount",
+    }
+    repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="billing-source",
+        mapping_version="v1", field_map=field_map, model_provider_name="platform-provider-a",
+    )
+    with pytest.raises(ValueError, match="immutable"):
+        repo.save_billing_mapping_profile(
+            project_id=project_id, actor_user_id=owner_id, provider_key="billing-source",
+            mapping_version="v1", field_map=field_map, model_provider_name="platform-provider-b",
+        )
+    pool.close()
