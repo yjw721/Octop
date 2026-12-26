@@ -2328,7 +2328,7 @@ class AssetReviewRepo:
                 "provider_ref, provider_idempotency_key, request_sha256, status, "
                 "created_at, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'prepared', ?, ?) "
-                "ON CONFLICT(node_execution_id, effect_key) DO NOTHING",
+                "ON CONFLICT DO NOTHING",
                 (
                     new_ulid(), run_id, node_execution_id, effect_key, effect_type,
                     provider_ref, provider_idempotency_key, request_sha256, ts, ts,
@@ -2340,6 +2340,15 @@ class AssetReviewRepo:
                 (node_execution_id, effect_key),
             ).fetchone()
             if effect is None:
+                provider_key = conn.execute(
+                    "SELECT effect_id FROM asset_review_workflow_side_effects "
+                    "WHERE provider_ref = ? AND provider_idempotency_key = ?",
+                    (provider_ref, provider_idempotency_key),
+                ).fetchone()
+                if provider_key is not None:
+                    raise ValueError(
+                        "provider idempotency key is already assigned to another side effect"
+                    )
                 raise RuntimeError("workflow side-effect ledger insert failed")
             result = dict(effect)
             expected = {
