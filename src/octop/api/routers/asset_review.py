@@ -1519,6 +1519,7 @@ async def generate_report_section(
     body: ChapterGenerate,
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
+    generation_idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     repo = _repo(server)
     report = repo.get_report(report_id)
@@ -1740,6 +1741,7 @@ async def generate_report_section(
             ).hexdigest(),
         },
         created_by=user.id,
+        idempotency_key=generation_idempotency_key,
     )
     return {"draft": draft}
 
