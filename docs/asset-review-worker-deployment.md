@@ -605,3 +605,12 @@ excluded from estimation rather than being silently clamped.
 - The dashboard does not expose prompt or response content. Project membership checks remain enforced by the summary API.
 - Optional API filters support report ID and an exclusive time window (`created_after`, `created_before`); invalid time windows return validation errors.
 - Pricing administration remains deployment-owned through the versioned JSON configuration file. The dashboard is read-only and does not mutate pricing files or historical invocation snapshots.
+
+
+### Workflow-level model cost attribution
+
+- The project cost summary additionally groups estimated calls by workflow run and operation, and by operation alone.
+- Workflow-linked calls retain the persisted `workflow_run_id`; calls made outside a durable workflow are represented with a null workflow ID and labeled as direct calls in the Dashboard.
+- Grouping remains currency-specific. A workflow that used more than one currency produces separate rows; no cross-currency total is calculated.
+- Only invocations with `pricing_status=estimated` and a persisted total cost contribute to amount totals. Incomplete usage, unavailable pricing and unestimated calls remain visible in the pricing-status counters but are not treated as zero-cost estimates.
+- The grouping uses existing invocation attribution columns from migration 046; no schema migration or prompt/response retention was introduced.
