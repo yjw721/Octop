@@ -37,6 +37,73 @@ class RetryPolicy:
 
 
 @dataclass(frozen=True)
+class NodeRecoveryPolicy:
+    """Declarative side-effect and idempotency metadata; never grants replay."""
+
+    side_effect_class: str = "unknown"
+    idempotency_strategy: str | None = None
+    idempotency_scope: str | None = None
+
+    @classmethod
+    def from_mapping(cls, value: JsonMapping | None) -> "NodeRecoveryPolicy":
+        raw = value or {}
+        if not isinstance(raw, Mapping):
+            raise ValueError("node recovery_policy must be an object")
+        side_effect_class = str(raw.get("side_effect_class") or "unknown").strip()
+        allowed = {
+            "read_only",
+            "idempotent_write",
+            "non_idempotent_write",
+            "unknown",
+        }
+        if side_effect_class not in allowed:
+            raise ValueError("unsupported node recovery side_effect_class")
+        strategy_value = raw.get("idempotency_strategy")
+        scope_value = raw.get("idempotency_scope")
+        strategy = str(strategy_value).strip() if strategy_value is not None else None
+        scope = str(scope_value).strip() if scope_value is not None else None
+        if strategy == "":
+            strategy = None
+        if scope == "":
+            scope = None
+        if strategy is not None and len(strategy) > 128:
+            raise ValueError("idempotency_strategy must not exceed 128 characters")
+        if scope is not None and len(scope) > 128:
+            raise ValueError("idempotency_scope must not exceed 128 characters")
+        if side_effect_class == "idempotent_write":
+            if strategy is None or scope is None:
+                raise ValueError(
+                    "idempotent_write requires idempotency_strategy and idempotency_scope"
+                )
+        elif strategy is not None or scope is not None:
+            raise ValueError(
+                "idempotency metadata is only valid for idempotent_write nodes"
+            )
+        return cls(
+            side_effect_class=side_effect_class,
+            idempotency_strategy=strategy,
+            idempotency_scope=scope,
+        )
+
+    def as_dict(self) -> dict[str, str | None]:
+        return {
+            "side_effect_class": self.side_effect_class,
+            "idempotency_strategy": self.idempotency_strategy,
+            "idempotency_scope": self.idempotency_scope,
+        }
+
+    @property
+    def replay_assessment(self) -> str:
+        if self.side_effect_class == "read_only":
+            return "manual_review_required"
+        if self.side_effect_class == "idempotent_write":
+            return "idempotency_contract_requires_manual_review"
+        if self.side_effect_class == "non_idempotent_write":
+            return "blocked_non_idempotent_side_effect"
+        return "blocked_unknown_side_effect"
+
+
+@dataclass(frozen=True)
 class WorkflowNode:
     node_id: str
     agent_type: str
@@ -44,6 +111,7 @@ class WorkflowNode:
     input_mapping: Mapping[str, str] = field(default_factory=dict)
     timeout_seconds: float = 300.0
     retry: RetryPolicy = field(default_factory=RetryPolicy)
+    recovery_policy: NodeRecoveryPolicy = field(default_factory=NodeRecoveryPolicy)
 
     @classmethod
     def from_mapping(cls, value: JsonMapping) -> "WorkflowNode":
@@ -72,6 +140,7 @@ class WorkflowNode:
             input_mapping={str(key): str(source) for key, source in mapping.items()},
             timeout_seconds=timeout,
             retry=RetryPolicy.from_mapping(value.get("retry")),
+            recovery_policy=NodeRecoveryPolicy.from_mapping(value.get("recovery_policy")),
         )
 
 
