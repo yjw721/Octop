@@ -386,3 +386,20 @@ Migration 049 新增持久化副作用账本与事件表：
 支持可选 `node_execution_id` 过滤，按项目权限隔离。响应剔除 provider 幂等键、请求/响应摘要及事件元数据，只展示必要状态和事件索引。
 
 **部署边界：** 当前提供适配器协议、注册中心和对账服务，但尚未绑定具体模型供应商、文档存储或外部业务 API，也尚未把注册中心注入生产 Server composition。没有已注册适配器时服务 fail-closed；不得把本地只读评估称为 provider 对账已完成。
+
+
+## Provider reconciliation lookup timeout and identity guard
+
+Provider reconciliation lookups are bounded by a configurable per-call timeout
+(default 15 seconds; accepted range 0.1–300 seconds). A timed-out lookup returns
+`lookup_timed_out` without changing the side-effect ledger and without granting
+submission or replay permission. The adapter call is cancelled by the async
+timeout boundary; adapters should still use bounded HTTP/client timeouts and
+close their own resources correctly.
+
+A reconciliation request must include the persisted effect ID, provider
+configuration reference and non-empty provider idempotency key. Incomplete
+identity returns `invalid_lookup_contract` without calling the adapter. This
+prevents a provider adapter from accidentally performing a broad or ambiguous
+lookup. Neither timeout nor missing identity proves that the provider did not
+execute the original operation; the effect remains pending external verification.
