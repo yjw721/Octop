@@ -27,6 +27,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
   const [workflowEvents, setWorkflowEvents] = useState<Record<string, AssetReviewReportWorkflowEvent[]>>({});
   const [reportIssues, setReportIssues] = useState<Record<string, AssetReviewReportIssue[]>>({});
   const [reviewerInputs, setReviewerInputs] = useState<Record<string, string>>({});
+  const [handoverComments, setHandoverComments] = useState<Record<string, string>>({});
   const [workflowComments, setWorkflowComments] = useState<Record<string, string>>({});
   const [transitioningReport, setTransitioningReport] = useState<string>();
   const [issueModalReport, setIssueModalReport] = useState<AssetReviewReport>();
@@ -395,6 +396,52 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                   ) : null}
                   {["submitted", "in_review"].includes(detail.workflow_status) ? (
                     <>
+                      <Input
+                        size="small"
+                        style={{ width: 150 }}
+                        placeholder="新审核人用户 ID"
+                        value={reviewerInputs[row.report_id] ?? ""}
+                        onChange={(event) => setReviewerInputs((current) => ({
+                          ...current, [row.report_id]: event.target.value,
+                        }))}
+                      />
+                      <Input
+                        size="small"
+                        style={{ width: 240 }}
+                        placeholder="审核任务转交原因（必填）"
+                        value={handoverComments[row.report_id] ?? ""}
+                        onChange={(event) => setHandoverComments((current) => ({
+                          ...current, [row.report_id]: event.target.value,
+                        }))}
+                      />
+                      <Button
+                        size="small"
+                        loading={transitioningReport === row.report_id}
+                        disabled={!/^\d+$/.test(reviewerInputs[row.report_id] ?? "") || !(handoverComments[row.report_id] ?? "").trim()}
+                        onClick={() => {
+                          void (async () => {
+                            setTransitioningReport(row.report_id);
+                            try {
+                              await assetReviewApi.reassignReportIndependentReviewer(
+                                row.report_id,
+                                Number(reviewerInputs[row.report_id]),
+                                handoverComments[row.report_id],
+                              );
+                              message.success("独立审核任务已转交");
+                              setReviewerInputs((current) => ({ ...current, [row.report_id]: "" }));
+                              setHandoverComments((current) => ({ ...current, [row.report_id]: "" }));
+                              await loadReportDetails(row);
+                              await load();
+                            } catch (error) {
+                              message.error(error instanceof Error ? error.message : "审核任务转交失败");
+                            } finally {
+                              setTransitioningReport(undefined);
+                            }
+                          })();
+                        }}
+                      >
+                        转交审核任务
+                      </Button>
                       <Input
                         size="small"
                         style={{ width: 300 }}
