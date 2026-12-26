@@ -2226,6 +2226,11 @@ class AssetReviewRepo:
         ts = now_ts()
         with self._db.transaction() as conn:
             # Exhausted leases are terminal; non-exhausted expired leases can be reclaimed.
+            expired = conn.execute(
+                "SELECT run_id, node_execution_id, attempts FROM asset_review_workflow_nodes "
+                "WHERE status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts",
+                (ts,),
+            ).fetchall()
             conn.execute(
                 "UPDATE asset_review_workflow_nodes SET status = 'failed', "
                 "lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, "
@@ -2234,6 +2239,16 @@ class AssetReviewRepo:
                 "WHERE status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts",
                 (ts, ts, ts),
             )
+            for expired_node in expired:
+                self._record_workflow_event(
+                    conn,
+                    run_id=str(expired_node["run_id"]),
+                    node_execution_id=str(expired_node["node_execution_id"]),
+                    event_type="node_lease_exhausted",
+                    payload={"attempts": int(expired_node["attempts"])},
+                    actor="system",
+                    created_at=ts,
+                )
             query = (
                 "SELECT n.* FROM asset_review_workflow_nodes n "
                 "JOIN asset_review_workflow_runs r ON r.run_id = n.run_id "
