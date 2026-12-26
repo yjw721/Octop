@@ -396,6 +396,22 @@ def test_mapping_rows_use_mapping_id_as_identity_not_target_field_code() -> None
     assert mapping["payload"]["目标标准字段编码（Field Code）"] == "FIELD_A"
 
 
+def test_parser_rejects_mapping_sheet_without_mapping_identity_column() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    dictionary.append(["标准字段编码（Field Code）", "字段中文名称"])
+    dictionary.append(["FIELD_A", "评估基准日"])
+    mappings = workbook.create_sheet("03_字段映射")
+    mappings.append(["目标标准字段编码（Field Code）", "源字段名称"])
+    mappings.append(["FIELD_A", "基准日"])
+    output = BytesIO()
+    workbook.save(output)
+
+    with pytest.raises(ValueError, match="缺少配置的记录身份列"):
+        parse_standard_workbook(output.getvalue(), "institution.xlsx")
+
+
 def test_parser_rejects_duplicate_headers_case_insensitively() -> None:
     workbook = Workbook()
     dictionary = workbook.active
