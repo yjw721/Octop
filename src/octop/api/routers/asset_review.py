@@ -145,6 +145,11 @@ class ReportSubmit(BaseModel):
     comment: str = Field(default="", max_length=4000)
 
 
+class ReportReviewerReassignment(BaseModel):
+    reviewer_user_id: int = Field(gt=0)
+    comment: str = Field(min_length=1, max_length=4000)
+
+
 class ReportReview(BaseModel):
     decision: str = Field(pattern="^(approve|request_changes)$")
     comment: str = Field(default="", max_length=4000)
@@ -1683,6 +1688,34 @@ async def submit_report_for_review(
     if submitted is None:
         raise HTTPException(status_code=404, detail="report not found")
     return {"report": submitted, "events": repo.list_report_workflow_events(report_id)}
+
+
+@router.post("/reports/{report_id}/reassign-reviewer")
+async def reassign_report_independent_reviewer(
+    report_id: str,
+    body: ReportReviewerReassignment,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    project = repo.get_project(str(report["project_id"]))
+    if project is None or int(project["owner_user_id"]) != user.id:
+        raise HTTPException(status_code=404, detail="report not found")
+    try:
+        reassigned = repo.reassign_report_reviewer(
+            report_id=report_id,
+            reviewer_user_id=body.reviewer_user_id,
+            reassigned_by=user.id,
+            comment=body.comment,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if reassigned is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    return {"report": reassigned, "events": repo.list_report_workflow_events(report_id)}
 
 
 @router.post("/reports/{report_id}/review")
