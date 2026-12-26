@@ -116,6 +116,7 @@ def test_offline_compose_overlays_resolve_when_compose_is_available(tmp_path: Pa
     [
         "backup_asset_review_postgres.sh",
         "restore_asset_review_postgres.sh",
+        "backup_asset_review_bundle.sh",
     ],
 )
 def test_postgres_maintenance_scripts_have_valid_bash_syntax(script_name: str) -> None:
@@ -172,3 +173,51 @@ def test_offline_export_includes_database_backup_and_restore_utilities() -> None
     script = (DOCKER_DIR / "export_asset_review_offline.sh").read_text(encoding="utf-8")
     assert 'backup_asset_review_postgres.sh "$PACKAGE_DIR/deploy/docker/backup_asset_review_postgres.sh"' in script
     assert 'restore_asset_review_postgres.sh "$PACKAGE_DIR/deploy/docker/restore_asset_review_postgres.sh"' in script
+
+
+
+def test_coordinated_backup_requires_stopped_writers_and_resolves_document_volume() -> None:
+    script = (DOCKER_DIR / "backup_asset_review_bundle.sh").read_text(encoding="utf-8")
+    assert "OCTOP_BACKUP_WRITER_SERVICES" in script
+    assert 'compose ps --services --filter status=running' in script
+    assert 'Refusing coordinated backup while writer' in script
+    assert 'compose config --format json' in script
+    assert 'OCTOP_DOCUMENTS_MOUNT_TARGET' in script
+    assert 'Expected exactly one document mount' in script
+    assert 'mount.get("type") != "volume"' in script
+    assert 'docker volume ls' in script
+    assert 'docker run --rm --network none' in script
+    assert 'tar -czf - -C /source .' in script
+
+
+def test_coordinated_backup_manifest_binds_database_and_documents_to_one_batch() -> None:
+    script = (DOCKER_DIR / "backup_asset_review_bundle.sh").read_text(encoding="utf-8")
+    for field in (
+        '"manifest_version": 1',
+        '"batch_id": batch_id',
+        '"database":',
+        '"documents":',
+        '"schema_current_version"',
+        '"schema_latest_version"',
+        '"application_image"',
+        '"postgres_image"',
+        '"sha256"',
+        '"size_bytes"',
+    ):
+        assert field in script
+    assert "database-migrate --json" in script
+    assert 'if status["dialect"] != "postgresql" or not status["up_to_date"]:' in script
+    assert 'ln "$MANIFEST_PATH" "$BATCH_DIR/manifest.json"' in script
+    assert 'ln "$STAGE_DIR/manifest.json.sha256" "$BATCH_DIR/manifest.json.sha256"' in script
+    assert script.index('ln "$MANIFEST_PATH" "$BATCH_DIR/manifest.json"') < script.index(
+        'ln "$STAGE_DIR/manifest.json.sha256" "$BATCH_DIR/manifest.json.sha256"'
+    )
+    assert 'Refusing to overwrite existing backup batch' in script
+
+
+def test_offline_export_includes_coordinated_backup_operator() -> None:
+    script = (DOCKER_DIR / "export_asset_review_offline.sh").read_text(encoding="utf-8")
+    assert (
+        'cp deploy/docker/backup_asset_review_bundle.sh '
+        '"$PACKAGE_DIR/deploy/docker/backup_asset_review_bundle.sh"'
+    ) in script
