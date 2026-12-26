@@ -29,6 +29,10 @@ from octop.infra.asset_review.workflow_context import workflow_audit_fields
 from octop.infra.asset_review.model_invocation_config import (
     load_model_invocation_settings,
 )
+from octop.infra.asset_review.model_pricing import estimate_model_cost
+from octop.infra.asset_review.model_pricing_config import load_model_pricing_registry
+from octop.infra.asset_review.model_pricing import estimate_model_cost
+from octop.infra.asset_review.model_pricing_config import load_model_pricing_registry
 from octop.infra.asset_review.model_provider_registry import (
     ModelProviderRegistry,
 )
@@ -204,6 +208,62 @@ class ReportIssueUpdate(BaseModel):
     decision: str = Field(pattern="^(respond|resolve)$")
     response_text: str = Field(default="", max_length=10000)
     comment: str = Field(default="", max_length=4000)
+
+
+def _model_cost_audit_fields(
+    model_ref: str,
+    invocation_result: Any,
+    *,
+    invoked_at: int,
+) -> dict[str, Any]:
+    """Return a non-blocking, immutable pricing snapshot for an invocation."""
+    fields: dict[str, Any] = {
+        "cached_input_tokens": getattr(invocation_result, "cached_input_tokens", None),
+        "pricing_status": "not_estimated",
+    }
+    try:
+        registry = load_model_pricing_registry()
+        if registry is None:
+            return fields
+        pricing = registry.resolve(model_ref, at=invoked_at)
+        estimate = estimate_model_cost(
+            pricing,
+            input_tokens=getattr(invocation_result, "input_tokens", None),
+            output_tokens=getattr(invocation_result, "output_tokens", None),
+            cached_input_tokens=getattr(invocation_result, "cached_input_tokens", None),
+        )
+        fields.update({
+            "pricing_version": pricing.pricing_version,
+            "pricing_currency": pricing.currency,
+            "pricing_effective_at": invoked_at,
+            "pricing_snapshot": {
+                "model_ref": pricing.model_ref,
+                "pricing_version": pricing.pricing_version,
+                "currency": pricing.currency,
+                "input_per_million": str(pricing.input_per_million),
+                "output_per_million": str(pricing.output_per_million),
+                "cached_input_per_million": (
+                    str(pricing.cached_input_per_million)
+                    if pricing.cached_input_per_million is not None else None
+                ),
+                "effective_from": pricing.effective_from,
+                "effective_until": pricing.effective_until,
+            },
+            "pricing_status": "estimated" if estimate.usage_complete else "usage_incomplete",
+            "input_cost": format(estimate.input_cost, "f") if estimate.input_cost is not None else None,
+            "output_cost": format(estimate.output_cost, "f") if estimate.output_cost is not None else None,
+            "cached_input_cost": (
+                format(estimate.cached_input_cost, "f")
+                if estimate.cached_input_cost is not None else None
+            ),
+            "total_cost": format(estimate.total_cost, "f") if estimate.total_cost is not None else None,
+        })
+    except LookupError:
+        fields["pricing_status"] = "pricing_unavailable"
+    except (OSError, ValueError, TypeError):
+        # Pricing configuration must never prevent report generation or audit.
+        fields["pricing_status"] = "pricing_unavailable"
+    return fields
 
 
 def _repo(server: OctopServer) -> AssetReviewRepo:
@@ -1936,6 +1996,7 @@ async def generate_report_section(
     except ValueError as exc:
         raise HTTPException(status_code=503, detail="model invocation configuration is invalid") from exc
     invocation_started = asyncio.get_running_loop().time()
+    pricing_timestamp = int(time.time())
     invocation_status = "succeeded"
     invocation_error = ""
     response = None
@@ -2057,6 +2118,9 @@ async def generate_report_section(
             input_tokens=int(input_tokens) if input_tokens is not None else None,
             output_tokens=int(output_tokens) if output_tokens is not None else None,
             total_tokens=int(total_tokens) if total_tokens is not None else None,
+            **_model_cost_audit_fields(
+                model_ref, invocation_result, invoked_at=pricing_timestamp
+            ),
         )
     except Exception as audit_exc:
         raise HTTPException(status_code=503, detail="model invocation audit could not be persisted") from audit_exc
