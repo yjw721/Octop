@@ -2776,6 +2776,34 @@ class AssetReviewRepo:
             )
         return self.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id) or {}
 
+    def disable_billing_mapping_profile(
+        self, *, project_id: str, mapping_id: str, actor_user_id: int
+    ) -> dict[str, Any]:
+        now = now_ts()
+        with self._db.transaction() as conn:
+            mapping_sql = (
+                "SELECT enabled FROM asset_review_billing_mapping_profiles "
+                "WHERE project_id = ? AND mapping_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                mapping_sql += " FOR UPDATE"
+            profile = conn.execute(mapping_sql, (project_id, mapping_id)).fetchone()
+            if profile is None:
+                raise LookupError("billing mapping profile not found")
+            if bool(profile["enabled"]):
+                conn.execute(
+                    "UPDATE asset_review_billing_mapping_profiles SET enabled = ?, updated_at = ? "
+                    "WHERE project_id = ? AND mapping_id = ?",
+                    (False, now, project_id, mapping_id),
+                )
+                conn.execute(
+                    "INSERT INTO asset_review_billing_mapping_events "
+                    "(event_id, project_id, mapping_id, event_type, from_enabled, "
+                    "to_enabled, actor_user_id, created_at) VALUES (?, ?, ?, 'disabled', ?, ?, ?, ?)",
+                    (new_ulid(), project_id, mapping_id, True, False, actor_user_id, now),
+                )
+        return self.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id) or {}
+
     def create_billing_import(
         self, *, project_id: str, mapping_id: str, imported_by: int,
         source_filename: str, source_sha256: str, records: list[dict[str, Any]],
