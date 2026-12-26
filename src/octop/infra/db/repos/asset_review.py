@@ -6692,12 +6692,13 @@ class AssetReviewRepo:
             raise ValueError("error_category must be non-empty when supplied")
         metrics_json = json.dumps(dict(metrics), ensure_ascii=False, sort_keys=True, default=str)
         stopped_at = recorded_at if status in {"stopped", "failed"} else None
+        metrics_placeholder = "CAST(? AS JSONB)" if self._db.dialect == "postgresql" else "?"
         with self._db.transaction() as conn:
             conn.execute(
                 "INSERT INTO asset_review_billing_notification_workers "
                 "(worker_id, status, host_name, process_id, started_at, heartbeat_at, "
                 "stopped_at, metrics_json, error_category, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                f"VALUES (?, ?, ?, ?, ?, ?, ?, {metrics_placeholder}, ?, ?) "
                 "ON CONFLICT(worker_id) DO UPDATE SET "
                 "started_at = CASE WHEN excluded.status = 'running' "
                 "AND asset_review_billing_notification_workers.status IN ('stopped', 'failed') "
