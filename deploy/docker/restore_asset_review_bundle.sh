@@ -261,11 +261,12 @@ tar -tzf "$SAFETY_DIR/documents.tar.gz" >/dev/null
 chmod 600 "$SAFETY_DIR/documents.tar.gz"
 compose run --rm --no-deps --entrypoint octop octop database-migrate --json > "$WORK_DIR/pre-restore-schema-status.json"
 RESTORE_STAGE=seal_pre_restore_safety_bundle
-python3 "$REPO_ROOT/deploy/docker/restore_asset_review_bundle.py" seal-snapshot \
+SAFETY_SEAL_RESULT="$(python3 "$REPO_ROOT/deploy/docker/restore_asset_review_bundle.py" seal-snapshot \
     --batch-dir "$SAFETY_DIR" \
     --schema-status-file "$WORK_DIR/pre-restore-schema-status.json" \
     --documents-volume-alias "$DOCUMENTS_ALIAS" \
-    --documents-mount-target "$DOCUMENTS_TARGET"
+    --documents-mount-target "$DOCUMENTS_TARGET")"
+SAFETY_MANIFEST_SHA256="$(printf '%s' "$SAFETY_SEAL_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["manifest_sha256"])')"
 python3 "$REPO_ROOT/deploy/docker/restore_asset_review_bundle.py" verify \
     --batch-dir "$SAFETY_DIR" \
     --expected-batch-id "$(basename "$SAFETY_DIR")" \
