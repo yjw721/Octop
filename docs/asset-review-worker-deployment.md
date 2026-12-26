@@ -1030,3 +1030,57 @@ The token is internal and is intentionally omitted from the admin health API.
 This is a database-backed ownership fence, not a distributed lease for all
 worker operations; notification delivery still relies on its separate
 per-notification outbox lease and provider idempotency contract.
+
+
+### Dedicated foreground process
+
+OCTOP provides a dedicated CLI entry point for notification delivery:
+
+```bash
+octop asset-review-notification-worker --worker-id ${OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID}
+```
+
+The command boots the normal OCTOP control-plane runtime so configured
+extension startup hooks can register notification providers, but it does not
+start the HTTP listener. It enables
+`OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED=1` for this process and
+forces `OCTOP_ASSET_REVIEW_WORKER_ENABLED=0` so the dedicated notification
+replica does not also claim report-generation workflow nodes. Both environment
+values are restored when the command exits. The command waits in the foreground
+for SIGINT/SIGTERM and invokes the normal server shutdown sequence, which stops
+the worker before closing the shared database.
+
+Use a stable, unique `OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID` for each
+replica (or pass `--worker-id`). Do not reuse one logical ID across concurrently
+running replicas: the database-backed instance fencing intentionally rejects
+a second active process with the same ID. Distinct IDs let the database
+outbox's notification lease and provider idempotency contract coordinate
+parallel replicas. Configure database connectivity, provider credentials,
+channel policies and retry settings through the same OCTOP environment/config
+mechanisms used by the web service. Provider credentials must be supplied via
+secret-backed deployment configuration, not persisted in notification rows.
+
+Example container command (adapt the image, service name and secret injection
+to the deployment environment):
+
+```yaml
+services:
+  asset-review-notification-worker:
+    image: ${OCTOP_IMAGE}
+    command:
+      - octop
+      - asset-review-notification-worker
+      - --worker-id
+      - ${OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID}
+    environment:
+      OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID: ${OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID}
+      OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_STALE_AFTER_SECONDS: ${OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_STALE_AFTER_SECONDS}
+      OCTOP_ASSET_REVIEW_NOTIFICATION_CHANNEL_POLICIES_JSON: ${OCTOP_ASSET_REVIEW_NOTIFICATION_CHANNEL_POLICIES_JSON}
+    restart: unless-stopped
+```
+
+The standalone command still initializes the OCTOP runtime and its configured
+extensions; it is not a minimal database-only process. A future deployment
+optimization may extract provider registration and the worker's database
+composition into a lighter runtime once extension dependencies are separated
+from the web application lifecycle.
