@@ -1020,4 +1020,39 @@ def test_billing_review_task_queue_is_idempotent_assignable_and_auditable(tmp_pa
                 "UPDATE asset_review_billing_review_task_events SET comment = 'tampered' "
                 "WHERE task_id = ?", (task["task_id"],),
             )
+    evidence_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    evidence_bytes = b"review evidence"
+    evidence = repo.create_billing_review_task_evidence(
+        project_id=project_id,
+        task_id=task["task_id"],
+        evidence_id=evidence_id,
+        uploaded_by=owner_id,
+        filename="provider-invoice.pdf",
+        media_type="application/pdf",
+        byte_size=len(evidence_bytes),
+        sha256=hashlib.sha256(evidence_bytes).hexdigest(),
+        storage_key=f"{evidence_id}/source.bin",
+        description="供应商账单原件",
+    )
+    assert evidence["sha256"] == hashlib.sha256(evidence_bytes).hexdigest()
+    listed_evidence = repo.list_billing_review_task_evidence(
+        project_id=project_id, task_id=task["task_id"],
+    )
+    assert listed_evidence["total"] == 1
+    assert listed_evidence["items"][0]["filename"] == "provider-invoice.pdf"
+    assert repo.get_billing_review_task_evidence(
+        project_id=project_id, task_id=task["task_id"], evidence_id=evidence_id,
+    )["storage_key"] == f"{evidence_id}/source.bin"
+    with pool.connect() as conn:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            conn.execute(
+                "UPDATE asset_review_billing_review_task_evidence "
+                "SET description = 'tampered' WHERE evidence_id = ?",
+                (evidence_id,),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            conn.execute(
+                "DELETE FROM asset_review_billing_review_task_evidence WHERE evidence_id = ?",
+                (evidence_id,),
+            )
     pool.close()
