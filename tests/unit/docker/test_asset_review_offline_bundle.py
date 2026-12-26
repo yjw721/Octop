@@ -70,7 +70,7 @@ def test_offline_compose_overlays_resolve_when_compose_is_available(tmp_path: Pa
 
     env_file = tmp_path / ".env"
     env_file.write_text(
-        "\\n".join(
+        "\n".join(
             (
                 "OCTOP_IMAGE_REF=octop:test",
                 "OCTOP_POSTGRES_IMAGE_REF=pgvector/pgvector:pg16",
