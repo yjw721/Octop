@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import subprocess
 import sys
@@ -49,7 +50,7 @@ def _make_bundle(
             else:
                 data = payload or b""
                 info.size = len(data)
-                archive.addfile(info, __import__("io").BytesIO(data))
+                archive.addfile(info, io.BytesIO(data))
 
     manifest = {
         "manifest_version": 1,
@@ -145,7 +146,6 @@ def test_bundle_verifier_rejects_unsafe_tar_members(
     assert not (tmp_path / "outside.txt").exists()
 
 
-
 def test_bundle_verifier_has_bounded_extraction_and_no_follow_file_creation() -> None:
     source = HELPER.read_text(encoding="utf-8")
     assert "OCTOP_RESTORE_MAX_DOCUMENT_FILES" in source
@@ -167,7 +167,7 @@ def test_sealed_pre_restore_snapshot_is_a_reusable_verified_bundle(tmp_path: Pat
         info = tarfile.TarInfo("./report.docx")
         payload = b"pre-restore document"
         info.size = len(payload)
-        archive.addfile(info, __import__("io").BytesIO(payload))
+        archive.addfile(info, io.BytesIO(payload))
     status = tmp_path / "schema-status.json"
     status.write_text(
         json.dumps(
