@@ -7,6 +7,7 @@ import hashlib
 import ipaddress
 import json
 import mimetypes
+import time
 import zipfile
 from io import BytesIO
 from pathlib import Path
@@ -29,8 +30,6 @@ from octop.infra.asset_review.workflow_context import workflow_audit_fields
 from octop.infra.asset_review.model_invocation_config import (
     load_model_invocation_settings,
 )
-from octop.infra.asset_review.model_pricing import estimate_model_cost
-from octop.infra.asset_review.model_pricing_config import load_model_pricing_registry
 from octop.infra.asset_review.model_pricing import estimate_model_cost
 from octop.infra.asset_review.model_pricing_config import load_model_pricing_registry
 from octop.infra.asset_review.model_provider_registry import (
@@ -217,8 +216,21 @@ def _model_cost_audit_fields(
     invoked_at: int,
 ) -> dict[str, Any]:
     """Return a non-blocking, immutable pricing snapshot for an invocation."""
+    input_tokens = getattr(invocation_result, "input_tokens", None)
+    output_tokens = getattr(invocation_result, "output_tokens", None)
+    cached_tokens = getattr(invocation_result, "cached_input_tokens", None)
+    cached_valid = (
+        cached_tokens is None
+        or (
+            isinstance(cached_tokens, int)
+            and not isinstance(cached_tokens, bool)
+            and input_tokens is not None
+            and isinstance(input_tokens, int)
+            and 0 <= cached_tokens <= input_tokens
+        )
+    )
     fields: dict[str, Any] = {
-        "cached_input_tokens": getattr(invocation_result, "cached_input_tokens", None),
+        "cached_input_tokens": cached_tokens if cached_valid else None,
         "pricing_status": "not_estimated",
     }
     try:
@@ -226,29 +238,35 @@ def _model_cost_audit_fields(
         if registry is None:
             return fields
         pricing = registry.resolve(model_ref, at=invoked_at)
-        estimate = estimate_model_cost(
-            pricing,
-            input_tokens=getattr(invocation_result, "input_tokens", None),
-            output_tokens=getattr(invocation_result, "output_tokens", None),
-            cached_input_tokens=getattr(invocation_result, "cached_input_tokens", None),
-        )
+        snapshot = {
+            "model_ref": pricing.model_ref,
+            "pricing_version": pricing.pricing_version,
+            "currency": pricing.currency,
+            "input_per_million": str(pricing.input_per_million),
+            "output_per_million": str(pricing.output_per_million),
+            "cached_input_per_million": (
+                str(pricing.cached_input_per_million)
+                if pricing.cached_input_per_million is not None else None
+            ),
+            "effective_from": pricing.effective_from,
+            "effective_until": pricing.effective_until,
+        }
         fields.update({
             "pricing_version": pricing.pricing_version,
             "pricing_currency": pricing.currency,
             "pricing_effective_at": invoked_at,
-            "pricing_snapshot": {
-                "model_ref": pricing.model_ref,
-                "pricing_version": pricing.pricing_version,
-                "currency": pricing.currency,
-                "input_per_million": str(pricing.input_per_million),
-                "output_per_million": str(pricing.output_per_million),
-                "cached_input_per_million": (
-                    str(pricing.cached_input_per_million)
-                    if pricing.cached_input_per_million is not None else None
-                ),
-                "effective_from": pricing.effective_from,
-                "effective_until": pricing.effective_until,
-            },
+            "pricing_snapshot": snapshot,
+        })
+        if not cached_valid:
+            fields["pricing_status"] = "usage_incomplete"
+            return fields
+        estimate = estimate_model_cost(
+            pricing,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_input_tokens=cached_tokens,
+        )
+        fields.update({
             "pricing_status": "estimated" if estimate.usage_complete else "usage_incomplete",
             "input_cost": format(estimate.input_cost, "f") if estimate.input_cost is not None else None,
             "output_cost": format(estimate.output_cost, "f") if estimate.output_cost is not None else None,
