@@ -202,3 +202,23 @@ vendor error codes into stable categories without persisting credentials,
 request bodies or sensitive provider responses. Regression tests cover timeout
 classification and rejection of unsupported categories; tests have not yet
 been executed for this increment.
+
+
+## Worker cancellation and task cleanup
+
+When a worker execution is cancelled by server shutdown or loses its lease,
+the worker now cancels both the handler task and its lease-heartbeat task, then
+awaits both task outcomes with exception collection. This ensures asynchronous
+handler cleanup blocks (for example, closing provider streams or releasing
+client resources) are given an opportunity to finish before the worker returns
+or propagates cancellation. Cleanup exceptions are retrieved rather than left
+as unobserved background-task failures.
+
+Cancellation of the worker coroutine does not mark the durable node as
+succeeded or failed. The persisted lease/state protocol remains authoritative:
+a later lease-expiry recovery determines whether the abandoned execution can
+be retried, and business handlers must retain idempotent side-effect boundaries.
+A regression test models a handler with asynchronous cancellation cleanup and
+asserts that cleanup has completed before worker cancellation is propagated.
+The test has been committed but has not yet been executed in this development
+session.
