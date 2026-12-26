@@ -500,6 +500,45 @@ async def list_project_member_events(
     return {"items": repo.list_project_member_events(project_id)}
 
 
+@router.get("/projects/{project_id}/user-directory")
+async def search_project_user_directory(
+    project_id: str,
+    q: str = "",
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Search active OCTOP accounts for project membership assignment."""
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    query = q.strip().casefold()
+    if len(query) < 2:
+        return {"items": []}
+    existing_ids = {
+        int(item["user_id"]) for item in repo.list_project_members(project_id)
+    }
+    rows = server.user_manager.list_all(include_disabled=False)
+    matches = []
+    for row in rows:
+        if int(row.id) in existing_ids:
+            continue
+        username = str(row.username or "")
+        display_name = str(row.display_name or "")
+        email = str(getattr(row, "email", None) or "")
+        if query not in username.casefold() and query not in display_name.casefold() and query not in email.casefold():
+            continue
+        matches.append(
+            {
+                "user_id": int(row.id),
+                "username": username,
+                "display_name": display_name or None,
+                "email": email or None,
+            }
+        )
+        if len(matches) >= 20:
+            break
+    return {"items": matches}
+
+
 @router.post("/projects/{project_id}/members", status_code=201)
 async def add_project_member(
     project_id: str,
