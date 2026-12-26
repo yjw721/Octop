@@ -2628,7 +2628,15 @@ class AssetReviewRepo:
             node = nodes[0]
             if str(node["status"]) != "failed":
                 raise ValueError("the workflow node is not in a retryable failed state")
-            conn.execute(
+            run_update = conn.execute(
+                "UPDATE asset_review_workflow_runs SET status = 'queued', "
+                "started_at = NULL, finished_at = NULL, updated_at = ? "
+                "WHERE run_id = ? AND status = 'failed'",
+                (ts, run_id),
+            )
+            if run_update.rowcount != 1:
+                raise ValueError("workflow run was concurrently modified; refresh before retrying")
+            node_update = conn.execute(
                 "UPDATE asset_review_workflow_nodes SET status = 'pending', attempts = 0, "
                 "available_at = ?, started_at = NULL, finished_at = NULL, "
                 "error_text = '', output_json = '{}', lease_owner = NULL, "
@@ -2636,12 +2644,8 @@ class AssetReviewRepo:
                 "updated_at = ? WHERE node_execution_id = ? AND status = 'failed'",
                 (ts, ts, str(node["node_execution_id"])),
             )
-            conn.execute(
-                "UPDATE asset_review_workflow_runs SET status = 'queued', "
-                "started_at = NULL, finished_at = NULL, updated_at = ? "
-                "WHERE run_id = ? AND status = 'failed'",
-                (ts, run_id),
-            )
+            if node_update.rowcount != 1:
+                raise ValueError("workflow node was concurrently modified; retry was rolled back")
             self._record_workflow_event(
                 conn, run_id=run_id,
                 node_execution_id=str(node["node_execution_id"]),
