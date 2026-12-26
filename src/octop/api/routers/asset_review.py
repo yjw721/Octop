@@ -1316,11 +1316,29 @@ async def list_workflow_recovery_approvals(
     run = repo.get_workflow_run(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="workflow run not found")
+    can_request = user.is_admin or int(run["created_by"]) == user.id
+    can_decide_for_project = user.is_admin
     if run.get("project_id"):
-        _project_or_404(repo, str(run["project_id"]), user)
+        project = _project_or_404(repo, str(run["project_id"]), user)
+        member = repo.get_project_member(str(run["project_id"]), user.id)
+        is_owner = user.id == int(project["owner_user_id"])
+        can_request = can_request or is_owner
+        can_decide_for_project = (
+            user.is_admin
+            or is_owner
+            or (
+                member is not None
+                and member["role"] in {"professional_reviewer", "independent_reviewer"}
+            )
+        )
     elif not user.is_admin and int(run["created_by"]) != user.id:
         raise HTTPException(status_code=404, detail="workflow run not found")
-    return {"items": repo.list_workflow_recovery_approvals(run_id=run_id)}
+    items = repo.list_workflow_recovery_approvals(run_id=run_id)
+    for item in items:
+        item["can_decide"] = (
+            can_decide_for_project and int(item["requested_by"]) != user.id
+        )
+    return {"items": items, "can_request": can_request}
 
 
 @router.post("/recovery-approvals/{approval_id}/decision")
