@@ -323,6 +323,9 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
           const detail = reportDetails[row.report_id];
           if (!detail) return <Typography.Text type="secondary">正在加载章节信息…</Typography.Text>;
           const canEditReport = ["drafting", "rectification"].includes(detail.workflow_status);
+          const canPrepareReport = canEditReport && ["project_owner", "preparer"].includes(memberRole ?? "");
+          const canReviewChapter = canEditReport && ["project_owner", "professional_reviewer"].includes(memberRole ?? "");
+          const canCreateIssues = ["professional_reviewer", "independent_reviewer"].includes(memberRole ?? "");
           const canManageReviewAssignment = memberRole === "project_owner";
           const reviewerOptions = projectMembers
             .filter((member) => member.role === "independent_reviewer" && !member.disabled)
@@ -360,7 +363,7 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                   <Typography.Text type="secondary">整改事项：{issues.length}</Typography.Text>
                 </Space>
                 <Space wrap style={{ marginBottom: 10 }}>
-                  {detail.workflow_status !== "finalized" ? (
+                  {detail.workflow_status !== "finalized" && canCreateIssues ? (
                     <Button size="small" onClick={() => setIssueModalReport(row)}>
                       登记审核问题
                     </Button>
@@ -660,20 +663,20 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                                 }))}
                                 maxLength={4000}
                               />
-                              <Button size="small" disabled={!canEditReport} onClick={() => openEditor(draft)}>人工修改</Button>
+                              <Button size="small" disabled={!canPrepareReport} onClick={() => openEditor(draft)}>人工修改</Button>
                               <Popconfirm
                                 title="确认接受本章节？"
                                 description="接受后将记录审核事件，原始草稿仍保留。"
                                 onConfirm={() => void reviewDraft(draft, "accepted")}
                               >
-                                <Button size="small" type="primary" disabled={!canEditReport} loading={reviewingDraft === draft.draft_id}>审核通过</Button>
+                                <Button size="small" type="primary" disabled={!canReviewChapter} loading={reviewingDraft === draft.draft_id}>审核通过</Button>
                               </Popconfirm>
                               <Popconfirm
                                 title="确认退回本章节？"
                                 description="退回后可通过人工修改生成新版本。"
                                 onConfirm={() => void reviewDraft(draft, "rejected")}
                               >
-                                <Button size="small" danger disabled={!canEditReport} loading={reviewingDraft === draft.draft_id}>退回修改</Button>
+                                <Button size="small" danger disabled={!canReviewChapter} loading={reviewingDraft === draft.draft_id}>退回修改</Button>
                               </Popconfirm>
                             </>
                           ) : (
