@@ -1042,13 +1042,12 @@ octop asset-review-notification-worker --worker-id ${OCTOP_ASSET_REVIEW_NOTIFICA
 
 The command boots the normal OCTOP control-plane runtime so configured
 extension startup hooks can register notification providers, but it does not
-start the HTTP listener. It enables
-`OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED=1` for this process and
-forces `OCTOP_ASSET_REVIEW_WORKER_ENABLED=0` so the dedicated notification
-replica does not also claim report-generation workflow nodes. Both environment
-values are restored when the command exits. The command waits in the foreground
-for SIGINT/SIGTERM and invokes the normal server shutdown sequence, which stops
-the worker before closing the shared database.
+start the HTTP listener. It uses explicit server-start role overrides to enable
+the notification worker and disable the report-generation workflow worker, so
+these choices take precedence over values loaded from the persisted OCTOP env
+file without mutating the process environment. The command waits in the
+foreground for SIGINT/SIGTERM and invokes the normal server shutdown sequence,
+which stops the worker before closing the shared database.
 
 Use a stable, unique `OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID` for each
 replica (or pass `--worker-id`). Do not reuse one logical ID across concurrently
