@@ -42,6 +42,7 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
   const [savingIssue, setSavingIssue] = useState<string>();
   const [chapterDrafts, setChapterDrafts] = useState<Record<string, AssetReviewChapterDraft[]>>({});
   const [generatingChapter, setGeneratingChapter] = useState<string>();
+  const [queueingChapter, setQueueingChapter] = useState<string>();
   const [editingDraft, setEditingDraft] = useState<AssetReviewChapterDraft>();
   const [editContent, setEditContent] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
@@ -132,6 +133,29 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
       message.error(error instanceof Error ? error.message : "AI章节生成失败");
     } finally {
       setGeneratingChapter(undefined);
+    }
+  };
+
+  const enqueueChapter = async (report: AssetReviewReport, section: AssetReviewReportSection) => {
+    const key = chapterKey(report.report_id, section.section_code);
+    setQueueingChapter(key);
+    try {
+      const idempotencyKey = globalThis.crypto?.randomUUID?.()
+        ?? `chapter-${report.report_id}-${section.section_code}-${Date.now()}`;
+      const result = await assetReviewApi.enqueueChapterGeneration(
+        report.report_id,
+        section.section_code,
+        idempotencyKey,
+      );
+      message.success(
+        result.queued
+          ? `章节“${section.section_name}”已加入后台任务队列`
+          : `已存在对应任务，当前状态：${result.run.status}`,
+      );
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "提交后台章节生成任务失败");
+    } finally {
+      setQueueingChapter(undefined);
     }
   };
 
@@ -642,15 +666,25 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                     size="small"
                     title={`${section.ordinal}. ${section.section_name}`}
                     extra={
-                      <Button
-                        size="small"
-                        type="primary"
-                        loading={generatingChapter === key}
-                        disabled={!canPrepareReport}
-                        onClick={() => void generateChapter(row, section)}
-                      >
-                        AI生成章节
-                      </Button>
+                      <Space wrap>
+                        <Button
+                          size="small"
+                          loading={queueingChapter === key}
+                          disabled={!canPrepareReport}
+                          onClick={() => void enqueueChapter(row, section)}
+                        >
+                          后台生成
+                        </Button>
+                        <Button
+                          size="small"
+                          type="primary"
+                          loading={generatingChapter === key}
+                          disabled={!canPrepareReport}
+                          onClick={() => void generateChapter(row, section)}
+                        >
+                          即时生成
+                        </Button>
+                      </Space>
                     }
                   >
                     <Typography.Text type="secondary">
