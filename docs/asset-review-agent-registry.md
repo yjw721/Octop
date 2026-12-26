@@ -85,3 +85,16 @@ The service intentionally does not install default business handlers. The applic
 ### Empty-registry startup guard
 
 `WorkflowWorkerService.start()` now refuses to start when its handler mapping is empty. The check is performed at start time (rather than construction time), so an `AgentRegistry` may be populated after service construction and before startup. This prevents an incompletely composed worker from claiming durable nodes and marking them failed solely because no handler was registered. The guard does not replace application-level handler/version validation.
+
+
+## OctopServer worker ownership hook
+
+`OctopServer.start_asset_review_worker(...)` now provides the application lifecycle ownership boundary for the durable Asset Review worker:
+
+- It requires initialized shared database services and constructs the repository from the active database pool.
+- It accepts only a server-composed handler mapping/registry; the worker service still rejects an empty registry.
+- It is idempotent while the attached worker is running.
+- Runtime teardown stops the attached worker before closing the shared database.
+- Worker identity and lease/poll settings can be supplied explicitly or configured with `OCTOP_ASSET_REVIEW_WORKER_ID`, `OCTOP_ASSET_REVIEW_WORKER_LEASE_SECONDS`, and `OCTOP_ASSET_REVIEW_WORKER_POLL_SECONDS`. Values are range-validated.
+
+This hook deliberately does not auto-start a worker or register a placeholder handler. The production chapter-generation handler and its permission/model revalidation contract must be composed before the application calls this hook. Until that handler is implemented, the existing synchronous chapter-generation API remains the active path; durable async chapter generation is not yet available.
