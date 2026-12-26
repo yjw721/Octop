@@ -53,4 +53,9 @@ COMMANDS: dict[str, tuple[str, str, str]] = {
         "migrate",
         "Migrate an OpenClaw or Hermes Agent setup into an expert.",
     ),
+    "database-migrate": (
+        ".commands.database_migrate",
+        "database_migrate",
+        "Inspect or apply database schema migrations.",
+    ),
 }
