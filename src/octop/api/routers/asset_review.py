@@ -126,6 +126,24 @@ class BillingImportBatchWrite(BaseModel):
 
 class BillingReviewTaskGenerate(BaseModel):
     import_id: str | None = Field(default=None, min_length=1, max_length=64)
+    task_type: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class BillingSlaPolicyWrite(BaseModel):
+    task_type: str = Field(min_length=1, max_length=128)
+    duration_seconds: int = Field(gt=0)
+    enabled: bool = True
+    policy_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class BillingTaskExtensionRequestWrite(BaseModel):
+    requested_due_at: int = Field(gt=0)
+    rationale: str = Field(min_length=1, max_length=4000)
+
+
+class BillingTaskExtensionDecisionWrite(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    comment: str = Field(default="", max_length=4000)
 
 
 class BillingReviewTaskBulkAssign(BaseModel):
@@ -2420,6 +2438,7 @@ async def generate_project_billing_review_tasks(
     try:
         return repo.generate_billing_review_tasks(
             project_id=project_id, actor_user_id=user.id, import_id=body.import_id,
+            task_type=body.task_type,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -2447,6 +2466,164 @@ async def list_project_billing_review_tasks(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+
+@router.get("/projects/{project_id}/billing-sla-policies")
+async def list_project_billing_sla_policies(
+    project_id: str,
+    enabled: bool | None = None,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {"items": repo.list_billing_sla_policies(project_id=project_id, enabled=enabled)}
+
+
+@router.post("/projects/{project_id}/billing-sla-policies", status_code=201)
+async def save_project_billing_sla_policy(
+    project_id: str,
+    body: BillingSlaPolicyWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        return repo.save_billing_sla_policy(
+            project_id=project_id, actor_user_id=user.id, task_type=body.task_type,
+            duration_seconds=body.duration_seconds, enabled=body.enabled, policy_id=body.policy_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-sla-policies/{policy_id}/revisions")
+async def list_project_billing_sla_policy_revisions(
+    project_id: str,
+    policy_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if not any(item["policy_id"] == policy_id for item in repo.list_billing_sla_policies(project_id=project_id)):
+        raise HTTPException(status_code=404, detail="billing SLA policy not found")
+    return repo.list_billing_sla_policy_revisions(
+        project_id=project_id, policy_id=policy_id, limit=limit, offset=offset,
+    )
+
+
+@router.get("/projects/{project_id}/billing-review-tasks/overdue")
+async def list_project_overdue_billing_review_tasks(
+    project_id: str,
+    assigned_to: int | None = Query(default=None, ge=1),
+    as_of: int | None = Query(default=None, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    try:
+        return repo.list_overdue_billing_review_tasks(
+            project_id=project_id, assigned_to=assigned_to, as_of=as_of,
+            limit=limit, offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/billing-review-tasks/{task_id}/extension-requests", status_code=201)
+async def create_project_billing_task_extension_request(
+    project_id: str,
+    task_id: str,
+    body: BillingTaskExtensionRequestWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    task = repo.get_billing_review_task(project_id=project_id, task_id=task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="billing review task not found")
+    role = repo.get_project_member_role(project_id, user.id)
+    if not user.is_admin and role != "project_owner" and task.get("assigned_to") != user.id:
+        raise HTTPException(status_code=403, detail="only the task assignee or project owner can request an extension")
+    try:
+        return repo.create_billing_task_extension_request(
+            project_id=project_id, task_id=task_id, requested_by=user.id,
+            requested_due_at=body.requested_due_at, rationale=body.rationale,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-task-extension-requests")
+async def list_project_billing_task_extension_requests(
+    project_id: str,
+    task_id: str | None = None,
+    status: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    try:
+        return repo.list_billing_task_extension_requests(
+            project_id=project_id, task_id=task_id, status=status,
+            limit=limit, offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/billing-task-extension-requests/{request_id}/decision")
+async def decide_project_billing_task_extension_request(
+    project_id: str,
+    request_id: str,
+    body: BillingTaskExtensionDecisionWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        return repo.decide_billing_task_extension_request(
+            project_id=project_id, request_id=request_id, decided_by=user.id,
+            decision=body.decision, comment=body.comment,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-review-tasks/{task_id}/extension-events")
+async def list_project_billing_task_extension_events(
+    project_id: str,
+    task_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if repo.get_billing_review_task(project_id=project_id, task_id=task_id) is None:
+        raise HTTPException(status_code=404, detail="billing review task not found")
+    return repo.list_billing_task_extension_events(
+        project_id=project_id, task_id=task_id, limit=limit, offset=offset,
+    )
 
 
 @router.post("/projects/{project_id}/billing-review-tasks/bulk-assign")
