@@ -11,9 +11,13 @@ import logging
 import os
 import socket
 import time
+import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from octop.infra.asset_review.billing_notification_errors import (
+    BillingNotificationWorkerIdentityConflict,
+)
 from octop.infra.asset_review.billing_notification_providers import (
     BillingNotificationDeliveryError,
     BillingNotificationProviderRegistry,
@@ -69,6 +73,7 @@ class BillingNotificationWorkerService:
         self._repository = repository
         self._providers = providers
         self._worker_id = worker_id
+        self._instance_token = uuid.uuid4().hex
         self._lease_seconds = lease_seconds
         self._idle_poll_seconds = float(idle_poll_seconds)
         self._batch_size = batch_size
@@ -312,12 +317,15 @@ class BillingNotificationWorkerService:
             snapshot["running"] = status == "running"
             recorder(
                 worker_id=self._worker_id,
+                instance_token=self._instance_token,
                 status=status,
                 metrics=snapshot,
                 host_name=socket.gethostname(),
                 process_id=os.getpid(),
                 error_category=error_category,
             )
+        except BillingNotificationWorkerIdentityConflict:
+            raise
         except Exception:
             logger.exception(
                 "Could not persist billing notification worker heartbeat (worker_id=%s)",
@@ -343,6 +351,12 @@ class BillingNotificationWorkerService:
                 self._persist_worker_state("running")
             except asyncio.CancelledError:
                 raise
+            except BillingNotificationWorkerIdentityConflict:
+                logger.exception(
+                    "Billing notification worker lost its instance identity (worker_id=%s)",
+                    self._worker_id,
+                )
+                break
             except Exception:
                 self._metrics["last_error_at"] = int(time.time())
                 self._metrics["last_error_category"] = "worker_iteration_error"
@@ -371,7 +385,13 @@ class BillingNotificationWorkerService:
         finally:
             self._task = None
             self._stop_event = None
-            self._persist_worker_state("stopped")
+            try:
+                self._persist_worker_state("stopped")
+            except BillingNotificationWorkerIdentityConflict:
+                logger.warning(
+                    "Skipping stale worker shutdown update after identity takeover (worker_id=%s)",
+                    self._worker_id,
+                )
 
     async def __aenter__(self) -> BillingNotificationWorkerService:
         await self.start()
