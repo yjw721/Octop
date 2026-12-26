@@ -1514,10 +1514,69 @@ failure must never be interpreted as a complete backup merely because one
 component file is present. Existing batch IDs are never overwritten.
 
 The bundle records the database schema watermark and image identities to bind
-the database and document archives to the same operational snapshot. It does
-not yet automate bundle restoration: restore must validate the manifest and
-both component digests, restore PostgreSQL and the document volume as one
-controlled recovery procedure, and then perform schema and business-workflow
-verification. Until that restore workflow is implemented and rehearsed, retain
-the existing PostgreSQL restore utility only for database-only recovery and do
-not treat it as a full Asset Review disaster-recovery solution.
+the database and document archives to the same operational snapshot.
+
+
+### Coordinated restore operator
+
+Use `deploy/docker/restore_asset_review_bundle.sh <batch-directory>` for a
+joint recovery. Do not use the PostgreSQL-only restore command as a substitute
+for a coordinated recovery. The coordinated operator:
+
+- Requires three explicit confirmations:
+  `OCTOP_RESTORE_ALLOW_DESTRUCTIVE=YES`,
+  `OCTOP_RESTORE_CONFIRM_DB=<configured database>`, and
+  `OCTOP_RESTORE_CONFIRM_BATCH_ID=<exact batch directory name>`.
+- Requires all configured Web/Worker writer services to exist in Compose and
+  be stopped. The configured set defaults to the Web/API service and both
+  Asset Review Workers; override it with `OCTOP_RESTORE_WRITER_SERVICES`.
+- Validates the manifest sidecar, manifest version and batch ID, exact
+  component filenames, component SHA-256 digests and byte sizes before
+  touching the target database or document volume. Symlinks, hard-linked
+  recovery files, malformed manifest entries and duplicate JSON keys are
+  rejected.
+- Uses `restore_asset_review_bundle.py` to inspect the document tar archive.
+  It rejects absolute paths, traversal paths, duplicate entries, symlinks,
+  hard links, devices, FIFOs and other special members. Extraction is staged
+  in a private temporary directory; configurable limits
+  `OCTOP_RESTORE_MAX_DOCUMENT_FILES` and
+  `OCTOP_RESTORE_MAX_DOCUMENT_BYTES` bound entry count and uncompressed
+  bytes. Both limits must be positive.
+- Resolves the current named document volume from the merged Compose model and
+  Compose volume labels. The configured service, mount target and volume alias
+  must match the backup manifest; bind mounts are not supported.
+- Validates the PostgreSQL custom-format archive with `pg_restore --list`
+  before creating the safety snapshot or changing either recovery component.
+- Captures a separate pre-restore PostgreSQL dump and document-volume archive
+  under `OCTOP_RESTORE_SAFETY_DIR` (default: `restore-safety` beneath the
+  deployment package) before destructive changes. The snapshot directory is
+  retained after success or failure and contains a SHA-256 manifest. Protect
+  and retain it under the deployment's backup policy.
+- Appends a protected restore audit start event keyed to the manifest digest
+  before dropping the target database. It restores PostgreSQL, replaces the
+  document volume from the validated staging tree, then runs the read-only
+  `database-migrate --require-up-to-date --json` schema gate.
+- Shares the same host-local database lock with the PostgreSQL-only backup,
+  restore and coordinated backup commands.
+
+Example:
+
+```bash
+OCTOP_COMPOSE_ENV_FILE=/opt/asset-review/.env \\
+OCTOP_RESTORE_ALLOW_DESTRUCTIVE=YES \\
+OCTOP_RESTORE_CONFIRM_DB=octop \\
+OCTOP_RESTORE_CONFIRM_BATCH_ID=asset-review-20261226T120000Z-ab12cd34ef56 \\
+  bash deploy/docker/restore_asset_review_bundle.sh \\
+  /opt/asset-review/backups/asset-review-20261226T120000Z-ab12cd34ef56
+```
+
+Database restoration and document-volume replacement are not an atomic
+transaction. A failure after either component has changed can leave a mixed
+state. The operator reports the last attempted stage, retains the pre-restore
+safety snapshot, and requires all Web/Worker services to remain stopped.
+Operators must inspect the audit record, restore both components from the
+retained pre-restore snapshot when appropriate, verify schema compatibility,
+and run representative report/document workflows before reopening traffic.
+A successful schema check alone is not business-level disaster-recovery
+acceptance. This restore path has not yet been exercised against a live
+Docker/PostgreSQL deployment.
