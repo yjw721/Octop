@@ -1194,6 +1194,7 @@ async def list_project_workflow_runs(
     project_id: str,
     status: str | None = None,
     limit: int = 50,
+    offset: int = 0,
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
@@ -1201,7 +1202,14 @@ async def list_project_workflow_runs(
     _project_or_404(repo, project_id, user)
     if status is not None and status not in {"queued", "running", "succeeded", "failed", "cancelled"}:
         raise HTTPException(status_code=422, detail="unsupported workflow run status")
-    return {"items": repo.list_workflow_runs(project_id=project_id, status=status, limit=limit)}
+    if limit < 1 or limit > 100:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 100")
+    if offset < 0:
+        raise HTTPException(status_code=422, detail="offset cannot be negative")
+    rows = repo.list_workflow_runs(
+        project_id=project_id, status=status, limit=limit + 1, offset=offset
+    )
+    return {"items": rows[:limit], "has_more": len(rows) > limit, "limit": limit, "offset": offset}
 
 
 @router.get("/workflow-runs/{run_id}")
