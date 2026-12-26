@@ -54,6 +54,7 @@ async def test_billing_import_api_enforces_project_scope_and_manager_writes(
         project_id=project_id,
         body=BillingMappingWrite(
             provider_key="provider.custom",
+            model_provider_name="local-provider",
             mapping_version="v1",
             field_map={
                 "external_record_key": "id",
