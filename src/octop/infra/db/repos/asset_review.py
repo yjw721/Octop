@@ -2310,12 +2310,16 @@ class AssetReviewRepo:
                 "UPDATE asset_review_workflow_nodes SET status = 'running', attempts = ?, "
                 "lease_owner = ?, lease_token = ?, lease_expires_at = ?, heartbeat_at = ?, "
                 "started_at = COALESCE(started_at, ?), updated_at = ? "
-                "WHERE node_execution_id = ?",
+                "WHERE node_execution_id = ? AND ("
+                "(status IN ('pending', 'retry_wait') AND available_at <= ?) OR "
+                "(status = 'running' AND lease_expires_at <= ? AND attempts < max_attempts))",
                 (
                     attempt, worker_id, token, ts + lease_seconds, ts, ts, ts,
-                    str(node["node_execution_id"]),
+                    str(node["node_execution_id"]), ts, ts,
                 ),
             )
+            if conn.execute("SELECT changes()").fetchone()[0] != 1:
+                return None
             conn.execute(
                 "UPDATE asset_review_workflow_runs SET status = 'running', "
                 "started_at = COALESCE(started_at, ?), updated_at = ? WHERE run_id = ?",
