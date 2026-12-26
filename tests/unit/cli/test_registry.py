@@ -34,3 +34,10 @@ def test_asset_review_notification_worker_help_loads_without_starting_runtime() 
     result = runner.invoke(cli, ["asset-review-notification-worker", "--help"])
     assert result.exit_code == 0, result.output or result.exception
     assert "--worker-id" in result.output
+
+
+def test_asset_review_workflow_worker_help_loads_without_starting_runtime() -> None:
+    runner = CliRunner()
+    result = runner.invoke(cli, ["asset-review-workflow-worker", "--help"])
+    assert result.exit_code == 0, result.output or result.exception
+    assert "--worker-id" in result.output
