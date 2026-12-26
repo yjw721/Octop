@@ -118,7 +118,15 @@ def _records_from_rows(
     for row_number, row in enumerate(iterator, start=2):
         if row_number - 1 > max_rows:
             raise ValueError("billing file exceeds the configured row limit")
-        values = list(row[: len(headers)])
+        row_values = list(row)
+        if any(
+            value is not None and str(value).strip()
+            for value in row_values[len(headers) :]
+        ):
+            raise ValueError(
+                "billing row contains values beyond the declared header columns"
+            )
+        values = row_values[: len(headers)]
         if len(values) < len(headers):
             values.extend([None] * (len(headers) - len(values)))
         if not any(value is not None and str(value).strip() for value in values):
