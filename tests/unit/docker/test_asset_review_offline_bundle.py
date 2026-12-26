@@ -133,8 +133,11 @@ def test_postgres_backup_script_validates_dump_before_publishing() -> None:
     script = (DOCKER_DIR / "backup_asset_review_postgres.sh").read_text(encoding="utf-8")
     assert "pg_dump --format=custom" in script
     assert "pg_restore --list" in script
-    assert 'mv "$TMP_PATH" "$BACKUP_PATH"' in script
-    assert 'sha256sum "$BACKUP_NAME"' in script
+    assert 'mktemp "$OUTPUT_DIR/.$BACKUP_NAME.tmp.XXXXXXXX"' in script
+    assert 'chmod 600 "$TMP_PATH"' in script
+    assert 'ln "$TMP_PATH" "$BACKUP_PATH"' in script
+    assert '(cd "$OUTPUT_DIR" && sha256sum "$BACKUP_NAME")' in script
+    assert 'ln "$CHECKSUM_TMP_PATH" "$BACKUP_PATH.sha256"' in script
     assert "Refusing to overwrite existing backup" in script
 
 
