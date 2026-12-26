@@ -524,7 +524,11 @@ async def search_project_user_directory(
         username = str(row.username or "")
         display_name = str(row.display_name or "")
         email = str(getattr(row, "email", None) or "")
-        if query not in username.casefold() and query not in display_name.casefold() and query not in email.casefold():
+        if (
+            query not in username.casefold()
+            and query not in display_name.casefold()
+            and query not in email.casefold()
+        ):
             continue
         matches.append(
             {
