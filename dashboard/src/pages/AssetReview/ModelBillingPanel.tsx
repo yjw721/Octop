@@ -8,6 +8,7 @@ import type {
   AssetReviewBillingImportLine,
   AssetReviewBillingMapping,
   AssetReviewBillingMappingEvent,
+  AssetReviewBillingMappingValidation,
 } from "../../api/modules/assetReview";
 
 const { TextArea } = Input;
@@ -15,6 +16,9 @@ const { TextArea } = Input;
 export default function ModelBillingPanel({ projectId }: { projectId: string }) {
   const [mappings, setMappings] = useState<AssetReviewBillingMapping[]>([]);
   const [mappingEvents, setMappingEvents] = useState<AssetReviewBillingMappingEvent[]>([]);
+  const [mappingValidations, setMappingValidations] = useState<AssetReviewBillingMappingValidation[]>([]);
+  const [mappingValidationLoading, setMappingValidationLoading] = useState(false);
+  const [mappingPublishLoading, setMappingPublishLoading] = useState(false);
   const [mappingHistoryOpen, setMappingHistoryOpen] = useState(false);
   const [mappingHistoryLoading, setMappingHistoryLoading] = useState(false);
   const [imports, setImports] = useState<AssetReviewBillingImport[]>([]);
@@ -52,7 +56,9 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     setMappingLoading(true);
     try {
       const [mappingResult, importResult] = await Promise.all([
-        assetReviewApi.listBillingMappingProfiles(projectId),
+        assetReviewApi.listBillingMappingProfiles(projectId, true).catch(() =>
+          assetReviewApi.listBillingMappingProfiles(projectId),
+        ),
         assetReviewApi.listBillingImports(projectId, 50, 0),
       ]);
       setMappings(mappingResult.items);
@@ -79,9 +85,9 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
         model_provider_name: modelProviderName.trim(),
         mapping_version: mappingVersion.trim(),
         field_map: fieldMap,
-        enabled: true,
+        enabled: false,
       });
-      message.success("账单字段映射版本已保存");
+      message.success("映射版本已保存为待验证状态；验证通过后才能发布");
       setSelectedMapping(result.mapping.mapping_id);
       await load();
     } catch (error) {
@@ -114,6 +120,54 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       message.error(error instanceof Error ? error.message : "账单暂存失败");
     } finally {
       setImportLoading(false);
+    }
+  };
+
+  const loadMappingValidations = async (mappingId: string) => {
+    try {
+      const result = await assetReviewApi.listBillingMappingValidations(projectId, mappingId, 20, 0);
+      setMappingValidations(result.items);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "映射验证历史加载失败");
+    }
+  };
+
+  const validateMappingFile = async () => {
+    if (!selectedMapping || !billingFile) {
+      message.warning("请选择待验证映射版本和样本账单文件");
+      return;
+    }
+    setMappingValidationLoading(true);
+    try {
+      const result = await assetReviewApi.validateBillingMappingProfile(
+        projectId, selectedMapping, billingFile, sheetName.trim() || undefined,
+      );
+      const validation = result.validation;
+      message[validation.validation_status === "passed" ? "success" : "warning"](
+        validation.validation_status === "passed"
+          ? "全文件验证通过：" + validation.valid_count + " 条记录"
+          : "全文件验证未通过：" + validation.invalid_count + " 条记录存在问题",
+      );
+      await loadMappingValidations(selectedMapping);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "映射全文件验证失败");
+    } finally {
+      setMappingValidationLoading(false);
+    }
+  };
+
+  const publishMapping = async () => {
+    if (!selectedMapping) return;
+    setMappingPublishLoading(true);
+    try {
+      await assetReviewApi.publishBillingMappingProfile(projectId, selectedMapping);
+      message.success("映射版本已发布并启用");
+      await load();
+      await loadMappingValidations(selectedMapping);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "映射版本发布失败");
+    } finally {
+      setMappingPublishLoading(false);
     }
   };
 
