@@ -6,7 +6,10 @@ from io import BytesIO, StringIO
 import pytest
 from openpyxl import Workbook
 
-from octop.infra.asset_review.billing_file_import import parse_billing_file
+from octop.infra.asset_review.billing_file_import import (
+    inspect_billing_workbook,
+    parse_billing_file,
+)
 
 
 def test_parse_csv_preserves_configurable_headers_and_utf8_bom() -> None:
@@ -40,6 +43,31 @@ def test_parse_xlsx_requires_explicit_sheet_when_multiple_sheets_have_data() -> 
         stream.getvalue(), filename="export.xlsx", sheet_name="Usage"
     )
     assert rows == [{"Request ID": "req-1", "Amount": 0.1}]
+
+
+def test_inspect_workbook_returns_non_empty_sheets_and_selection_requirement() -> None:
+    workbook = Workbook()
+    first = workbook.active
+    first.title = "Usage"
+    first.append(["Request ID", "Amount"])
+    first.append(["req-1", 0.1])
+    second = workbook.create_sheet("Credits")
+    second.append(["Request ID", "Amount"])
+    second.append(["req-2", -0.1])
+    workbook.create_sheet("Empty")
+    stream = BytesIO()
+    workbook.save(stream)
+
+    result = inspect_billing_workbook(stream.getvalue())
+
+    assert result["worksheet_count"] == 2
+    assert result["requires_selection"] is True
+    assert [sheet["name"] for sheet in result["worksheets"]] == ["Usage", "Credits"]
+
+
+def test_inspect_workbook_rejects_invalid_xlsx() -> None:
+    with pytest.raises(ValueError, match="valid ZIP workbook"):
+        inspect_billing_workbook(b"not-a-workbook")
 
 
 def test_parser_rejects_duplicate_headers_and_unsupported_files() -> None:
