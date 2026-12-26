@@ -453,3 +453,22 @@ The registry is process-local and rebuilt from current provider configuration
 for each chapter model selection. Persistent capability administration,
 health-based routing, and cross-process registry synchronization remain future
 work.
+
+
+## Provider-agnostic model invocation service
+
+Chapter generation now executes the selected model through
+`ModelInvocationService` using a typed `ModelInvocationRequest` and
+`ModelInvocationResult`. The request carries the configured model reference,
+operation name, message sequence and validated timeout; the result carries the
+provider response and measured latency. Timeout and cancellation exceptions
+propagate unchanged to the API boundary, where existing audit behavior records
+ambiguous provider outcomes. The service deliberately does not make
+authorization, remote-data decisions, or idempotency claims; those remain
+separate application/provider contracts.
+
+The service is independent of Asset Review report entities and can be reused by
+future review and quality-control Agents. Token usage and response digests
+continue to be extracted at the application audit boundary in this increment;
+the next integration step is to centralize those audit fields without losing
+project/report/workflow attribution.
