@@ -1148,3 +1148,34 @@ those services. Use a Docker Compose release that supports `!reset` merge
 semantics. The web service retains the image health check. Worker health should
 be monitored through the persisted Asset Review worker registry and container
 process state, not by probing an HTTP endpoint inside a worker container.
+
+
+## 离线安装包生成与内网部署
+
+仓库提供 `deploy/docker/export_asset_review_offline.sh`，用于将目标架构的
+OCTOP 应用镜像和 PostgreSQL/pgvector 镜像、三份 Compose 配置、数据库
+vector 初始化脚本、安装说明及 SHA-256 校验清单打包为单个归档文件。
+导出脚本只使用本机 Docker 镜像缓存，不会在导出时联网拉取镜像，也不会
+把部署密码写入归档。
+
+连接外网的构建机先准备镜像：
+
+```bash
+OCTOP_IMAGE_REF=octop:asset-review \
+  bash deploy/docker/docker_build.sh octop:asset-review
+docker pull pgvector/pgvector:pg16
+OCTOP_IMAGE_REF=octop:asset-review \
+OCTOP_POSTGRES_IMAGE_REF=pgvector/pgvector:pg16 \
+  bash deploy/docker/export_asset_review_offline.sh
+```
+
+默认归档输出到 `dist/offline/`。将归档传入企业内网服务器并解压，按照
+包内 `INSTALL.md` 校验 SHA-256、加载 Docker 镜像、复制并编辑 `.env`，
+然后使用基础 Compose、Asset Review Worker overlay 和 offline overlay
+启动服务。离线 overlay 自带 PostgreSQL/pgvector 服务；若企业已提供受管
+PostgreSQL，则使用前述外部数据库部署方式，不启用 offline overlay。
+
+离线包是目标 CPU 架构专用的镜像集合。应用镜像和数据库镜像必须同时与
+目标服务器架构一致。导出成功只证明本机镜像和归档文件已打包，不代表
+目标内网服务器的安装、迁移、模型连接、备份恢复或验收测试已经通过。
+正式交付前必须在与客户环境等价的隔离环境完成安装和恢复演练。
