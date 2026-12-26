@@ -518,6 +518,26 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     },
   ];
 
+  const exportBillingImport = async (
+    row: AssetReviewBillingImport,
+    exportType: "raw" | "normalized" | "reconciliation",
+  ) => {
+    try {
+      const blob = await assetReviewApi.exportBillingImport(projectId, row.import_id, exportType);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `billing-${exportType}-${row.import_id}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      message.success("账单 CSV 导出已开始");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "账单导出失败");
+    }
+  };
+
   const importColumns: ColumnsType<AssetReviewBillingImport> = [
     { title: "供应商标识", dataIndex: "provider_key", key: "provider_key" },
     { title: "映射版本", dataIndex: "mapping_version", key: "mapping_version" },
@@ -536,6 +556,17 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             setLinesOpen(true);
             void loadLines(row.import_id, 1);
           }}>查看明细</Button>
+          <Select
+            size="small"
+            defaultValue="reconciliation"
+            style={{ width: 130 }}
+            options={[
+              { value: "raw", label: "导出原始账单" },
+              { value: "normalized", label: "导出标准化数据" },
+              { value: "reconciliation", label: "导出对账结果" },
+            ]}
+            onChange={(value: "raw" | "normalized" | "reconciliation") => void exportBillingImport(row, value)}
+          />
           <Button size="small" type="primary" disabled={row.status !== "staged"} onClick={async () => {
             try {
               const result = await assetReviewApi.reconcileBillingImport(projectId, row.import_id);
