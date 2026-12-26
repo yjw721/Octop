@@ -112,3 +112,25 @@ def test_sqlite_migration_lock_creates_owner_only_lock_file(tmp_path: Any) -> No
         assert lock_path.read_bytes() == b"0"
         if os.name == "posix":
             assert lock_path.stat().st_mode & 0o777 == 0o600
+
+
+def test_sqlite_migration_lock_rejects_symlink_targets_on_posix(tmp_path: Any) -> None:
+    import os
+
+    if os.name != "posix":
+        pytest.skip("POSIX O_NOFOLLOW semantics are required")
+
+    from octop.infra.db.migrate import _sqlite_migration_file_lock
+
+    target = tmp_path / "unrelated"
+    target.write_bytes(b"do not alter")
+    lock_path = tmp_path / "tenant.sqlite.migration.lock"
+    lock_path.symlink_to(target)
+
+    class _Database:
+        path = tmp_path / "tenant.sqlite"
+
+    with pytest.raises(OSError):
+        with _sqlite_migration_file_lock(_Database()):  # type: ignore[arg-type]
+            pytest.fail("symlink lock target must not be followed")
+    assert target.read_bytes() == b"do not alter"
