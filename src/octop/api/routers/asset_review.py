@@ -2045,6 +2045,8 @@ async def create_project_billing_file_import(
             raise HTTPException(status_code=422, detail="worksheet does not match the batch item")
         if batch_item["status"] in {"succeeded", "failed"}:
             raise HTTPException(status_code=409, detail="batch item has already completed")
+        if batch_item["status"] == "processing":
+            raise HTTPException(status_code=409, detail="batch item is already being processed")
         repo.update_billing_import_batch_item(
             project_id=project_id, batch_id=batch_id, batch_item_id=batch_item_id,
             status="processing", error_message="",
@@ -2061,10 +2063,10 @@ async def create_project_billing_file_import(
         content = await request.body()
         if len(content) > payload_limit:
             raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
+        digest = hashlib.sha256(content).hexdigest()
         records = parse_billing_file(
             content, filename=filename, sheet_name=sheet_name, max_rows=10000,
         )
-        digest = hashlib.sha256(content).hexdigest()
         imported = repo.create_billing_import(
             project_id=project_id,
             mapping_id=mapping_id,
