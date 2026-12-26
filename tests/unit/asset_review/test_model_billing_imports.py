@@ -360,6 +360,9 @@ def test_billing_reconciliation_marks_duplicate_request_ids_ambiguous(tmp_path: 
     )["items"][0]
     assert line["match_status"] == "ambiguous"
     assert line["matched_invocation_id"] is None
+    assert len(line["candidate_invocations"]) == 2
+    assert {item["provider_request_id"] for item in line["candidate_invocations"]} == {"duplicate-request"}
+    assert all(item["model_ref"] == "platform-provider/model-a" for item in line["candidate_invocations"])
     pool.close()
 
 
