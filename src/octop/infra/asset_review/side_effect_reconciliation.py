@@ -1,7 +1,7 @@
-"""Read-only reconciliation assessment for workflow side effects.
+"""Read-only reconciliation assessment and provider lookup contracts.
 
-Provider adapters may be added by application composition in a later increment.
-This module never infers that an ambiguous external operation is safe to replay.
+Provider adapters are explicitly registered by application composition;
+ambiguous external operations are never considered safe to replay.
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def assess_side_effect_reconciliation(
                 "reconciliation_state": reconciliation_state,
                 "external_reference": str(effect.get("external_reference") or ""),
                 "error_category": str(effect.get("error_category") or ""),
-                "can_dispatch": status == "prepared",
+                "can_claim_submission": status == "prepared",
                 "automatic_replay_permitted": False,
             }
         )
@@ -63,7 +63,8 @@ def assess_side_effect_reconciliation(
         "limitations": [
             "This assessment reads only the local side-effect ledger.",
             "Submitted and unknown effects require provider-side lookup or operator verification.",
-            "A provider lookup result of not-found is not sufficient for replay unless the provider guarantees authoritative absence.",
+            "A provider lookup result of not-found is not sufficient for replay unless "
+            "the provider guarantees authoritative absence.",
         ],
     }
 
