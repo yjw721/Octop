@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Button, Card, DatePicker, Empty, Input, Modal, Space, Table, Tag, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { Dayjs } from "dayjs";
-import { Plus, RefreshCw } from "lucide-react";
+import { BellRing, Check, Plus, RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
-import type { AssetReviewModelBudget, AssetReviewModelBudgetRevision, AssetReviewModelBudgetSummary } from "../../api/modules/assetReview";
+import type { AssetReviewModelBudget, AssetReviewModelBudgetAlertEvent, AssetReviewModelBudgetAlertEventHistory, AssetReviewModelBudgetRevision, AssetReviewModelBudgetSummary } from "../../api/modules/assetReview";
 
 type BudgetRow = AssetReviewModelBudget & { summary: AssetReviewModelBudgetSummary };
 
@@ -24,6 +24,15 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyItems, setHistoryItems] = useState<AssetReviewModelBudgetRevision[]>([]);
   const [historyBudget, setHistoryBudget] = useState<BudgetRow | null>(null);
+  const [alertEvents, setAlertEvents] = useState<AssetReviewModelBudgetAlertEvent[]>([]);
+  const [alertTotal, setAlertTotal] = useState(0);
+  const [alertLoading, setAlertLoading] = useState(false);
+  const [evaluating, setEvaluating] = useState(false);
+  const [alertStatus, setAlertStatus] = useState<AssetReviewModelBudgetAlertEvent["status"] | undefined>("open");
+  const [eventHistoryOpen, setEventHistoryOpen] = useState(false);
+  const [eventHistoryLoading, setEventHistoryLoading] = useState(false);
+  const [eventHistory, setEventHistory] = useState<AssetReviewModelBudgetAlertEventHistory[]>([]);
+  const [historyEvent, setHistoryEvent] = useState<AssetReviewModelBudgetAlertEvent | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -40,6 +49,137 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadAlertEvents = useCallback(async () => {
+    setAlertLoading(true);
+    try {
+      const result = await assetReviewApi.listModelBudgetAlertEvents(projectId, {
+        status: alertStatus,
+        limit: 50,
+        offset: 0,
+      });
+      setAlertEvents(result.items);
+      setAlertTotal(result.total);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "预算预警事件加载失败");
+    } finally {
+      setAlertLoading(false);
+    }
+  }, [alertStatus, projectId]);
+
+  useEffect(() => {
+    void loadAlertEvents();
+  }, [loadAlertEvents]);
+
+  const evaluateAlerts = async () => {
+    setEvaluating(true);
+    try {
+      const result = await assetReviewApi.evaluateModelBudgetAlertEvents(projectId);
+      message.success(result.created_count
+        ? `本次新增 ${result.created_count} 条预算预警事件`
+        : "预算检查完成，没有新增预警事件");
+      await loadAlertEvents();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "预算预警检查失败，请确认项目管理权限");
+    } finally {
+      setEvaluating(false);
+    }
+  };
+
+  const changeAlertStatus = async (
+    row: AssetReviewModelBudgetAlertEvent,
+    status: AssetReviewModelBudgetAlertEvent["status"],
+  ) => {
+    try {
+      await assetReviewApi.updateModelBudgetAlertEventStatus(projectId, row.event_id, status);
+      message.success("预警事件状态已更新");
+      await loadAlertEvents();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "预警事件状态更新失败");
+    }
+  };
+
+  const showEventHistory = async (row: AssetReviewModelBudgetAlertEvent) => {
+    setHistoryEvent(row);
+    setEventHistoryOpen(true);
+    setEventHistoryLoading(true);
+    try {
+      const result = await assetReviewApi.listModelBudgetAlertEventHistory(projectId, row.event_id);
+      setEventHistory(result.items);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "预警事件历史加载失败");
+      setEventHistory([]);
+    } finally {
+      setEventHistoryLoading(false);
+    }
+  };
+
+  const alertColumns: ColumnsType<AssetReviewModelBudgetAlertEvent> = [
+    {
+      title: "事件类型",
+      dataIndex: "event_type",
+      key: "event_type",
+      render: (value: AssetReviewModelBudgetAlertEvent["event_type"]) =>
+        value === "over_budget" ? <Tag color="red">超预算</Tag> : <Tag color="orange">达到阈值</Tag>,
+    },
+    {
+      title: "阈值",
+      dataIndex: "threshold_percent",
+      key: "threshold_percent",
+      render: (value: number | null) => value == null ? "—" : `${value}%`,
+    },
+    { title: "币种", dataIndex: "currency", key: "currency", width: 80 },
+    {
+      title: "预算 / 已使用",
+      key: "amounts",
+      render: (_, row) => `${row.currency} ${row.budget_amount} / ${row.consumed_amount}`,
+    },
+    {
+      title: "使用率",
+      dataIndex: "consumption_percent",
+      key: "consumption_percent",
+      render: (value: number) => `${value.toFixed(2)}%`,
+    },
+    {
+      title: "状态",
+      dataIndex: "status",
+      key: "status",
+      render: (value: AssetReviewModelBudgetAlertEvent["status"]) => ({
+        open: <Tag color="red">待处理</Tag>,
+        acknowledged: <Tag color="blue">已确认</Tag>,
+        closed: <Tag color="default">已关闭</Tag>,
+      })[value],
+    },
+    {
+      title: "触发时间",
+      dataIndex: "observed_at",
+      key: "observed_at",
+      render: (value: number) => new Date(value * 1000).toLocaleString(),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      render: (_, row) => (
+        <Space size="small">
+          {row.status === "open" && <Button size="small" onClick={() => void changeAlertStatus(row, "acknowledged")}>确认</Button>}
+          {row.status !== "closed" && <Button size="small" onClick={() => void changeAlertStatus(row, "closed")}>关闭</Button>}
+          {row.status === "closed" && <Button size="small" onClick={() => void changeAlertStatus(row, "open")}>重新打开</Button>}
+          <Button size="small" onClick={() => void showEventHistory(row)}>历史</Button>
+        </Space>
+      ),
+    },
+  ];
+
+  const eventHistoryColumns: ColumnsType<AssetReviewModelBudgetAlertEventHistory> = [
+    { title: "操作", dataIndex: "action", key: "action", render: (value: string) => ({
+      acknowledged: "确认",
+      closed: "关闭",
+      reopened: "重新打开",
+    }[value] ?? value) },
+    { title: "操作人 ID", dataIndex: "actor_user_id", key: "actor_user_id" },
+    { title: "说明", dataIndex: "comment", key: "comment" },
+    { title: "时间", dataIndex: "created_at", key: "created_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+  ];
 
   const create = async () => {
     const [start, end] = range;
@@ -169,13 +309,22 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
   return (
     <Card
       title="项目模型预算与预警"
-      extra={<Button icon={<RefreshCw size={14} />} onClick={() => void load()} loading={loading}>刷新</Button>}
+      extra={(
+        <Space>
+          <Button icon={<BellRing size={14} />} onClick={() => void evaluateAlerts()} loading={evaluating}>
+            检查预警
+          </Button>
+          <Button icon={<RefreshCw size={14} />} onClick={() => { void load(); void loadAlertEvents(); }} loading={loading || alertLoading}>
+            刷新
+          </Button>
+        </Space>
+      )}
       style={{ marginBottom: 16 }}
     >
       <Alert
         type="info"
         showIcon
-        message="预算按项目、币种和自定义时间区间独立核算；阈值目前仅生成可见状态，不发送外部通知，也不会阻断模型调用。只有已成功估算的调用费用计入消耗。"
+        message="预算按项目、币种和自定义时间区间独立核算；通过“检查预警”生成可追溯事件，可确认、关闭或重新打开。当前不发送外部通知，也不会阻断模型调用。只有已成功估算的调用费用计入消耗。"
         style={{ marginBottom: 16 }}
       />
       <Space wrap style={{ width: "100%", marginBottom: 16 }}>
@@ -210,6 +359,30 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
           创建预算
         </Button>
       </Space>
+      <Card
+        size="small"
+        title={`预算预警事件（${alertTotal}）`}
+        style={{ marginBottom: 16 }}
+        extra={(
+          <Space>
+            <Button size="small" type={alertStatus === "open" ? "primary" : "default"} onClick={() => setAlertStatus("open")}>待处理</Button>
+            <Button size="small" type={alertStatus === "acknowledged" ? "primary" : "default"} onClick={() => setAlertStatus("acknowledged")}>已确认</Button>
+            <Button size="small" type={alertStatus === "closed" ? "primary" : "default"} onClick={() => setAlertStatus("closed")}>已关闭</Button>
+            <Button size="small" type={alertStatus === undefined ? "primary" : "default"} onClick={() => setAlertStatus(undefined)}>全部</Button>
+          </Space>
+        )}
+      >
+        <Table
+          rowKey="event_id"
+          size="small"
+          columns={alertColumns}
+          dataSource={alertEvents}
+          loading={alertLoading}
+          pagination={{ pageSize: 8, total: alertTotal, showSizeChanger: false }}
+          scroll={{ x: 1100 }}
+          locale={{ emptyText: <Empty description="当前筛选条件下暂无预算预警事件" /> }}
+        />
+      </Card>
       <Table
         rowKey="budget_id"
         size="small"
@@ -236,6 +409,23 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
           pagination={false}
           scroll={{ x: 760 }}
           locale={{ emptyText: <Empty description="暂无预算变更记录" /> }}
+        />
+      </Modal>
+      <Modal
+        title={historyEvent ? `预警事件历史 · ${historyEvent.currency} ${historyEvent.event_type}` : "预警事件历史"}
+        open={eventHistoryOpen}
+        onCancel={() => setEventHistoryOpen(false)}
+        footer={<Button onClick={() => setEventHistoryOpen(false)}>关闭</Button>}
+        width={760}
+      >
+        <Table
+          rowKey="history_id"
+          size="small"
+          columns={eventHistoryColumns}
+          dataSource={eventHistory}
+          loading={eventHistoryLoading}
+          pagination={false}
+          locale={{ emptyText: <Empty description="暂无状态变更记录" /> }}
         />
       </Modal>
     </Card>
