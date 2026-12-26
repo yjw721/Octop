@@ -13,6 +13,7 @@ from octop.api.routers.asset_review import (
     enqueue_report_section_generation,
     get_workflow_run_detail,
     list_project_workflow_runs,
+    retry_workflow_run,
 )
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
@@ -245,5 +246,98 @@ async def test_async_chapter_generation_uses_server_owned_workflow_and_idempoten
             "allow_remote_model": False,
         }
         assert len(first["run"]["nodes"]) == 1
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_manual_retry_is_authorized_audited_and_limited_to_single_node(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "workflow-manual-retry.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(
+        username="manual-retry-owner", password_hash="hash", role="user"
+    )
+    outsider_id = users.create(
+        username="manual-retry-outsider", password_hash="hash", role="user"
+    )
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="Manual retry project", project_type="configurable"
+    )
+    project_id = str(project["project_id"])
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+
+    def fail_run(run_id: str) -> None:
+        with pool.transaction() as conn:
+            conn.execute(
+                "UPDATE asset_review_workflow_nodes SET status = 'failed', attempts = 1, "
+                "error_text = 'provider unavailable', finished_at = 100 "
+                "WHERE run_id = ?",
+                (run_id,),
+            )
+            conn.execute(
+                "UPDATE asset_review_workflow_runs SET status = 'failed', finished_at = 100 "
+                "WHERE run_id = ?",
+                (run_id,),
+            )
+
+    try:
+        single = repo.create_workflow_run(
+            workflow_config={
+                "workflow_id": "manual-retry-single",
+                "nodes": [{"node_id": "only-node", "agent_type": "test-agent"}],
+            },
+            input_data={"safe": True}, created_by=owner_id, project_id=project_id,
+        )
+        fail_run(single["run_id"])
+
+        with pytest.raises(HTTPException) as denied:
+            await retry_workflow_run(
+                single["run_id"], server=server, user=_user(outsider_id)
+            )
+        assert denied.value.status_code == 404
+
+        retried = await retry_workflow_run(
+            single["run_id"], server=server, user=_user(owner_id)
+        )
+        assert retried["run"]["status"] == "queued"
+        node = retried["run"]["nodes"][0]
+        assert node["status"] == "pending"
+        assert node["attempts"] == 0
+        assert node["error_text"] == ""
+        assert node["output"] == {}
+        assert any(
+            event["event_type"] == "node_manual_retry_requested"
+            and event["actor"] == str(owner_id)
+            for event in retried["run"]["events"]
+        )
+        assert any(
+            event["event_type"] == "workflow_manual_retry_requested"
+            for event in retried["run"]["events"]
+        )
+
+        multi = repo.create_workflow_run(
+            workflow_config={
+                "workflow_id": "manual-retry-multi",
+                "nodes": [
+                    {"node_id": "first", "agent_type": "test-agent"},
+                    {"node_id": "second", "agent_type": "test-agent", "depends_on": ["first"]},
+                ],
+            },
+            input_data={}, created_by=owner_id, project_id=project_id,
+        )
+        fail_run(multi["run_id"])
+        with pytest.raises(HTTPException) as unsupported:
+            await retry_workflow_run(
+                multi["run_id"], server=server, user=_user(owner_id)
+            )
+        assert unsupported.value.status_code == 409
+        unchanged = repo.get_workflow_run(multi["run_id"])
+        assert unchanged is not None
+        assert unchanged["status"] == "failed"
+        assert all(item["status"] == "failed" for item in unchanged["nodes"])
     finally:
         pool.close()
