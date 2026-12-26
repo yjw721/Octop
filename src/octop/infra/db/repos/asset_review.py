@@ -2610,10 +2610,12 @@ class AssetReviewRepo:
         ts = now_ts()
         approval_id = new_ulid()
         with self._db.transaction() as conn:
-            run = conn.execute(
-                "SELECT status FROM asset_review_workflow_runs WHERE run_id = ?",
-                (run_id,),
-            ).fetchone()
+            run_sql = (
+                "SELECT status FROM asset_review_workflow_runs WHERE run_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                run_sql += " FOR UPDATE"
+            run = conn.execute(run_sql, (run_id,)).fetchone()
             if run is None:
                 raise ValueError("workflow run not found")
             if str(run["status"]) != "failed":
