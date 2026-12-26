@@ -2599,6 +2599,133 @@ class AssetReviewRepo:
             (status, finished, ts, run_id),
         )
 
+    def create_workflow_recovery_approval(
+        self, *, run_id: str, requested_by: int, rationale: str,
+        analysis: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Create a pending human review request; this never authorizes replay."""
+        normalized_rationale = rationale.strip()
+        if not normalized_rationale:
+            raise ValueError("recovery rationale is required")
+        ts = now_ts()
+        approval_id = new_ulid()
+        with self._db.transaction() as conn:
+            run = conn.execute(
+                "SELECT status FROM asset_review_workflow_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if run is None:
+                raise ValueError("workflow run not found")
+            if str(run["status"]) != "failed":
+                raise ValueError("only failed workflow runs can request recovery review")
+            pending = conn.execute(
+                "SELECT approval_id FROM asset_review_workflow_recovery_approvals "
+                "WHERE run_id = ? AND status = 'pending'",
+                (run_id,),
+            ).fetchone()
+            if pending is not None:
+                raise ValueError("a pending recovery approval already exists for this run")
+            conn.execute(
+                "INSERT INTO asset_review_workflow_recovery_approvals "
+                "(approval_id, run_id, requested_by, requested_at, rationale, "
+                "analysis_json, status, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
+                (
+                    approval_id, run_id, requested_by, ts, normalized_rationale,
+                    json.dumps(analysis, ensure_ascii=False, sort_keys=True), ts,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_workflow_recovery_approval_events "
+                "(event_id, approval_id, run_id, event_type, actor_user_id, comment, created_at) "
+                "VALUES (?, ?, ?, 'requested', ?, ?, ?)",
+                (new_ulid(), approval_id, run_id, requested_by, normalized_rationale, ts),
+            )
+        return self.get_workflow_recovery_approval(approval_id) or {}
+
+    def decide_workflow_recovery_approval(
+        self, *, approval_id: str, actor_user_id: int,
+        decision: str, comment: str = "",
+    ) -> dict[str, Any]:
+        """Record an independent human decision; approval does not enqueue work."""
+        if decision not in {"approved", "rejected"}:
+            raise ValueError("decision must be approved or rejected")
+        normalized_comment = comment.strip()
+        if decision == "rejected" and not normalized_comment:
+            raise ValueError("a rejection comment is required")
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            approval = conn.execute(
+                "SELECT run_id, requested_by, status "
+                "FROM asset_review_workflow_recovery_approvals WHERE approval_id = ?",
+                (approval_id,),
+            ).fetchone()
+            if approval is None:
+                raise ValueError("recovery approval not found")
+            if str(approval["status"]) != "pending":
+                raise ValueError("recovery approval has already been decided")
+            if int(approval["requested_by"]) == actor_user_id:
+                raise ValueError("the requester cannot decide their own recovery request")
+            updated = conn.execute(
+                "UPDATE asset_review_workflow_recovery_approvals "
+                "SET status = ?, decided_by = ?, decided_at = ?, "
+                "decision_comment = ?, updated_at = ? "
+                "WHERE approval_id = ? AND status = 'pending'",
+                (
+                    decision, actor_user_id, ts, normalized_comment, ts, approval_id,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise ValueError("recovery approval was concurrently decided")
+            conn.execute(
+                "INSERT INTO asset_review_workflow_recovery_approval_events "
+                "(event_id, approval_id, run_id, event_type, actor_user_id, comment, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    new_ulid(), approval_id, str(approval["run_id"]),
+                    decision, actor_user_id, normalized_comment, ts,
+                ),
+            )
+        return self.get_workflow_recovery_approval(approval_id) or {}
+
+    def get_workflow_recovery_approval(
+        self, approval_id: str,
+    ) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_workflow_recovery_approvals "
+                "WHERE approval_id = ?",
+                (approval_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            events = conn.execute(
+                "SELECT event_id, approval_id, run_id, event_type, actor_user_id, "
+                "comment, created_at "
+                "FROM asset_review_workflow_recovery_approval_events "
+                "WHERE approval_id = ? ORDER BY id",
+                (approval_id,),
+            ).fetchall()
+        result = dict(row)
+        result["analysis"] = json.loads(result.pop("analysis_json") or "{}")
+        result["events"] = [dict(event) for event in events]
+        return result
+
+    def list_workflow_recovery_approvals(
+        self, *, run_id: str,
+    ) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT approval_id FROM asset_review_workflow_recovery_approvals "
+                "WHERE run_id = ? ORDER BY requested_at DESC, id DESC",
+                (run_id,),
+            ).fetchall()
+        return [
+            item for row in rows
+            if (item := self.get_workflow_recovery_approval(str(row["approval_id"])))
+            is not None
+        ]
+
     def retry_failed_single_node_workflow_run(
         self, *, run_id: str, actor_user_id: int,
     ) -> dict[str, Any]:
