@@ -187,6 +187,9 @@ Back up PostgreSQL and the host data directory before upgrades.
   Existing database volumes are not modified by initdb scripts.
 - Perform database backup and a tested restore before applying application
   upgrades or migrations.
+- The restore operator requires Python 3 on the host and writes its protected
+  audit trail to `$OCTOP_RESTORE_AUDIT_LOG` or the configured OCTOP home log
+  directory; provision and retain that log according to local policy.
 INSTALL_EOF
 
 cat > "$PACKAGE_DIR/IMAGE-MANIFEST.txt" <<MANIFEST_EOF
