@@ -102,9 +102,11 @@ def _parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     start = subparsers.add_parser("start")
     start.add_argument("--backup-sha256", required=True)
+    start.add_argument("--safety-sha256")
     finish = subparsers.add_parser("finish")
     finish.add_argument("--operation-id", required=True)
     finish.add_argument("--backup-sha256", required=True)
+    finish.add_argument("--safety-sha256")
     finish.add_argument("--outcome", choices=("succeeded", "failed"), required=True)
     finish.add_argument("--stage", required=True)
     finish.add_argument("--exit-code", type=int, required=True)
@@ -116,16 +118,19 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if not re.fullmatch(r"[0-9a-f]{64}", args.backup_sha256):
         raise SystemExit("backup SHA-256 must be 64 lowercase hexadecimal characters")
+    if args.safety_sha256 and not re.fullmatch(r"[0-9a-f]{64}", args.safety_sha256):
+        raise SystemExit("safety snapshot SHA-256 must be 64 lowercase hexadecimal characters")
     if args.command == "start":
         operation_id = secrets.token_hex(16)
-        _append_event(
-            {
-                "event": "restore_started",
-                "operation_id": operation_id,
-                "occurred_at": _utc_now(),
-                "backup_sha256": args.backup_sha256,
-            }
-        )
+        event = {
+            "event": "restore_started",
+            "operation_id": operation_id,
+            "occurred_at": _utc_now(),
+            "backup_sha256": args.backup_sha256,
+        }
+        if args.safety_sha256:
+            event["safety_snapshot_sha256"] = args.safety_sha256
+        _append_event(event)
         print(operation_id)
         return 0
 
@@ -139,18 +144,19 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("restore stage is invalid")
     if args.duration_seconds < 0:
         raise SystemExit("duration must not be negative")
-    _append_event(
-        {
-            "event": "restore_finished",
-            "operation_id": args.operation_id,
-            "occurred_at": _utc_now(),
-            "outcome": args.outcome,
-            "backup_sha256": args.backup_sha256,
-            "stage": args.stage,
-            "exit_code": args.exit_code,
-            "duration_seconds": args.duration_seconds,
-        }
-    )
+    event = {
+        "event": "restore_finished",
+        "operation_id": args.operation_id,
+        "occurred_at": _utc_now(),
+        "outcome": args.outcome,
+        "backup_sha256": args.backup_sha256,
+        "stage": args.stage,
+        "exit_code": args.exit_code,
+        "duration_seconds": args.duration_seconds,
+    }
+    if args.safety_sha256:
+        event["safety_snapshot_sha256"] = args.safety_sha256
+    _append_event(event)
     return 0
 
 
