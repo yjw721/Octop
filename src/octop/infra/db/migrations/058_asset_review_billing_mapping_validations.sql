@@ -14,14 +14,6 @@ CREATE TABLE asset_review_billing_mapping_validations (
 );
 CREATE INDEX idx_asset_review_billing_mapping_validations_latest
   ON asset_review_billing_mapping_validations(project_id, mapping_id, created_at DESC);
-CREATE TRIGGER trg_asset_review_billing_mapping_validations_no_update
-BEFORE UPDATE ON asset_review_billing_mapping_validations
-BEGIN
-  SELECT RAISE(ABORT, 'billing mapping validations are immutable');
-END;
-CREATE TRIGGER trg_asset_review_billing_mapping_validations_no_delete
-BEFORE DELETE ON asset_review_billing_mapping_validations
-BEGIN
-  SELECT RAISE(ABORT, 'billing mapping validations are immutable');
-END;
+CREATE TRIGGER trg_asset_review_billing_mapping_validations_no_update BEFORE UPDATE ON asset_review_billing_mapping_validations BEGIN SELECT RAISE(ABORT, 'billing mapping validations are immutable'); END;
+CREATE TRIGGER trg_asset_review_billing_mapping_validations_no_delete BEFORE DELETE ON asset_review_billing_mapping_validations BEGIN SELECT RAISE(ABORT, 'billing mapping validations are immutable'); END;
 UPDATE _schema_version SET version = 58;
