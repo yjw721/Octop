@@ -369,9 +369,12 @@ class WorkflowWorker:
                 {execution_task, heartbeat_task},
                 return_when=asyncio.FIRST_COMPLETED,
             )
-            if heartbeat_task in done and not execution_task.done():
-                execution_task.cancel()
-                return {"status": "lease_lost", "node_execution_id": node_execution_id}
+            if heartbeat_task in done:
+                if execution_task.cancelled():
+                    return {"status": "lease_lost", "node_execution_id": node_execution_id}
+                if not execution_task.done():
+                    execution_task.cancel()
+                    return {"status": "lease_lost", "node_execution_id": node_execution_id}
             result = await execution_task
             if not isinstance(result, Mapping):
                 raise TypeError("agent handler must return a mapping")
