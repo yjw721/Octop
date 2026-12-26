@@ -1143,6 +1143,8 @@ class AssetReviewRepo:
                 package_summary = json.loads(package["summary_json"] or "{}")
             except (TypeError, ValueError) as exc:
                 raise ValueError("standard package configuration metadata is invalid") from exc
+            if not isinstance(package_summary, dict):
+                raise ValueError("standard package configuration metadata is invalid")
             snapshot_keys = {
                 "profile_schema_version",
                 "profile_snapshot",
