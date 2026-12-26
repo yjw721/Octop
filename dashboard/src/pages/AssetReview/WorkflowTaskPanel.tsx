@@ -4,9 +4,9 @@ import type { ColumnsType } from "antd/es/table";
 
 import {
   assetReviewApi,
+  type AssetReviewWorkflowRecoveryAnalysis,
   type AssetReviewWorkflowRun,
   type AssetReviewWorkflowRunSummary,
-  type AssetReviewWorkflowRecoveryAnalysis,
 } from "../../api/modules/assetReview";
 
 type Props = { projectId: string };
@@ -35,7 +35,9 @@ function formatTimestamp(value?: number | null) {
 export default function WorkflowTaskPanel({ projectId }: Props) {
   const [items, setItems] = useState<AssetReviewWorkflowRunSummary[]>([]);
   const [details, setDetails] = useState<Record<string, AssetReviewWorkflowRun>>({});
-  const [recoveryAnalyses, setRecoveryAnalyses] = useState<Record<string, AssetReviewWorkflowRecoveryAnalysis>>({});
+  const [recoveryAnalyses, setRecoveryAnalyses] = useState<
+    Record<string, AssetReviewWorkflowRecoveryAnalysis>
+  >({});
   const [expanded, setExpanded] = useState<string[]>([]);
   const [status, setStatus] = useState<string>();
   const [page, setPage] = useState(0);
@@ -201,14 +203,16 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
                         受影响节点：{recoveryAnalyses[detail.run_id].affected_node_ids.join("、") || "无"}
                       </Typography.Text>
                       <Typography.Text>
-                        可供人工评估的待执行节点：{recoveryAnalyses[detail.run_id].candidate_pending_node_ids.join("、") || "无"}
+                        可供人工评估的待执行节点：
+                        {recoveryAnalyses[detail.run_id].candidate_pending_node_ids.join("、") || "无"}
                       </Typography.Text>
                       <Typography.Text>
                         阻断节点：{recoveryAnalyses[detail.run_id].blocked_downstream_nodes
                           .map((node) => `${node.node_id}（${node.status}）`).join("、") || "无"}
                       </Typography.Text>
                       <Typography.Text>
-                        不受影响节点：{recoveryAnalyses[detail.run_id].unaffected_node_ids.join("、") || "无"}
+                        不受影响节点：
+                        {recoveryAnalyses[detail.run_id].unaffected_node_ids.join("、") || "无"}
                       </Typography.Text>
                       <Typography.Text type="warning">
                         必须经过人工审批；系统不会自动重放或重置节点。
