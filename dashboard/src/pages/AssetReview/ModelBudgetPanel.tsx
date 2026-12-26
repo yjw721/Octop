@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Button, Card, DatePicker, Empty, Input, Modal, Space, Table, Tag, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { Dayjs } from "dayjs";
-import { BellRing, Check, Plus, RefreshCw } from "lucide-react";
+import { BellRing, Plus, RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
 import type { AssetReviewModelBudget, AssetReviewModelBudgetAlertEvent, AssetReviewModelBudgetAlertEventHistory, AssetReviewModelBudgetRevision, AssetReviewModelBudgetSummary } from "../../api/modules/assetReview";
 
