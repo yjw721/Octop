@@ -19,3 +19,13 @@ FROM asset_review_billing_mapping_profiles;
 CREATE INDEX idx_asset_review_billing_mapping_events_profile
   ON asset_review_billing_mapping_events(project_id, mapping_id, created_at DESC);
 UPDATE _schema_version SET version = 57;
+
+CREATE FUNCTION asset_review_reject_billing_mapping_event_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+  RAISE EXCEPTION 'billing mapping audit events are immutable';
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER trg_asset_review_billing_mapping_events_immutable
+BEFORE UPDATE OR DELETE ON asset_review_billing_mapping_events
+FOR EACH ROW EXECUTE FUNCTION asset_review_reject_billing_mapping_event_mutation();
