@@ -11,7 +11,7 @@ import pytest
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
 
 
-def test_asset_review_postgres_migrations_033_through_066() -> None:
+def test_asset_review_postgres_migrations_033_through_067() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -27,9 +27,9 @@ def test_asset_review_postgres_migrations_033_through_066() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 66
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 67
             ]
-            assert [version for version, _ in migrations] == list(range(33, 67))
+            assert [version for version, _ in migrations] == list(range(33, 68))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -58,7 +58,7 @@ def test_asset_review_postgres_migrations_033_through_066() -> None:
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 66
+            assert version == 67
 
 
             policy_revision_columns = {
@@ -116,6 +116,27 @@ def test_asset_review_postgres_migrations_033_through_066() -> None:
                 ).fetchall()
             }
             assert "idx_asset_review_billing_notification_workers_heartbeat" in worker_indexes
+
+            worker_instance_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s "
+                    "AND table_name = 'asset_review_billing_notification_workers'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert "instance_token" in worker_instance_columns
+            worker_instance_indexes = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE schemaname = %s "
+                    "AND tablename = 'asset_review_billing_notification_workers'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert "idx_asset_review_billing_notification_workers_instance" in worker_instance_indexes
 
             notification_event_trigger = conn.execute(
                 "SELECT COUNT(*) FROM pg_trigger "
