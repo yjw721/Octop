@@ -60,6 +60,7 @@ from octop.api.routers.asset_review import (
     list_project_billing_notifications,
     list_project_billing_notification_events,
     get_project_billing_notification_delivery_summary,
+    get_asset_review_notification_worker_health,
     replay_project_billing_notification,
     list_project_billing_sla_policies,
     list_project_billing_sla_policy_revisions,
@@ -1294,3 +1295,34 @@ async def test_billing_sla_notification_api_is_project_scoped_and_manager_contro
         )
     assert outsider_denied.value.status_code == 404
     pool.close()
+
+
+@pytest.mark.asyncio
+async def test_notification_worker_health_is_admin_only_and_sanitized() -> None:
+    class Worker:
+        running = True
+        worker_id = "notify-worker-a"
+        metrics = {
+            "iterations": 8, "claimed": 3, "sent": 2, "failed": 1,
+            "provider_errors_by_category": {"rate_limited": 1},
+            "running": True, "worker_id": "notify-worker-a",
+        }
+
+    server = SimpleNamespace(
+        asset_review_notification_worker_health={
+            "status": "running", "worker_id": "notify-worker-a",
+            "provider_channels": ["internal.chat"],
+            "metrics": Worker.metrics,
+        }
+    )
+    with pytest.raises(HTTPException) as denied:
+        await get_asset_review_notification_worker_health(server=server, user=_user(42))
+    assert denied.value.status_code == 403
+
+    admin = User(id=1, username="health-admin", role="admin", display_name=None)
+    result = await get_asset_review_notification_worker_health(server=server, user=admin)
+    assert result["status"] == "running"
+    assert result["worker_id"] == "notify-worker-a"
+    assert result["provider_channels"] == ["internal.chat"]
+    assert result["metrics"]["sent"] == 2
+    assert "credentials" not in result
