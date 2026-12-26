@@ -43,3 +43,21 @@ describe("assetReviewApi.listWorkflowRuns", () => {
     );
   });
 });
+
+
+describe("assetReviewApi.retryWorkflowRun", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("posts to the encoded run retry endpoint without client-controlled retry data", async () => {
+    vi.mocked(request).mockResolvedValue({ run: { run_id: "run/one", status: "queued" } });
+
+    await assetReviewApi.retryWorkflowRun("run/one");
+
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/workflow-runs/run%2Fone/retry",
+      { method: "POST" },
+    );
+  });
+});
