@@ -161,3 +161,60 @@ def test_billing_import_validates_digest_and_record_count(tmp_path: Path) -> Non
             records=[{}],
         )
     pool.close()
+
+
+def test_billing_mapping_versions_are_immutable_and_duplicate_keys_are_quarantined(
+    tmp_path: Path,
+) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    field_map = {
+        "external_record_key": "id",
+        "model_ref": "model",
+        "operation": "operation",
+        "occurred_at": "timestamp",
+        "currency": "currency",
+        "amount": "amount",
+    }
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        provider_key="provider.immutable",
+        mapping_version="v1",
+        field_map=field_map,
+    )
+    with pytest.raises(ValueError, match="immutable"):
+        repo.save_billing_mapping_profile(
+            project_id=project_id,
+            actor_user_id=owner_id,
+            provider_key="provider.immutable",
+            mapping_version="v1",
+            field_map={**field_map, "model_ref": "renamed_model"},
+        )
+
+    rows = [
+        {"id": "same-key", "model": "model-a", "operation": "generate",
+         "timestamp": 1800000000, "currency": "USD", "amount": "0.1"},
+        {"id": "same-key", "model": "model-b", "operation": "generate",
+         "timestamp": 1800000001, "currency": "USD", "amount": "0.2"},
+        {"id": "unique-key", "model": "model-c", "operation": "generate",
+         "timestamp": 1800000002, "currency": "USD", "amount": "0.3"},
+    ]
+    digest = hashlib.sha256(b"duplicate-records").hexdigest()
+    imported = repo.create_billing_import(
+        project_id=project_id,
+        mapping_id=mapping["mapping_id"],
+        imported_by=owner_id,
+        source_filename="duplicate-keys.json",
+        source_sha256=digest,
+        records=rows,
+    )
+    assert imported["valid_count"] == 2
+    assert imported["invalid_count"] == 1
+    lines = repo.list_billing_import_lines(
+        project_id=project_id, import_id=imported["import_id"], limit=10
+    )
+    assert [line["match_status"] for line in lines["items"]] == [
+        "pending", "ignored", "pending"
+    ]
+    assert "duplicated" in lines["items"][1]["validation_errors"][0]
+    pool.close()
