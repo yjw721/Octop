@@ -376,6 +376,11 @@ class OctopServer:
         self._ldap_bind_throttle: LdapBindThrottle | None = None
         self._ldap_bind_throttle_services: SharedServices | None = None
         self._asset_review_worker_service: Any | None = None
+        self._asset_review_notification_worker_service: Any | None = None
+        from octop.infra.asset_review.billing_notification_providers import (  # noqa: PLC0415
+            BillingNotificationProviderRegistry,
+        )
+        self._asset_review_notification_providers = BillingNotificationProviderRegistry()
 
     async def start_asset_review_worker(
         self,
@@ -440,6 +445,82 @@ class OctopServer:
         await service.start()
         self._asset_review_worker_service = service
         logger.info("Asset Review workflow worker started: %s", service.worker_id)
+
+    def register_asset_review_notification_provider(
+        self, channel_key: str, provider: Any,
+    ) -> None:
+        """Register an explicitly configured notification channel during startup composition."""
+        self._asset_review_notification_providers.register(channel_key, provider)
+
+    async def start_asset_review_notification_worker(
+        self,
+        *,
+        worker_id: str | None = None,
+        lease_seconds: int | None = None,
+        idle_poll_seconds: float | None = None,
+        batch_size: int | None = None,
+        send_timeout_seconds: float | None = None,
+        retry_base_seconds: int | None = None,
+        retry_max_seconds: int | None = None,
+        max_attempts: int | None = None,
+    ) -> None:
+        """Start the outbox delivery worker only when providers are explicitly registered."""
+        if self.services is None:
+            raise RuntimeError("shared services must be ready before starting notification worker")
+        if self._asset_review_notification_worker_service is not None:
+            if self._asset_review_notification_worker_service.running:
+                return
+            raise RuntimeError("Asset Review notification worker service is already attached")
+
+        from octop.infra.asset_review.billing_notification_worker import (  # noqa: PLC0415
+            BillingNotificationWorkerService,
+        )
+        from octop.infra.db.repos.asset_review import AssetReviewRepo  # noqa: PLC0415
+
+        def _setting(name: str, default: Any, cast: Any, minimum: Any, maximum: Any) -> Any:
+            raw = os.environ.get(name)
+            value = default if raw is None or not raw.strip() else cast(raw)
+            if value < minimum or value > maximum:
+                raise ValueError(f"{name} must be between {minimum} and {maximum}")
+            return value
+
+        configured_worker_id = (
+            worker_id or os.environ.get("OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID")
+            or f"octop-{self.instance_id}-asset-review-notifications"
+        )
+        service = BillingNotificationWorkerService(
+            repository=AssetReviewRepo(self.services.db),
+            providers=self._asset_review_notification_providers,
+            worker_id=configured_worker_id,
+            lease_seconds=lease_seconds if lease_seconds is not None else _setting(
+                "OCTOP_ASSET_REVIEW_NOTIFICATION_LEASE_SECONDS", 60, int, 5, 3600,
+            ),
+            idle_poll_seconds=idle_poll_seconds if idle_poll_seconds is not None else _setting(
+                "OCTOP_ASSET_REVIEW_NOTIFICATION_POLL_SECONDS", 2.0, float, 0.05, 60.0,
+            ),
+            batch_size=batch_size if batch_size is not None else _setting(
+                "OCTOP_ASSET_REVIEW_NOTIFICATION_BATCH_SIZE", 20, int, 1, 200,
+            ),
+            send_timeout_seconds=send_timeout_seconds if send_timeout_seconds is not None else _setting(
+                "OCTOP_ASSET_REVIEW_NOTIFICATION_SEND_TIMEOUT_SECONDS", 30.0, float, 0.1, 3600.0,
+            ),
+            retry_base_seconds=retry_base_seconds if retry_base_seconds is not None else _setting(
+                "OCTOP_ASSET_REVIEW_NOTIFICATION_RETRY_BASE_SECONDS", 60, int, 0, 86400,
+            ),
+            retry_max_seconds=retry_max_seconds if retry_max_seconds is not None else _setting(
+                "OCTOP_ASSET_REVIEW_NOTIFICATION_RETRY_MAX_SECONDS", 3600, int, 0, 604800,
+            ),
+            max_attempts=max_attempts if max_attempts is not None else _setting(
+                "OCTOP_ASSET_REVIEW_NOTIFICATION_MAX_ATTEMPTS", 5, int, 1, 100,
+            ),
+        )
+        await service.start()
+        self._asset_review_notification_worker_service = service
+        logger.info(
+            "Asset Review billing notification worker started: %s (channels=%s)",
+            service.worker_id,
+            self._asset_review_notification_providers.channel_keys,
+        )
 
     # Backward compat: expose user_manager directly
     @property
@@ -853,6 +934,11 @@ class OctopServer:
             register_chapter_generation_agent(asset_review_agents, self)
             await self.start_asset_review_worker(asset_review_agents)
 
+        notification_worker_enabled = os.environ.get(
+            "OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED", "0"
+        ).strip().lower()
+        if self._serve_background and notification_worker_enabled not in {"0", "false", "no", "off"}:
+            await self.start_asset_review_notification_worker()
 
     def _start_theme_sync_loop(self) -> None:
         from octop.infra.theme_sync import (  # noqa: PLC0415
@@ -1020,6 +1106,15 @@ class OctopServer:
                     await worker_service.stop()
                 except Exception:
                     logger.exception("Asset Review workflow worker shutdown failed")
+            notification_worker, self._asset_review_notification_worker_service = (
+                self._asset_review_notification_worker_service,
+                None,
+            )
+            if notification_worker is not None:
+                try:
+                    await notification_worker.stop()
+                except Exception:
+                    logger.exception("Asset Review notification worker shutdown failed")
             theme_task = getattr(self, "_theme_sync_task", None)
             if theme_task is not None and not theme_task.done():
                 theme_task.cancel()
