@@ -2228,7 +2228,9 @@ class AssetReviewRepo:
                         new_ulid(), run_id, node.node_id, node.agent_type,
                         json.dumps(list(node.depends_on), ensure_ascii=False),
                         json.dumps(dict(node.input_mapping), ensure_ascii=False),
-                        node.retry.max_attempts, int(node.retry.delay_seconds), node.timeout_seconds, ts, ts, ts,
+                        json.dumps(node.recovery_policy.as_dict(), ensure_ascii=False, sort_keys=True),
+                        node.retry.max_attempts, int(node.retry.delay_seconds), node.timeout_seconds,
+                        ts, ts, ts,
                     ),
                 )
             self._record_workflow_event(
@@ -2275,7 +2277,12 @@ class AssetReviewRepo:
         result["nodes"] = []
         for node in nodes:
             item = dict(node)
-            for key in ("depends_on_json", "input_mapping_json", "output_json"):
+            for key in (
+                "depends_on_json",
+                "input_mapping_json",
+                "output_json",
+                "recovery_policy_json",
+            ):
                 item[key.removesuffix("_json")] = json.loads(item.pop(key) or "{}")
             result["nodes"].append(item)
         result["events"] = []
