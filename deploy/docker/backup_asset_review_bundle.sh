@@ -32,6 +32,10 @@ esac
 mkdir -p "$OUTPUT_DIR"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
 BATCH_DIR="$OUTPUT_DIR/$BATCH_ID"
+[ ! -e "$BATCH_DIR" ] && [ ! -L "$BATCH_DIR" ] || {
+    echo "Refusing to overwrite existing backup batch: $BATCH_DIR" >&2
+    exit 1
+}
 STAGE_DIR=""
 BATCH_DIR_CREATED=false
 COMPLETE=false
