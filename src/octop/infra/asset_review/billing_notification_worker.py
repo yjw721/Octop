@@ -69,7 +69,7 @@ class BillingNotificationWorkerService:
         self._max_attempts = max_attempts
         self._evaluation_interval_seconds = evaluation_interval_seconds
         self._evaluation_batch_size = evaluation_batch_size
-        self._last_evaluation_monotonic = 0.0
+        self._last_evaluation_monotonic: float | None = None
         self._stop_event: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
 
@@ -84,7 +84,10 @@ class BillingNotificationWorkerService:
     async def run_once(self) -> int:
         """Evaluate due rules on schedule, then deliver one bounded outbox batch."""
         monotonic_now = time.monotonic()
-        if monotonic_now - self._last_evaluation_monotonic >= self._evaluation_interval_seconds:
+        if (
+            self._last_evaluation_monotonic is None
+            or monotonic_now - self._last_evaluation_monotonic >= self._evaluation_interval_seconds
+        ):
             self._repository.enqueue_due_billing_sla_notifications(
                 limit=self._evaluation_batch_size,
             )
