@@ -255,6 +255,37 @@ export interface AssetReviewBillingImport {
   updated_at: number;
 }
 
+export interface AssetReviewBillingImportBatchItem {
+  batch_item_id: string;
+  batch_id: string;
+  project_id: string;
+  item_index: number;
+  source_filename: string;
+  source_sheet_name: string;
+  status: "pending" | "processing" | "succeeded" | "failed";
+  source_sha256?: string | null;
+  import_id?: string | null;
+  parsed_record_count?: number | null;
+  error_message: string;
+  attempt_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AssetReviewBillingImportBatch {
+  batch_id: string;
+  project_id: string;
+  mapping_id: string;
+  status: "pending" | "processing" | "completed" | "partial" | "failed";
+  total_files: number;
+  succeeded_files: number;
+  failed_files: number;
+  created_by: number;
+  created_at: number;
+  updated_at: number;
+  items: AssetReviewBillingImportBatchItem[];
+}
+
 export interface AssetReviewBillingImportLine {
   line_id: string;
   import_id: string;
@@ -796,17 +827,46 @@ export const assetReviewApi = {
       },
     );
   },
+  createBillingImportBatch: (
+    projectId: string,
+    mappingId: string,
+    items: Array<{ source_filename: string; source_sheet_name?: string }>,
+  ) => request<{ batch: AssetReviewBillingImportBatch }>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-import-batches`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        mapping_id: mappingId,
+        items: items.map((item) => ({
+          source_filename: item.source_filename,
+          source_sheet_name: item.source_sheet_name ?? "",
+        })),
+      }),
+    },
+  ),
+  listBillingImportBatches: (projectId: string, limit = 50, offset = 0) =>
+    request<{ items: AssetReviewBillingImportBatch[]; total: number; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-import-batches?limit=${limit}&offset=${offset}`,
+    ),
+  getBillingImportBatch: (projectId: string, batchId: string) =>
+    request<{ batch: AssetReviewBillingImportBatch }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-import-batches/${encodeURIComponent(batchId)}`,
+    ),
   createBillingFileImport: (
     projectId: string,
     mappingId: string,
     file: File,
     sheetName?: string,
+    batchId?: string,
+    batchItemId?: string,
   ) => {
     const params = new URLSearchParams({
       mapping_id: mappingId,
       filename: file.name,
     });
     if (sheetName) params.set("sheet_name", sheetName);
+    if (batchId) params.set("batch_id", batchId);
+    if (batchItemId) params.set("batch_item_id", batchItemId);
     return request<{
       import: AssetReviewBillingImport;
       parsed_record_count: number;
