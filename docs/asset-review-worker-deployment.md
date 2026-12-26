@@ -703,3 +703,28 @@ event creation, currency isolation, repeated-evaluation idempotency, status
 history, project isolation, API authorization and Dashboard request contracts;
 they have been committed but must run in the supported CI environment before
 acceptance.
+
+
+## Model invocation detail query and cost traceability
+
+The project model invocation endpoint supports bounded server-side pagination
+(`limit` 1–200 and non-negative `offset`) and optional filters for report,
+workflow run, node execution, invocation status, pricing status, model reference
+and the half-open creation-time interval. The response includes the matching
+total count so clients can page without loading the complete audit history.
+
+Returned fields are invocation telemetry and pricing metadata only: invocation
+and project/report/workflow/node identifiers, actor, model and operation,
+status, latency, token usage, pricing version/currency/snapshot, estimated cost
+components, error category and timestamps. Prompt and response bodies are not
+stored or returned; prompt/response hashes and version identifiers remain
+metadata, not content.
+
+The Dashboard model cost view uses the same report and date filters as the
+summary, adds invocation and pricing status filters, and renders server-paged
+detail rows. Estimated costs are displayed only when a recorded total and
+currency exist. Usage-incomplete, unavailable and not-estimated calls remain
+visible without being coerced to zero cost. Workflow and node identifiers
+provide drill-through correlation keys for the existing workflow task center;
+this increment does not expose or infer node details from untrusted model
+payloads.
