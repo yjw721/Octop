@@ -2605,6 +2605,12 @@ class AssetReviewRepo:
                 item["match_status"] = "ignored"
             seen_external_keys.add(key)
         with self._db.transaction() as conn:
+            project_sql = "SELECT project_id FROM asset_review_projects WHERE project_id = ?"
+            if self._db.dialect == "postgresql":
+                project_sql += " FOR UPDATE"
+            project_row = conn.execute(project_sql, (project_id,)).fetchone()
+            if project_row is None:
+                raise LookupError("project not found")
             existing = conn.execute(
                 "SELECT import_id FROM asset_review_billing_imports WHERE project_id = ? "
                 "AND provider_key = ? AND source_sha256 = ? AND mapping_version = ?",
