@@ -19,7 +19,7 @@ describe("assetReviewApi billing import contracts", () => {
         provider_key: "provider.custom",
         mapping_version: "schema-v2",
         mapping: { field_map: { model_ref: "payload.model" } },
-        enabled: true,
+        enabled: false,
         created_by: 7,
         created_at: 100,
         updated_at: 100,
@@ -41,7 +41,7 @@ describe("assetReviewApi billing import contracts", () => {
           provider_key: "provider.custom",
           mapping_version: "schema-v2",
           field_map: { model_ref: "payload.model" },
-          enabled: true,
+          enabled: false,
         }),
       },
     );
@@ -138,3 +138,42 @@ describe("assetReviewApi billing import contracts", () => {
     expect(result.counts.ambiguous).toBe(1);
   });
 });
+
+
+  it("validates a mapping against the complete file and publishes only by mapping id", async () => {
+    const file = new File(["id,model,operation,timestamp,currency,amount"], "usage.csv", {
+      type: "text/csv",
+    });
+    vi.mocked(request)
+      .mockResolvedValueOnce({
+        validation: {
+          validation_id: "validation-one",
+          validation_status: "passed",
+          record_count: 1,
+          valid_count: 1,
+          invalid_count: 0,
+          result: { missing_mapping_fields: [], issues: [], issues_truncated: false, issue_limit: 100 },
+        },
+      })
+      .mockResolvedValueOnce({ mapping: { mapping_id: "mapping-one", enabled: true } });
+    const validation = await assetReviewApi.validateBillingMappingProfile(
+      "project-one", "mapping-one", file,
+    );
+    await assetReviewApi.publishBillingMappingProfile("project-one", "mapping-one");
+
+    expect(request).toHaveBeenNthCalledWith(
+      1,
+      "/asset-review/projects/project-one/billing-mapping-profiles/mapping-one/validate?filename=usage.csv",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      },
+    );
+    expect(request).toHaveBeenNthCalledWith(
+      2,
+      "/asset-review/projects/project-one/billing-mapping-profiles/mapping-one/publish",
+      { method: "POST" },
+    );
+    expect(validation.validation.validation_status).toBe("passed");
+  });
