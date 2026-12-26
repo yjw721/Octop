@@ -1475,6 +1475,10 @@ creates one batch directory containing:
 The operator resolves the document mount from the merged Compose model using
 `OCTOP_DOCUMENTS_SERVICE` and
 `OCTOP_DOCUMENTS_MOUNT_TARGET`; it does not guess the Docker volume name.
+The backup operator reads these non-secret settings, as well as `OCTOP_PG_USER`,
+`OCTOP_PG_DB` and `OCTOP_BACKUP_WRITER_SERVICES`, from the configured Compose
+`.env` file when they are not explicitly exported in the invoking shell. It
+parses those values as data and never sources the `.env` file as shell code.
 The current bundle format requires a named Docker volume (not a bind mount)
 and resolves its actual name using Compose volume labels. The PostgreSQL image
 is used as an isolated archive utility container, so that image must provide
