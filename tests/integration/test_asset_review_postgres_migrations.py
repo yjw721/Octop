@@ -11,7 +11,7 @@ import pytest
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
 
 
-def test_asset_review_postgres_migrations_033_through_057() -> None:
+def test_asset_review_postgres_migrations_033_through_058() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -27,9 +27,9 @@ def test_asset_review_postgres_migrations_033_through_057() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 57
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 58
             ]
-            assert [version for version, _ in migrations] == list(range(33, 58))
+            assert [version for version, _ in migrations] == list(range(33, 59))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -58,7 +58,7 @@ def test_asset_review_postgres_migrations_033_through_057() -> None:
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 57
+            assert version == 58
 
             # A restored database can have an older watermark than its physical
             # schema; the later Asset Review migrations must be replay-safe.
@@ -102,6 +102,13 @@ def test_asset_review_postgres_migrations_033_through_057() -> None:
                 "AND NOT tgisinternal"
             ).fetchone()
             assert immutable_trigger is not None
+            validation_trigger = conn.execute(
+                "SELECT tgname FROM pg_trigger "
+                "WHERE tgrelid = 'asset_review_billing_mapping_validations'::regclass "
+                "AND tgname = 'trg_asset_review_billing_mapping_validations_immutable' "
+                "AND NOT tgisinternal"
+            ).fetchone()
+            assert validation_trigger is not None
 
             workflow_tables = {
                 row[0]
@@ -124,6 +131,7 @@ def test_asset_review_postgres_migrations_033_through_057() -> None:
             assert "asset_review_workflow_side_effects" in workflow_tables
             assert "asset_review_workflow_side_effect_events" in workflow_tables
             assert "asset_review_billing_mapping_events" in workflow_tables
+            assert "asset_review_billing_mapping_validations" in workflow_tables
             side_effect_columns = {
                 row[0]
                 for row in conn.execute(
