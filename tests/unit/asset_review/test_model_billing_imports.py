@@ -1177,6 +1177,18 @@ def test_billing_review_sla_policy_deadline_extension_and_overdue_queue(tmp_path
     )
     assert overdue["total"] == 1
     assert overdue["items"][0]["sla_state"] == "overdue"
+    summary = repo.summarize_billing_review_sla(
+        project_id=project_id, as_of=int(task["due_at"]) + 1,
+    )
+    assert summary["overall"]["total_tasks"] == 1
+    assert summary["overall"]["sla_tasks"] == 1
+    assert summary["overall"]["active_overdue"] == 1
+    assert summary["overall"]["on_time_rate"] is None
+    assert summary["by_task_type"][0]["key"] == "custom-review"
+    with pytest.raises(ValueError, match="created_after"):
+        repo.summarize_billing_review_sla(
+            project_id=project_id, created_after=20, created_before=10,
+        )
     extension = repo.create_billing_task_extension_request(
         project_id=project_id, task_id=task["task_id"], requested_by=owner_id,
         requested_due_at=int(task["due_at"]) + 3600, rationale="补充核验所需资料",
@@ -1199,6 +1211,15 @@ def test_billing_review_sla_policy_deadline_extension_and_overdue_queue(tmp_path
     assert repo.list_billing_task_extension_events(
         project_id=project_id, task_id=task["task_id"],
     )["total"] == 2
+    repo.update_billing_review_task(
+        project_id=project_id, task_id=task["task_id"], actor_user_id=owner_id,
+        status="completed", comment="复核完成",
+    )
+    completed_summary = repo.summarize_billing_review_sla(project_id=project_id)
+    assert completed_summary["overall"]["completed_tasks"] == 1
+    assert completed_summary["overall"]["completed_on_time"] == 1
+    assert completed_summary["overall"]["completed_late"] == 0
+    assert completed_summary["overall"]["average_processing_seconds"] is not None
     revised = repo.save_billing_sla_policy(
         project_id=project_id, actor_user_id=owner_id,
         task_type="custom-review", duration_seconds=120, enabled=False,
