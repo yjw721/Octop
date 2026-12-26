@@ -174,7 +174,11 @@ docker compose --project-name asset-review --env-file .env \
 ```
 
 Review container logs and application health before accepting business traffic.
-Back up PostgreSQL and the host data directory before upgrades.
+For a coordinated PostgreSQL + report-document snapshot, stop all Web/Worker
+writers and run `deploy/docker/backup_asset_review_bundle.sh` from the extracted
+package. The resulting batch directory is complete only when
+`manifest.json.sha256` exists and validates. A PostgreSQL-only dump does not
+include the separate report-document volume.
 
 ## Important deployment constraints
 
