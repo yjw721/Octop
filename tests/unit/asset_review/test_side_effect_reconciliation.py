@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import pytest
 
 from octop.infra.asset_review.side_effect_reconciliation import (
@@ -166,3 +167,80 @@ def test_provider_registry_rejects_duplicate_configuration_references() -> None:
     registry.register("provider", adapter)
     with pytest.raises(ValueError, match="already registered"):
         registry.register("provider", adapter)
+
+
+
+@pytest.mark.asyncio
+async def test_provider_lookup_timeout_does_not_change_ledger_or_allow_replay() -> None:
+    class _HangingAdapter:
+        async def lookup(
+            self, *, idempotency_key: str, external_reference: str
+        ) -> ProviderReconciliationResult:
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+    registry = ProviderReconciliationRegistry()
+    registry.register("provider", _HangingAdapter())
+    repository = _FakeRepository()
+    result = await reconcile_workflow_side_effect(
+        repository=repository,
+        side_effect={
+            "effect_id": "effect-timeout",
+            "status": "submitted",
+            "provider_ref": "provider",
+            "provider_idempotency_key": "stable-key",
+        },
+        registry=registry,
+        lookup_timeout_seconds=0.1,
+    )
+    assert result == {
+        "status": "lookup_timed_out",
+        "effect_id": "effect-timeout",
+        "state_changed": False,
+        "automatic_replay_permitted": False,
+    }
+    assert repository.finished == []
+
+
+@pytest.mark.asyncio
+async def test_provider_lookup_requires_complete_identity_contract() -> None:
+    adapter = _FakeProviderAdapter(ProviderReconciliationResult(status="succeeded"))
+    registry = ProviderReconciliationRegistry()
+    registry.register("provider", adapter)
+    repository = _FakeRepository()
+    result = await reconcile_workflow_side_effect(
+        repository=repository,
+        side_effect={
+            "effect_id": "effect-missing-key",
+            "status": "unknown",
+            "provider_ref": "provider",
+            "provider_idempotency_key": "",
+        },
+        registry=registry,
+    )
+    assert result["status"] == "invalid_lookup_contract"
+    assert result["state_changed"] is False
+    assert result["automatic_replay_permitted"] is False
+    assert adapter.lookups == []
+    assert repository.finished == []
+
+
+@pytest.mark.asyncio
+async def test_provider_lookup_rejects_out_of_range_timeout() -> None:
+    registry = ProviderReconciliationRegistry()
+    registry.register(
+        "provider",
+        _FakeProviderAdapter(ProviderReconciliationResult(status="pending")),
+    )
+    with pytest.raises(ValueError, match="lookup_timeout_seconds"):
+        await reconcile_workflow_side_effect(
+            repository=_FakeRepository(),
+            side_effect={
+                "effect_id": "effect-invalid-timeout",
+                "status": "submitted",
+                "provider_ref": "provider",
+                "provider_idempotency_key": "stable-key",
+            },
+            registry=registry,
+            lookup_timeout_seconds=0,
+        )
