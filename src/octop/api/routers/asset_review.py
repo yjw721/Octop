@@ -1870,9 +1870,40 @@ async def generate_report_section(
             ),
             timeout=150,
         )
+    except asyncio.CancelledError:
+        # Cancellation only stops the local await; it cannot prove the remote
+        # model provider did not finish processing the request.
+        invocation_status = "timed_out"
+        invocation_error = "cancelled_outcome_unknown"
+        elapsed_ms = max(
+            0,
+            int((asyncio.get_running_loop().time() - invocation_started) * 1000),
+        )
+        try:
+            repo.record_model_invocation(
+                project_id=str(report["project_id"]),
+                report_id=report_id,
+                **workflow_audit_fields(),
+                actor_user_id=user.id,
+                model_ref=model_ref,
+                operation="chapter_generation",
+                prompt_version=prompt["prompt_version"],
+                prompt_sha256=hashlib.sha256(
+                    (prompt["system"] + "\\n" + prompt["user"]).encode("utf-8")
+                ).hexdigest(),
+                status=invocation_status,
+                latency_ms=elapsed_ms,
+                error_category=invocation_error,
+            )
+        except Exception as audit_exc:
+            raise HTTPException(
+                status_code=503,
+                detail="model invocation audit could not be persisted",
+            ) from audit_exc
+        raise
     except TimeoutError as exc:
         invocation_status = "timed_out"
-        invocation_error = "timeout"
+        invocation_error = "timeout_outcome_unknown"
         elapsed_ms = max(0, int((asyncio.get_running_loop().time() - invocation_started) * 1000))
         try:
             repo.record_model_invocation(
