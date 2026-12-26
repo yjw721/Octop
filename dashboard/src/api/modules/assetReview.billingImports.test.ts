@@ -105,6 +105,26 @@ describe("assetReviewApi billing import contracts", () => {
     expect(lines.offset).toBe(10);
   });
 
+  it("submits a manual billing decision with a required rationale", async () => {
+    vi.mocked(request).mockResolvedValue({ line_id: "line-one", match_status: "matched" });
+    await assetReviewApi.reviewBillingImportLine("project-one", "import-one", "line-one", {
+      decision: "confirm",
+      invocation_id: "invocation-one",
+      rationale: "matched against provider trace",
+    });
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/billing-imports/import-one/lines/line-one/review",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          decision: "confirm",
+          invocation_id: "invocation-one",
+          rationale: "matched against provider trace",
+        }),
+      },
+    );
+  });
+
   it("calls the strict billing reconciliation endpoint", async () => {
     vi.mocked(request).mockResolvedValue({
       import: { import_id: "import-one", status: "reconciled" },
