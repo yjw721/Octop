@@ -187,7 +187,7 @@ def test_offline_export_includes_database_backup_and_restore_utilities() -> None
 def test_coordinated_backup_requires_stopped_writers_and_resolves_document_volume() -> None:
     script = (DOCKER_DIR / "backup_asset_review_bundle.sh").read_text(encoding="utf-8")
     assert "OCTOP_BACKUP_WRITER_SERVICES" in script
-    assert "def read_env_setting():" in script
+    assert "read_env_setting() {" in script
     assert "Never source the file as shell code" in script
     assert "read_env_setting OCTOP_PG_USER" in script
     assert "read_env_setting OCTOP_PG_DB" in script
