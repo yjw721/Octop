@@ -1182,3 +1182,60 @@ PostgreSQL，则使用前述外部数据库部署方式，不启用 offline over
 目标服务器架构一致。导出成功只证明本机镜像和归档文件已打包，不代表
 目标内网服务器的安装、迁移、模型连接、备份恢复或验收测试已经通过。
 正式交付前必须在与客户环境等价的隔离环境完成安装和恢复演练。
+
+
+## PostgreSQL backup and restore for offline deployments
+
+The offline Compose stack includes a PostgreSQL service named `postgres`.
+The repository provides two operator scripts:
+
+- `deploy/docker/backup_asset_review_postgres.sh`: creates a PostgreSQL
+  custom-format dump, validates its archive directory listing, and writes a
+  SHA-256 sidecar. Existing backup names are never overwritten.
+- `deploy/docker/restore_asset_review_postgres.sh`: verifies the sidecar and
+  PostgreSQL archive format before it makes any database changes. Restore is
+  deliberately destructive and requires both
+  `OCTOP_RESTORE_ALLOW_DESTRUCTIVE=YES` and an exact
+  `OCTOP_RESTORE_CONFIRM_DB` match.
+
+Set `OCTOP_COMPOSE_ENV_FILE` to the deployment Compose environment file when
+it is not the repository-root `.env`. The scripts use the same three Compose
+files and project name (`asset-review`) as the offline installation. Database
+name and user are configurable through `OCTOP_PG_DB` and `OCTOP_PG_USER`;
+backup output can be changed with `OCTOP_BACKUP_DIR`.
+
+Create a backup:
+
+```bash
+OCTOP_COMPOSE_ENV_FILE=/opt/asset-review/.env \
+  bash deploy/docker/backup_asset_review_postgres.sh
+```
+
+Restore procedure (perform only during a maintenance window):
+
+1. Stop the Web/API service and every report/notification Worker so no process
+   writes to the database.
+2. Take and retain a separate fresh backup of the current database.
+3. Verify the target database name and the backup file plus its
+   `.sha256` sidecar.
+4. Run the restore with explicit destructive confirmation:
+
+```bash
+OCTOP_COMPOSE_ENV_FILE=/opt/asset-review/.env \
+OCTOP_PG_DB=octop \
+OCTOP_RESTORE_ALLOW_DESTRUCTIVE=YES \
+OCTOP_RESTORE_CONFIRM_DB=octop \
+  bash deploy/docker/restore_asset_review_postgres.sh \
+  /opt/asset-review/backups/asset-review-octop-20261226T120000Z.dump
+```
+
+5. Verify database migration compatibility, application startup, report
+   documents in the shared document volume, and representative report/review
+   workflows before restoring business traffic.
+
+The restore utility recreates the configured database and therefore removes
+its current contents. It does not restore the separate Asset Review document
+volume, local OCTOP state volumes, model weights, or external object storage.
+Those storage systems require their own coordinated backup and restore policy.
+A successful `pg_restore` is not a complete disaster-recovery acceptance test;
+perform periodic isolated restore drills and record their results.
