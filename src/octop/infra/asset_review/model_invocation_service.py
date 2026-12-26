@@ -45,6 +45,7 @@ class ModelInvocationResult:
     input_tokens: int | None
     output_tokens: int | None
     total_tokens: int | None
+    cached_input_tokens: int | None = None
 
 
 def _non_negative_int(value: Any) -> int | None:
