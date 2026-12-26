@@ -143,12 +143,28 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     {
       title: "操作",
       key: "action",
-      render: (_, row) => <Button size="small" onClick={() => {
-        setActiveImportId(row.import_id);
-        setLinePage(1);
-        setLinesOpen(true);
-        void loadLines(row.import_id, 1);
-      }}>查看明细</Button>,
+      render: (_, row) => (
+        <Space size="small">
+          <Button size="small" onClick={() => {
+            setActiveImportId(row.import_id);
+            setLinePage(1);
+            setLinesOpen(true);
+            void loadLines(row.import_id, 1);
+          }}>查看明细</Button>
+          <Button size="small" type="primary" disabled={row.status !== "staged"} onClick={async () => {
+            try {
+              const result = await assetReviewApi.reconcileBillingImport(projectId, row.import_id);
+              message.success(`对账完成：匹配 ${result.counts.matched}，歧义 ${result.counts.ambiguous}，未匹配 ${result.counts.unmatched}，不一致 ${result.counts.mismatch}`);
+              setActiveImportId(row.import_id);
+              setLinePage(1);
+              setLinesOpen(true);
+              await Promise.all([load(), loadLines(row.import_id, 1)]);
+            } catch (error) {
+              message.error(error instanceof Error ? error.message : "账单自动对账失败");
+            }
+          }}>执行对账</Button>
+        </Space>
+      ),
     },
   ];
 
@@ -163,7 +179,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
-          message="当前阶段完成账单供应商与平台模型供应商的显式配置关联及账单暂存。尚未执行模型调用自动匹配、差异判定或财务确认；原始账单记录按项目权限保存。"
+          message="自动对账仅使用精确供应商请求 ID，并校验模型供应商、模型、操作和可用 Token。多候选进入歧义，缺少 ID 不猜测；成本比较仅在估算成本和币种可比时执行。匹配结果不是财务确认或入账。"
         />
         <Typography.Text strong>配置供应商字段映射</Typography.Text>
         <Space wrap style={{ display: "flex", margin: "8px 0 12px" }}>
