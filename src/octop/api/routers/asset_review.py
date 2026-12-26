@@ -1354,6 +1354,21 @@ async def decide_workflow_recovery_approval(
     if not can_decide or int(approval["requested_by"]) == user.id:
         raise HTTPException(status_code=404, detail="recovery approval not found")
     try:
+        current_analysis = analyze_workflow_recovery(run)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="workflow recovery analysis is no longer valid",
+        ) from exc
+    if (
+        current_analysis["run_status"] != "failed"
+        or current_analysis != approval["analysis"]
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="workflow state changed after the recovery request; submit a new review",
+        )
+    try:
         decided = repo.decide_workflow_recovery_approval(
             approval_id=approval_id,
             actor_user_id=user.id,
