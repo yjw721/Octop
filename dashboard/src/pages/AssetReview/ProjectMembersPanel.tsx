@@ -19,7 +19,7 @@ import {
   type AssetReviewProjectRole,
 } from "../../api/modules/assetReview";
 
-type Props = { projectId: string };
+type Props = { projectId: string; canManage: boolean };
 
 const roleOptions: Array<{
   value: Exclude<AssetReviewProjectRole, "project_owner">;
@@ -39,7 +39,7 @@ const roleLabels: Record<AssetReviewProjectRole, string> = {
   viewer: "只读人员",
 };
 
-export default function ProjectMembersPanel({ projectId }: Props) {
+export default function ProjectMembersPanel({ projectId, canManage }: Props) {
   const [members, setMembers] = useState<AssetReviewProjectMember[]>([]);
   const [events, setEvents] = useState<AssetReviewProjectMemberEvent[]>([]);
   const [userId, setUserId] = useState<number | null>(null);
@@ -134,8 +134,10 @@ export default function ProjectMembersPanel({ projectId }: Props) {
       dataIndex: "role",
       width: 180,
       render: (value: AssetReviewProjectRole, item) =>
-        value === "project_owner" ? (
-          <Tag color="blue">{roleLabels[value]}</Tag>
+        value === "project_owner" || !canManage ? (
+          <Tag color={value === "project_owner" ? "blue" : "default"}>
+            {roleLabels[value]}
+          </Tag>
         ) : (
           <Select
             size="small"
@@ -158,7 +160,7 @@ export default function ProjectMembersPanel({ projectId }: Props) {
       key: "actions",
       width: 90,
       render: (_, item) =>
-        item.role === "project_owner" ? null : (
+        item.role === "project_owner" || !canManage ? null : (
           <Popconfirm
             title="确定移除该项目成员？"
             description="移除后，该用户将无法继续访问本项目。"
@@ -177,28 +179,32 @@ export default function ProjectMembersPanel({ projectId }: Props) {
       style={{ marginBottom: 16 }}
       extra={<Button size="small" onClick={() => void load()} loading={loading}>刷新</Button>}
     >
-      <Space wrap style={{ marginBottom: 12 }}>
-        <InputNumber
-          min={1}
-          precision={0}
-          value={userId}
-          placeholder="用户 ID"
-          onChange={setUserId}
-          style={{ width: 150 }}
-        />
-        <Select
-          value={role}
-          options={roleOptions}
-          onChange={(value: Exclude<AssetReviewProjectRole, "project_owner">) => setRole(value)}
-          style={{ width: 170 }}
-        />
-        <Button type="primary" onClick={() => void addMember()} loading={saving}>
-          添加成员
-        </Button>
-      </Space>
-      <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-        项目负责人可管理成员。当前通过用户 ID 添加成员；后续接入企业用户目录后可改为姓名/账号检索。
-      </Typography.Paragraph>
+      {canManage ? (
+        <>
+          <Space wrap style={{ marginBottom: 12 }}>
+            <InputNumber
+              min={1}
+              precision={0}
+              value={userId}
+              placeholder="用户 ID"
+              onChange={setUserId}
+              style={{ width: 150 }}
+            />
+            <Select
+              value={role}
+              options={roleOptions}
+              onChange={(value: Exclude<AssetReviewProjectRole, "project_owner">) => setRole(value)}
+              style={{ width: 170 }}
+            />
+            <Button type="primary" onClick={() => void addMember()} loading={saving}>
+              添加成员
+            </Button>
+          </Space>
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+            当前通过用户 ID 添加成员；后续接入企业用户目录后可改为姓名/账号检索。
+          </Typography.Paragraph>
+        </>
+      ) : null}
       <Table
         rowKey="user_id"
         size="small"
