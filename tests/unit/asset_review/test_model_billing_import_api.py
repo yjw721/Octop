@@ -33,6 +33,7 @@ from octop.api.routers.asset_review import (
     list_project_unmatched_model_invocations,
     generate_project_billing_review_tasks,
     list_project_billing_review_tasks,
+    get_project_billing_review_task_detail,
     update_project_billing_review_task,
     list_project_billing_review_task_events,
     BillingReviewTaskGenerate,
@@ -874,6 +875,16 @@ async def test_billing_review_task_api_enforces_project_membership_and_assignmen
     )
     assert listed["total"] == 1
     task_id = listed["items"][0]["task_id"]
+    detail = await get_project_billing_review_task_detail(
+        project_id=project_id, task_id=task_id, server=server, user=_user(assignee_id),
+    )
+    assert detail["billing_line"]["raw_record"]["id"] == "task-api-row"
+    assert len(detail["billing_line"]["candidate_invocations"]) == 2
+    with pytest.raises(HTTPException) as detail_denied:
+        await get_project_billing_review_task_detail(
+            project_id=project_id, task_id=task_id, server=server, user=_user(outsider_id),
+        )
+    assert detail_denied.value.status_code == 404
     assigned = await update_project_billing_review_task(
         project_id=project_id, task_id=task_id,
         body=BillingReviewTaskWrite(assigned_to=assignee_id),
