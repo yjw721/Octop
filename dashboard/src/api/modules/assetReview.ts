@@ -512,6 +512,26 @@ export interface AssetReviewBillingAnalytics {
   comparison_policy: Record<string, boolean>;
 }
 
+export interface AssetReviewUnbilledInvocation {
+  invocation_id: string;
+  report_id?: string | null;
+  workflow_run_id?: string | null;
+  node_execution_id?: string | null;
+  provider_request_id?: string | null;
+  model_ref: string;
+  operation: string;
+  status: string;
+  latency_ms: number;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  total_tokens?: number | null;
+  pricing_status: "estimated" | "usage_incomplete" | "pricing_unavailable" | "not_estimated";
+  pricing_currency?: string;
+  total_cost?: string | null;
+  created_at: number;
+  finished_at: number;
+}
+
 export const assetReviewApi = {
   listProjects: () =>
     request<{ items: AssetReviewProject[] }>("/asset-review/projects"),
@@ -1230,6 +1250,29 @@ export const assetReviewApi = {
     }),
   downloadReportTemplate: (templateId: string) =>
     requestBlob(`/asset-review/templates/${encodeURIComponent(templateId)}/source`),
+  listUnbilledModelInvocations: (
+    projectId: string,
+    filters: {
+      modelRef?: string; pricingStatus?: string;
+      createdAfter?: number; createdBefore?: number;
+      limit?: number; offset?: number;
+    } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (filters.modelRef) params.set("model_ref", filters.modelRef);
+    if (filters.pricingStatus) params.set("pricing_status", filters.pricingStatus);
+    if (filters.createdAfter !== undefined) params.set("created_after", String(filters.createdAfter));
+    if (filters.createdBefore !== undefined) params.set("created_before", String(filters.createdBefore));
+    if (filters.limit !== undefined) params.set("limit", String(filters.limit));
+    if (filters.offset !== undefined) params.set("offset", String(filters.offset));
+    const query = params.toString();
+    return request<{
+      items: AssetReviewUnbilledInvocation[]; total: number;
+      limit: number; offset: number; scope: string; definition: string;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/unmatched-model-invocations${query ? `?${query}` : ""}`,
+    );
+  },
   exportBillingImport: (
     projectId: string,
     importId: string,
