@@ -9,8 +9,6 @@ from typing import Any
 
 import click
 
-from octop.infra.server import OctopServer
-
 
 _WORKER_ENABLED_ENV = "OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED"
 _WORKFLOW_WORKER_ENABLED_ENV = "OCTOP_ASSET_REVIEW_WORKER_ENABLED"
@@ -66,8 +64,12 @@ async def _run_worker(*, worker_id: str | None = None) -> None:
     if normalized_worker_id is not None:
         os.environ[_WORKER_ID_ENV] = normalized_worker_id
 
-    server: OctopServer | None = None
+    server: Any | None = None
     try:
+        # Keep the CLI's lazy command loading cheap; the full server runtime is
+        # imported only when the dedicated worker command is actually invoked.
+        from octop.infra.server import OctopServer
+
         server = OctopServer()
         await server.start(serve_background=True)
         health = server.asset_review_notification_worker_health
