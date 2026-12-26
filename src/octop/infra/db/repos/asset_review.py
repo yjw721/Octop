@@ -3753,6 +3753,8 @@ class AssetReviewRepo:
                 next_status = "assigned"
             if update_assignee and next_assignee is None and next_status == "assigned":
                 next_status = "open"
+            if next_status in {"assigned", "in_progress"} and next_assignee is None:
+                raise ValueError("an assignee is required for assigned or in-progress tasks")
             if next_status == "completed" and row["line_match_status"] not in {"matched", "ignored"}:
                 raise ValueError("billing line must be manually confirmed or rejected before completing the task")
             if previous_status == "cancelled" and next_status != "cancelled":
