@@ -55,7 +55,8 @@ def test_offline_environment_template_contains_no_real_credentials() -> None:
     assert "REPLACE_WITH_A_LONG_RANDOM_PASSWORD" in env_template
     assert "OCTOP_IMAGE_REF=" in env_template
     assert "OCTOP_POSTGRES_IMAGE_REF=" in env_template
-    assert "OPENAI_API_KEY=" in env_template
+    assert "approved secret" in env_template
+    assert "OPENAI_API_KEY=" not in env_template
 
 
 def test_offline_compose_overlays_resolve_when_compose_is_available(tmp_path: Path) -> None:
