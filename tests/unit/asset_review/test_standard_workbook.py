@@ -123,6 +123,22 @@ def test_parser_skips_metadata_and_example_rows_and_keeps_source_status() -> Non
     assert first["responsibility"][1] == "评估机构填写"
 
 
+def test_parser_persists_deterministic_import_profile_snapshot() -> None:
+    content = _workbook_bytes()
+    first = parse_standard_workbook(content, "institution.xlsx")["summary"]
+    second = parse_standard_workbook(content, "institution.xlsx")["summary"]
+    changed = parse_standard_workbook(
+        content,
+        "institution.xlsx",
+        profile={"status_column_priority": ["确认状态"]},
+    )["summary"]
+
+    assert first["profile_schema_version"] == 1
+    assert first["profile_snapshot"]["max_workbook_bytes"] == 20 * 1024 * 1024
+    assert first["profile_sha256"] == second["profile_sha256"]
+    assert first["profile_sha256"] != changed["profile_sha256"]
+
+
 def test_parser_rejects_missing_required_dictionary_sheet() -> None:
     workbook = Workbook()
     workbook.active.title = "01_项目范围"
