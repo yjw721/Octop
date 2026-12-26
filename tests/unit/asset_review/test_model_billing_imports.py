@@ -1396,6 +1396,41 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
         "queued", "claimed", "failed", "retried", "dead_lettered",
     ]
 
+    replayed = repo.replay_dead_billing_notification(
+        project_id=project_id, notification_id=notification_id,
+        actor_user_id=owner_id, rationale="渠道凭据已更新并完成连通性检查", now=9889,
+    )
+    assert replayed["status"] == "pending"
+    assert replayed["attempt_count"] == 0
+    assert replayed["available_at"] == 9889
+    replay_events = repo.list_billing_notification_events(
+        project_id=project_id, notification_id=notification_id,
+    )
+    replay_event = replay_events["items"][-1]
+    assert replay_event["event_type"] == "retried"
+    assert replay_event["attempt_number"] == 2
+    assert replay_event["detail"] == {
+        "action": "manual_dead_letter_replay",
+        "actor_user_id": owner_id,
+        "previous_attempt_count": 2,
+        "rationale": "渠道凭据已更新并完成连通性检查",
+    }
+    with pytest.raises(ValueError, match="only dead-letter"):
+        repo.replay_dead_billing_notification(
+            project_id=project_id, notification_id=notification_id,
+            actor_user_id=owner_id, rationale="重复恢复", now=9890,
+        )
+    # Restore the terminal fixture so subsequent assertions can exercise a
+    # separate deadline-change cancellation path without consuming this replay.
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_billing_notification_outbox SET status = 'dead', "
+            "attempt_count = 2, last_error = 'provider still unavailable', "
+            "available_at = 9888, updated_at = 9888 "
+            "WHERE project_id = ? AND notification_id = ?",
+            (project_id, notification_id),
+        )
+
     with pool.transaction() as conn:
         conn.execute(
             "UPDATE asset_review_billing_review_tasks SET due_at = 11000 "
@@ -1443,29 +1478,5 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
     with pytest.raises(ValueError, match="created_before"):
         repo.summarize_billing_notification_delivery(
             project_id=project_id, created_after=200, created_before=100,
-        )
-    replayed = repo.replay_dead_billing_notification(
-        project_id=project_id, notification_id=notification_id,
-        actor_user_id=owner_id, rationale="渠道凭据已更新并完成连通性检查", now=10900,
-    )
-    assert replayed["status"] == "pending"
-    assert replayed["attempt_count"] == 0
-    assert replayed["available_at"] == 10900
-    replay_events = repo.list_billing_notification_events(
-        project_id=project_id, notification_id=notification_id,
-    )
-    replay_event = replay_events["items"][-1]
-    assert replay_event["event_type"] == "retried"
-    assert replay_event["attempt_number"] == 2
-    assert replay_event["detail"] == {
-        "action": "manual_dead_letter_replay",
-        "actor_user_id": owner_id,
-        "previous_attempt_count": 2,
-        "rationale": "渠道凭据已更新并完成连通性检查",
-    }
-    with pytest.raises(ValueError, match="only dead-letter"):
-        repo.replay_dead_billing_notification(
-            project_id=project_id, notification_id=notification_id,
-            actor_user_id=owner_id, rationale="重复恢复", now=10901,
         )
     pool.close()
