@@ -159,8 +159,13 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     }
     setMappingValidationLoading(true);
     try {
+      const selectedSheet = worksheetSelections[fileSelectionKey(billingFile)]
+        || (billingFiles.length <= 1 ? sheetName.trim() : "");
+      if ((worksheetOptions[fileSelectionKey(billingFile)] ?? []).length > 1 && !selectedSheet) {
+        throw new Error("请先为该工作簿选择要验证的工作表");
+      }
       const result = await assetReviewApi.validateBillingMappingProfile(
-        projectId, selectedMapping, billingFile, sheetName.trim() || undefined,
+        projectId, selectedMapping, billingFile, selectedSheet || undefined,
       );
       const validation = result.validation;
       if (validation.validation_status === "passed") {
@@ -212,8 +217,13 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     }
     setPreviewLoading(true);
     try {
+      const selectedSheet = worksheetSelections[fileSelectionKey(billingFile)]
+        || (billingFiles.length <= 1 ? sheetName.trim() : "");
+      if ((worksheetOptions[fileSelectionKey(billingFile)] ?? []).length > 1 && !selectedSheet) {
+        throw new Error("请先为该工作簿选择要预览的工作表");
+      }
       const result = await assetReviewApi.previewBillingFileMapping(
-        projectId, selectedMapping, billingFile, sheetName.trim() || undefined,
+        projectId, selectedMapping, billingFile, selectedSheet || undefined,
       );
       setMappingPreview(result);
       message.success("字段映射预览完成，尚未创建导入批次");
@@ -518,15 +528,6 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
               </Space>
             );
           })}
-          {billingFiles.length <= 1 && billingFiles[0]?.name.toLowerCase().endsWith(".csv") && (
-            <Input
-              placeholder="CSV 不需要工作表名称"
-              value={sheetName}
-              onChange={(event) => setSheetName(event.target.value)}
-              style={{ width: 260 }}
-              disabled
-            />
-          )}
           <Button onClick={() => void previewFileMapping()} loading={previewLoading} disabled={!selectedMapping || !billingFile || !mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}>预览字段映射</Button>
           <Button onClick={() => void validateMappingFile()} loading={mappingValidationLoading} disabled={!selectedMapping || !billingFile || mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}>全文件验证版本</Button>
           <Button
