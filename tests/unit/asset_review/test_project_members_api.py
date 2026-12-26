@@ -125,7 +125,15 @@ async def test_non_owner_project_member_cannot_manage_members(tmp_path: Path) ->
 
 @pytest.mark.asyncio
 async def test_project_owner_can_search_active_nonmember_accounts(tmp_path: Path) -> None:
-    pool, repo, base_server, project, owner_id, member_id, outsider_id = _context(tmp_path)
+    (
+        pool,
+        repo,
+        base_server,
+        project,
+        owner_id,
+        member_id,
+        outsider_id,
+    ) = _context(tmp_path)
     project_id = str(project["project_id"])
     repo.add_project_member(
         project_id=project_id,
@@ -176,9 +184,10 @@ async def test_project_owner_can_search_active_nonmember_accounts(tmp_path: Path
                 "email": "reviewer@example.test",
             }
         ]
-        assert (await search_project_user_directory(
+        short_query = await search_project_user_directory(
             project_id, q="x", server=server, user=_user(owner_id)
-        ))["items"] == []
+        )
+        assert short_query["items"] == []
         with pytest.raises(HTTPException) as error:
             await search_project_user_directory(
                 project_id, q="review", server=server, user=_user(outsider_id)
