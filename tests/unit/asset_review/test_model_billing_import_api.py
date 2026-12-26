@@ -11,6 +11,7 @@ from octop.api.routers.asset_review import (
     BillingMappingWrite,
     create_project_billing_import,
     list_project_billing_import_lines,
+    reconcile_project_billing_import,
     save_project_billing_mapping_profile,
 )
 from octop.infra.db.migrate import run_migrations
@@ -160,4 +161,40 @@ async def test_billing_mapping_api_persists_explicit_model_provider_name(tmp_pat
         user=_user(owner_id),
     )
     assert result["mapping"]["mapping"]["model_provider_name"] == "platform-provider"
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_reconciliation_api_returns_safe_unmatched_classification(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "model-billing-reconcile-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="billing-reconcile-owner", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(owner_user_id=owner_id, name="Reconcile API", project_type="configurable")
+    project_id = str(project["project_id"])
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="billing-feed",
+        model_provider_name="platform-provider", mapping_version="v1",
+        field_map={
+            "external_record_key": "id", "provider_request_id": "request_id",
+            "model_ref": "model", "operation": "operation", "occurred_at": "timestamp",
+            "currency": "currency", "amount": "amount",
+        },
+    )
+    records = [{
+        "id": "row-1", "request_id": "missing-request", "model": "platform-provider/model",
+        "operation": "generation", "timestamp": 1800000000, "currency": "USD", "amount": "0.1",
+    }]
+    import hashlib, json
+    digest = hashlib.sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="billing.json", source_sha256=digest, records=records,
+    )
+    result = await reconcile_project_billing_import(
+        project_id=project_id, import_id=staged["import_id"],
+        server=SimpleNamespace(services=SimpleNamespace(db=pool)), user=_user(owner_id),
+    )
+    assert result["counts"]["unmatched"] == 1
     pool.close()
