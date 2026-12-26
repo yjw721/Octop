@@ -345,23 +345,21 @@ def test_database_migrate_require_up_to_date_rejects_incompatible_schema(
     result = CliRunner().invoke(database_migrate, ["--require-up-to-date"])
     assert result.exit_code != 0
     assert "Database schema is not up to date" in result.output
-    assert "pending" not in (tmp_path / "database-migrations.jsonl").read_text(
-        encoding="utf-8"
-    ) if (tmp_path / "database-migrations.jsonl").exists() else True
+    assert not (tmp_path / "database-migrations.jsonl").exists()
     assert db.closed
 
 
 def test_database_migrate_require_up_to_date_cannot_apply(
     monkeypatch: Any, tmp_path: Path
 ) -> None:
-    db = _FakeDatabase()
+    opened: list[object] = []
     monkeypatch.setattr(
         "octop.cli.commands.database_migrate._open_runtime_database",
-        lambda: (db, tmp_path),
+        lambda: opened.append(object()),
     )
     result = CliRunner().invoke(
         database_migrate, ["--require-up-to-date", "--apply"]
     )
     assert result.exit_code != 0
     assert "cannot be combined with --apply" in result.output
-    assert db.closed
+    assert opened == []
