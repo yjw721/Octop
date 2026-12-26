@@ -568,11 +568,11 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                         {issue.response_text ? (
                           <Typography.Text type="secondary">答复：{issue.response_text}</Typography.Text>
                         ) : null}
-                        {issue.status === "open" || (issue.status === "responded" && detail.workflow_status === "drafting") ? (
+                        {(issue.status === "open" && ["project_owner", "preparer"].includes(memberRole ?? "")) || (issue.status === "responded" && detail.workflow_status === "rectification" && memberRole === "independent_reviewer") ? (
                           <Space.Compact style={{ width: "100%", marginTop: 8 }}>
                             <Input
                               size="small"
-                              placeholder={issue.status === "open" ? "填写整改答复" : "填写问题解决意见"}
+                              placeholder={issue.status === "open" ? "填写整改答复" : "填写问题复核意见"}
                               value={issueResponses[issue.issue_id] ?? ""}
                               onChange={(event) => setIssueResponses((current) => ({
                                 ...current, [issue.issue_id]: event.target.value,
@@ -585,7 +585,7 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                               loading={savingIssue === issue.issue_id}
                               onClick={() => void updateReportIssue(row, issue)}
                             >
-                              {issue.status === "open" ? "提交答复" : "确认解决"}
+                              {issue.status === "open" ? "提交整改答复" : "复核确认解决"}
                             </Button>
                           </Space.Compact>
                         ) : null}
