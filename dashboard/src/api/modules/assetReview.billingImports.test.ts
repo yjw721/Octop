@@ -104,4 +104,17 @@ describe("assetReviewApi billing import contracts", () => {
     );
     expect(lines.offset).toBe(10);
   });
+
+  it("calls the strict billing reconciliation endpoint", async () => {
+    vi.mocked(request).mockResolvedValue({
+      import: { import_id: "import-one", status: "reconciled" },
+      counts: { matched: 2, ambiguous: 1, unmatched: 3, mismatch: 1 },
+    });
+    const result = await assetReviewApi.reconcileBillingImport("project-one", "import-one");
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/billing-imports/import-one/reconcile",
+      { method: "POST" },
+    );
+    expect(result.counts.ambiguous).toBe(1);
+  });
 });
