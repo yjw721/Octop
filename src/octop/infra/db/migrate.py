@@ -2908,8 +2908,57 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
     sql = path.read_text(encoding="utf-8")
+    if version in {41, 43, 48, 50}:
+        _apply_idempotent_asset_review_sqlite_migration(db, sql)
+        return
     with db.connect() as conn:
         conn.executescript(sql)
+
+
+def _apply_idempotent_asset_review_sqlite_migration(db: DatabasePool, sql: str) -> None:
+    """Reapply unreleased Asset Review migrations safely after legacy watermark repair.
+
+    Local databases and migration tests can have a version watermark behind the
+    physical schema. Skip already-present columns/tables while still applying
+    data backfills, indexes and the migration watermark.
+    """
+    statements = [statement.strip() for statement in sql.split(";") if statement.strip()]
+    for statement in statements:
+        statement = re.sub(r"^(?:\s*--[^\n]*\n)+\s*", "", statement)
+        alter = re.match(
+            r"^ALTER\s+TABLE\s+([A-Za-z_][A-Za-z0-9_]*)\s+ADD\s+COLUMN\s+"
+            r"([A-Za-z_][A-Za-z0-9_]*)\b",
+            statement,
+            re.IGNORECASE,
+        )
+        if alter and alter.group(2) in _table_columns(db, alter.group(1)):
+            continue
+        create_table = re.match(
+            r"^CREATE\s+TABLE\s+(?!IF\s+NOT\s+EXISTS)", statement, re.IGNORECASE
+        )
+        create_index = re.match(
+            r"^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!IF\s+NOT\s+EXISTS)",
+            statement,
+            re.IGNORECASE,
+        )
+        if create_table:
+            statement = re.sub(
+                r"^CREATE\s+TABLE\s+",
+                "CREATE TABLE IF NOT EXISTS ",
+                statement,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+        if create_index:
+            statement = re.sub(
+                r"^CREATE\s+((?:UNIQUE\s+)?INDEX\s+)",
+                r"CREATE \1IF NOT EXISTS ",
+                statement,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+        with db.connect() as conn:
+            conn.execute(statement)
 
 
 _NAV_PAGE_PERMISSIONS = ("experts", "tasks", "token_usage")

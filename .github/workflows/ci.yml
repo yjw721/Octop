@@ -41,6 +41,39 @@ jobs:
       - name: Test
         run: make test PYTEST_JOBS=logical
 
+  postgres-asset-review-migrations:
+    name: PostgreSQL Asset Review migrations
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: octop_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d octop_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: make install
+
+      - name: Run Asset Review PostgreSQL migrations
+        env:
+          OCTOP_TEST_POSTGRES_DSN: postgresql://postgres:postgres@localhost:5432/octop_test
+        run: uv run pytest -q tests/integration/test_asset_review_postgres_migrations.py
+
   dashboard:
     name: Frontend checks
     runs-on: ubuntu-latest

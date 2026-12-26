@@ -1,0 +1,774 @@
+# Asset Review durable worker deployment
+
+## Runtime composition
+
+The application composes the Asset Review worker after the OCTOP control-plane
+runtime is fully booted and the live `UserManager` is available. The current
+composition registers the chapter-generation handler in an in-process
+`AgentRegistry`, then attaches a supervised `WorkflowWorkerService` to
+`OctopServer`. Server teardown stops the worker before closing shared database
+services.
+
+The workflow API remains server-owned: clients submit only report/section and
+model authorization inputs. They cannot select handler import paths or provide
+executable workflow definitions.
+
+## Configuration
+
+| Environment variable | Default | Meaning |
+|---|---:|---|
+| `OCTOP_ASSET_REVIEW_WORKER_ENABLED` | `1` | Enable worker composition on background-serving server instances. Set to `0`, `false`, `no` or `off` for web-only replicas. |
+| `OCTOP_ASSET_REVIEW_WORKER_ID` | generated per server instance | Stable operator-supplied worker identity; use distinct values for independently supervised processes. |
+| `OCTOP_ASSET_REVIEW_WORKER_LEASE_SECONDS` | `60` | Node lease duration, range 5–3600 seconds. |
+| `OCTOP_ASSET_REVIEW_WORKER_POLL_SECONDS` | `1.0` | Idle polling interval, range 0.05–60 seconds. |
+
+For multi-instance deployments, enable workers only on designated worker
+instances if web and worker roles are separated. The database claim protocol
+provides cross-process lease coordination; each process must have a distinct
+worker ID. Do not run two independent processes with the same configured worker
+ID.
+
+## Current handler coverage
+
+The production registry currently includes the durable chapter-generation
+handler. It delegates to the existing chapter-generation operation and repeats
+user-active, project-role, report-state, evidence and model authorization checks
+at execution time. Model invocation audit events inherit the durable workflow
+run and node execution identifiers through a context-local scope.
+
+Other workflow agent types must be explicitly registered by application
+composition before their queued nodes can be claimed. The worker does not
+dynamically import handlers from workflow payloads.
+
+## Retry and idempotency boundary
+
+Chapter-generation nodes are intentionally configured for one attempt. The
+chapter write and durable node acknowledgement are separate database
+operations; if a worker loses its lease after writing a draft but before
+acknowledging success, an automatic retry could create a duplicate draft.
+Increase attempts only after generation has a repository-enforced idempotency
+key or an equivalent atomic business-write/acknowledgement design.
+
+## Operational verification
+
+After deployment, verify:
+
+1. The server log records the worker start and configured worker identity.
+2. A submitted background chapter-generation task changes from queued to
+   running and then succeeded/failed.
+3. The chapter draft exists only once for the accepted execution.
+4. Model invocation audit rows include the workflow run and node execution IDs.
+5. Server shutdown stops the worker before database pool teardown.
+
+A queued task remaining queued generally indicates that no worker process is
+enabled, the process has not completed runtime boot, or the node's handler type
+is not registered. Do not interpret API acceptance (HTTP 202) as proof that a
+draft has been generated.
+
+
+## Durable execution regression coverage
+
+`tests/unit/asset_review/test_durable_worker_execution.py` exercises the
+repository-backed worker path against a migrated SQLite database:
+
+- A queued node is claimed, the registered handler receives the persisted
+  workflow/node identifiers and input, and the output plus terminal workflow
+  state and success event are persisted.
+- A one-attempt node whose worker lease expires is marked failed and is not
+  reclaimed for a second execution. This protects chapter generation's current
+  no-automatic-replay policy from silently duplicating a business write.
+
+These are regression tests committed with the implementation. They must still
+be run in the project's supported test environment and supplemented by a
+real application-startup test before declaring end-to-end acceptance.
+
+
+## Server worker-composition regression coverage
+
+`tests/unit/asset_review/test_server_worker_composition.py` adds focused
+coverage for the `OctopServer.start_asset_review_worker()` ownership boundary:
+
+- Confirms the active shared database is wrapped by the Asset Review repository
+  and passed to the lifecycle service.
+- Confirms worker identity, lease and poll settings are read from environment
+  configuration, while explicit method arguments take precedence.
+- Confirms a failed service start does not leave a partially attached worker.
+- Confirms startup is rejected before shared services are ready and repeated
+  starts are idempotent while the attached service is running.
+
+This is a server composition unit test, not a full `OctopServer.start()`
+boot-and-shutdown test. The full application startup path and real worker
+execution still require supported-environment integration verification.
+
+
+## Chapter-generation business-write idempotency
+
+Durable chapter generation now passes the workflow node execution ID into the
+existing chapter-generation operation as its business-write idempotency key.
+The repository checks the report/section draft history inside the same
+transaction that serializes the write, and persists the key in the draft's
+existing provenance snapshot. If the same node execution reaches the draft
+write again after a lost acknowledgement, the repository returns the original
+draft rather than allocating another version.
+
+This closes the duplicate-draft window after a successful business write. It
+does not prevent a repeated model invocation if a worker fails before the
+draft transaction commits; provider invocation deduplication and billing
+idempotency remain separate concerns. The key is scoped to the report section
+and is derived from the server-created durable node execution ID, never from
+client input.
+
+
+Regression coverage for the business-write boundary is in
+`tests/unit/db/test_asset_review_repo.py`: the same execution key is submitted
+twice with deliberately different generated content, and the repository must
+return the original draft ID, version, content and persisted provenance key.
+The chapter Agent adapter test also verifies that the server-created node
+execution ID is forwarded as the generation idempotency key.
+
+
+## Workflow task-list pagination
+
+The project workflow-run list endpoint supports stable newest-first pagination
+through `limit` and `offset` query parameters. The API accepts page sizes from
+1 to 100 and non-negative offsets; invalid bounds return HTTP 422. Responses
+include `has_more`, `limit` and `offset` so the Dashboard can request the
+next page without loading the entire task history.
+
+The repository applies a deterministic secondary key when timestamps match
+and bounds direct repository reads independently. Each list entry currently
+retains the established run representation for backward compatibility; the
+detail endpoint remains the canonical way to refresh a single task's latest
+node and event state. Pagination limits result count, but it does not yet
+replace the per-run detail hydration with a dedicated summary projection.
+
+
+## Workflow task-center summary projection
+
+The project workflow-run list now uses a dedicated summary query rather than
+calling the full run-detail loader for every row. It returns task identity,
+workflow/project/report references, creator, status and lifecycle timestamps,
+node counts by execution state, and the latest event timestamp. It deliberately
+omits workflow input/configuration, node output payloads and event payloads.
+This reduces per-page database round trips and avoids placing potentially
+sensitive task input or output data in list responses.
+
+The Dashboard report workspace now includes an Agent background-task panel
+with status filtering, bounded previous/next page navigation and expandable
+task details. Detail expansion calls the authorized single-run endpoint and
+shows node state/attempts/failure text plus event type, actor and timestamp;
+it does not render raw node outputs or event payloads. Project membership
+authorization remains enforced by the API for both list and detail requests.
+
+
+## Workflow cancellation audit trail
+
+Cancelling a queued or running workflow now records an append-only
+`node_cancelled` event for each node that was pending, waiting for retry, or
+running when the cancellation transaction read the node set. Each event records
+the node identifier, its prior state, attempt count, requesting actor and the
+user-requested cancellation reason. The final `workflow_cancelled` event records
+the number of affected nodes. This preserves per-node cancellation history
+instead of relying only on the aggregate run status.
+
+Cancellation revokes persisted node leases and prevents a stale worker from
+acknowledging completion with its former lease token. It remains a cooperative
+cancellation boundary: an external provider call or business side effect that
+has already committed cannot be rolled back by changing the workflow state.
+Consumers must therefore continue to use business-level idempotency and must
+not interpret a cancelled run as proof that no external side effect occurred.
+The regression test verifies node-level events and actor attribution; it has
+not yet been executed in this development session.
+
+
+## Structured workflow failure categories
+
+Durable node failure events now include a bounded `error_category` field in
+the event payload. The current taxonomy is:
+
+- `timeout`: handler exceeded its persisted execution timeout.
+- `validation_error`: handler raised a value/type validation exception.
+- `handler_unavailable`: no application-registered handler exists for the node's agent type.
+- `provider_error`: exception type/module identifies a model/provider integration failure.
+- `execution_error`: other handler failures that cannot yet be classified more precisely.
+- `worker_error`: reserved for explicit worker infrastructure failure reporting; generic handler exceptions are not mislabeled as worker failures.
+
+The original bounded error text remains available for authorized task detail;
+the category is intended for filtering, dashboards and operational triage. The
+category is generated by server code and validated against the allow-list at
+the repository boundary. It is not accepted as client-supplied workflow input.
+This is an initial taxonomy: provider-specific adapters should eventually map
+vendor error codes into stable categories without persisting credentials,
+request bodies or sensitive provider responses. Regression tests cover timeout
+classification and rejection of unsupported categories; tests have not yet
+been executed for this increment.
+
+
+## Worker cancellation and task cleanup
+
+When a worker execution is cancelled by server shutdown or loses its lease,
+the worker now cancels both the handler task and its lease-heartbeat task, then
+awaits both task outcomes with exception collection. This ensures asynchronous
+handler cleanup blocks (for example, closing provider streams or releasing
+client resources) are given an opportunity to finish before the worker returns
+or propagates cancellation. Cleanup exceptions are retrieved rather than left
+as unobserved background-task failures.
+
+Cancellation of the worker coroutine does not mark the durable node as
+succeeded or failed. The persisted lease/state protocol remains authoritative:
+a later lease-expiry recovery determines whether the abandoned execution can
+be retried, and business handlers must retain idempotent side-effect boundaries.
+A regression test models a handler with asynchronous cancellation cleanup and
+asserts that cleanup has completed before worker cancellation is propagated.
+The test has been committed but has not yet been executed in this development
+session.
+
+
+## Guarded manual workflow recovery
+
+The API now exposes `POST /asset-review/workflow-runs/{run_id}/retry` for
+manual recovery. It is intentionally conservative in this increment:
+
+- The run must be in terminal `failed` state and contain exactly one node.
+- That node must itself be `failed`; cancelled, running, pending, skipped,
+  and successful nodes are not reset.
+- The operation resets that node's attempt counter for a new retry cycle,
+  clears its previous error/output and lease fields, and returns the run to
+  `queued` atomically.
+- The original node execution identity is retained and append-only
+  `node_manual_retry_requested` and `workflow_manual_retry_requested`
+  events record the operator and retry scope.
+- Only an administrator, the run creator, or the owning project user may
+  request the retry. Other project members cannot trigger it merely by being
+  able to view the task.
+
+Multi-node DAG recovery is rejected with HTTP 409. Replaying a failed node in a
+DAG safely requires dependency-aware descendant analysis, side-effect policies
+and explicit handling for already-succeeded downstream nodes. The endpoint
+does not claim to provide those semantics yet. A manual retry is also not a
+guarantee that an external model/provider call is deduplicated; business writes
+must continue to use execution-scoped idempotency keys.
+
+Regression coverage verifies authorization, event attribution, reset behavior
+and rejection of multi-node runs. The test has been committed but has not yet
+been executed in this development session.
+
+
+The Dashboard task center exposes the retry action only for failed runs with
+exactly one node. The API remains authoritative for authorization and state
+validation. The repository uses a transactional compare-and-set on the failed
+run and failed node; concurrent retry requests cannot both reset the same
+execution. If either state update loses the race, the transaction rolls back
+and the caller receives a conflict instead of duplicate retry audit events.
+
+A concurrency regression test in `tests/unit/db/test_asset_review_repo.py`
+submits two retry requests concurrently against the same failed run. It
+expects exactly one successful requeue, one conflict, and exactly one pair
+of manual-retry audit events. This test exercises the SQLite shared-connection
+transaction serialization; PostgreSQL multi-connection contention should also
+be covered by the integration test matrix before release.
+
+## Read-only DAG recovery impact analysis
+
+The workflow orchestration module now provides
+`analyze_workflow_recovery(workflow_run)` for recovery planning. It validates
+that the persisted runtime node set matches the configured DAG, computes the
+transitive downstream closure of failed nodes, and returns:
+
+- failed nodes and all affected downstream nodes in topological order;
+- unaffected nodes that must not be replayed as part of the failed branch;
+- downstream nodes still in pristine `pending` state with zero attempts;
+- downstream nodes that are not pristine pending (for example succeeded,
+  running, retry-wait, cancelled, failed, or pending with prior attempts);
+- explicit operator-review and operator-approval flags.
+
+The function is read-only. It does not change run/node state, clear leases,
+rewrite outputs, or enqueue work. Every recovery plan requires explicit
+operator approval, and automatic replay remains disabled even when all
+downstream nodes are pristine. A succeeded downstream node is treated as a
+blocker because replaying its ancestors could invalidate its output or repeat
+external side effects. A node with prior attempts is also a blocker even if
+its current state is pending.
+
+Regression tests cover transitive dependency closure (including a diamond
+DAG), preservation of unrelated/succeeded nodes, blockers for succeeded and
+running descendants, and fail-closed handling of config/runtime node-set
+mismatches and duplicate runtime IDs. These tests are committed but have not
+been executed in this development session. The analysis API and Dashboard entry
+point are now implemented; the separate human approval workflow is documented
+below.
+
+
+## 多节点失败恢复影响分析 API
+
+- `GET /api/asset-review/workflow-runs/{run_id}/recovery-analysis` 对已持久化的 DAG 执行只读影响分析。
+- 项目任务仅向项目成员开放；无项目归属的任务仅向创建者和系统管理员开放。未授权访问统一返回 404。
+- 返回失败节点、传递下游影响节点、尚未执行的候选节点、阻断节点及不受影响节点。
+- 响应不包含工作流原始输入、节点 output、错误详情或事件 payload，避免分析接口扩大敏感数据暴露面。
+- 配置损坏或配置节点与持久化运行节点不一致时返回 409，不尝试修复或重放。
+- `automatic_replay_permitted` 固定为 false，`requires_operator_approval` 固定为 true。此接口不修改任务状态、不清理租约、不重置尝试次数，也不入队。
+- Dashboard 仅在失败的多节点任务详情中展示分析入口；分析结果用于人工判断，不提供自动恢复操作。
+
+
+## 多节点工作流人工恢复审批（migration 047）
+
+本能力只建立审批申请、独立审批和审计闭环；**审批通过不等于恢复执行授权，也不会自动重放节点**。
+
+- SQLite/PostgreSQL migration 047 新增 `asset_review_workflow_recovery_approvals` 与 append-only `asset_review_workflow_recovery_approval_events`。
+- 每个 workflow run 同时最多存在一条待处理申请；数据库部分唯一索引负责并发约束。
+- 申请仅允许任务创建者、项目所有者或系统管理员发起；必须提供人工核查理由，且任务必须处于 failed 状态并存在失败节点。
+- 审批仅允许项目所有者、专业审核人、独立审核人或系统管理员执行；申请人不得审批自己的申请。
+- 驳回必须填写意见；审批人、决策时间、理由、分析快照和申请/审批/驳回事件均持久化。
+- 审批时重新计算恢复分析，并与申请时快照比对；工作流状态或节点影响发生变化时返回 409，要求重新发起申请。
+- 申请与审批接口均明确返回 `replay_enqueued: false`。审批结论不会清理租约、重置 attempts、改变节点状态或向 Worker 入队。
+- 即使审批通过，当前 `automatic_replay_permitted` 仍为 false。后续若实现恢复执行，仍须先建立 Agent 节点副作用策略、幂等能力和恢复执行专用授权流程。
+
+
+## Agent 节点业务副作用与幂等策略（migration 048）
+
+工作流节点可在配置中声明 `recovery_policy`，不再依赖程序内按 Agent 类型写死恢复判断：
+
+```json
+{
+  "side_effect_class": "idempotent_write",
+  "idempotency_strategy": "node-execution-id",
+  "idempotency_scope": "report-section"
+}
+```
+
+支持的 `side_effect_class`：
+
+- `read_only`：只读节点；仍需人工审批。
+- `idempotent_write`：写入节点；必须同时声明 `idempotency_strategy` 与 `idempotency_scope`。
+- `non_idempotent_write`：非幂等写入；恢复分析将其标记为策略阻断。
+- `unknown`：默认值；缺少可靠声明时按未知副作用处理并阻断恢复候选资格。
+
+Migration 048 将策略快照持久化到每个节点的 `recovery_policy_json`。恢复分析会校验工作流配置与持久化节点策略一致性；不一致时失败关闭。分析结果会列出受影响节点的副作用分类、策略评估和策略阻断节点。
+
+当前章节生成 Agent 被保守标记为 `non_idempotent_write`：虽然章节草稿写入使用 node execution ID 做业务幂等保护，但模型供应商调用可能在业务写入前失败后再次发生，不能据此声称模型调用 exactly-once。
+
+这些字段目前是审计与风险评估元数据，不会自动证明外部系统具备幂等能力，也不代表审批通过后可以重放。当前所有策略均不启用自动重放；后续必须增加可验证的幂等执行契约、外部副作用核对及恢复执行专用授权，才可考虑开放人工触发的恢复执行。
+
+
+## 工作流外部副作用账本（migration 049）
+
+Migration 049 新增持久化副作用账本与事件表：
+
+- `asset_review_workflow_side_effects`：记录 run/node、业务 effect key、effect type、provider 配置引用、provider idempotency key、请求摘要、状态和外部结果引用。
+- `asset_review_workflow_side_effect_events`：追加记录 prepared、submitted、succeeded、failed、unknown 生命周期事件。
+- 数据库唯一约束同时保证同一节点的 effect key 不重复、同一 provider 配置下的 provider idempotency key 不被不同副作用复用。
+- `prepare_workflow_side_effect` 仅接受声明完整 `idempotent_write` 策略的节点；同一 effect key 的请求摘要或 provider 契约发生变化时拒绝复用。
+- `mark_workflow_side_effect_submitted` 使用状态 compare-and-set 消费一次性提交权；并发调用仅有一个调用方能取得 `dispatch_permitted=true`。
+- `finish_workflow_side_effect` 记录成功、明确失败或结果不确定。超时等无法判断 provider 是否已执行的情况必须记录为 `unknown`。
+- 已提交、已完成或 unknown 的副作用不会由账本自动重新提交；必须先通过 provider 查询接口或人工核对外部结果。
+- 账本仅保存请求/响应 SHA-256 摘要、外部引用和错误分类，不保存原始请求、响应、提示词或业务敏感内容。
+
+**调用方约束：** 必须先调用 prepare，再通过 submitted 的原子状态转换取得一次性 dispatch 权限，然后才允许向 provider 发请求；provider 调用必须传递同一稳定 idempotency key。若进程在 submitted 后崩溃，账本状态不能证明请求是否到达 provider，应进入人工/对账流程，不可自动重发。
+
+本轮仅完成通用账本和 Repository 状态机，尚未把所有模型网关、文件存储或外部业务 API 适配器接入该账本，也未实现自动副作用对账。不得据此宣称端到端 exactly-once。
+
+
+## Provider 对账适配器与只读核查 API
+
+当前增量增加 `side_effect_reconciliation.py`，提供可显式注册的 Provider 查询适配器契约：
+
+- `ProviderReconciliationAdapter` 定义异步只读查询契约：按 provider 幂等键及可选外部引用查询既有操作，不得创建或重放操作。
+- `ProviderReconciliationRegistry` 通过显式 provider 配置引用注册适配器；重复注册默认拒绝。
+- `ProviderReconciliationResult` 只允许携带状态、外部引用、响应摘要和错误分类，不承载原始 provider 响应。
+- `reconcile_workflow_side_effect` 只对 provider 明确确认的 succeeded/failed 结果写入账本；pending、not_found、unknown 均不改变账本状态、不授予重放权限。
+- provider 返回 not_found 不能直接证明请求未被处理，因为查询接口可能存在最终一致性延迟。必须保持待核查状态。
+- 对账确认可将 submitted 或 unknown 状态推进为 succeeded/failed，并追加账本事件；不允许由对账服务发起新的 provider 写操作。
+
+新增只读接口：
+
+`GET /api/asset-review/workflow-runs/{run_id}/side-effects`
+
+支持可选 `node_execution_id` 过滤，按项目权限隔离。响应剔除 provider 幂等键、请求/响应摘要及事件元数据，只展示必要状态和事件索引。
+
+**部署边界：** 当前提供适配器协议、注册中心和对账服务，但尚未绑定具体模型供应商、文档存储或外部业务 API，也尚未把注册中心注入生产 Server composition。没有已注册适配器时服务 fail-closed；不得把本地只读评估称为 provider 对账已完成。
+
+
+## Provider reconciliation lookup timeout and identity guard
+
+Provider reconciliation lookups are bounded by a configurable per-call timeout
+(default 15 seconds; accepted range 0.1–300 seconds). A timed-out lookup returns
+`lookup_timed_out` without changing the side-effect ledger and without granting
+submission or replay permission. The adapter call is cancelled by the async
+timeout boundary; adapters should still use bounded HTTP/client timeouts and
+close their own resources correctly.
+
+A reconciliation request must include the persisted effect ID, provider
+configuration reference and non-empty provider idempotency key. Incomplete
+identity returns `invalid_lookup_contract` without calling the adapter. This
+prevents a provider adapter from accidentally performing a broad or ambiguous
+lookup. Neither timeout nor missing identity proves that the provider did not
+execute the original operation; the effect remains pending external verification.
+
+
+## Chapter-generation cancellation and ambiguous provider outcomes
+
+A local coroutine cancellation (including Worker shutdown or lease-loss
+cancellation) does not establish that a remote model provider stopped processing
+the request. Chapter generation now writes a model-invocation audit record before
+propagating cancellation, using the existing `timed_out` storage status and the
+explicit error category `cancelled_outcome_unknown`. Provider timeout is
+similarly tagged `timeout_outcome_unknown`. These labels mean the remote outcome
+is ambiguous; they are not proof of provider-side cancellation or failure.
+
+The cancellation path does not retry the model call, does not create a chapter
+draft, and does not mark an external side effect as failed. The invocation audit
+contains only prompt/response digests and metadata, never raw prompt or response
+content.
+
+
+## Model invocation timeout configuration
+
+Chapter-generation model calls use the validated environment variable
+`OCTOP_ASSET_REVIEW_MODEL_TIMEOUT_SECONDS`. The default is 150 seconds and the
+accepted range is 1–1800 seconds. The value is read for each invocation so
+deployments can tune provider latency without changing application code. Invalid,
+non-finite or out-of-range values fail closed with a service-configuration error;
+they are not silently clamped. The timeout only bounds the local await and does
+not prove that a provider stopped processing a timed-out request.
+
+
+## Configuration-driven model provider registry
+
+Asset Review chapter generation resolves the selected `provider/model`
+reference through an in-process `ModelProviderRegistry` instead of constructing
+the chat model directly in the business route. The registry is populated from
+enabled provider/model configuration rows and delegates construction to OCTOP's
+existing model factory adapter. It contains no vendor-name conditionals.
+
+Optional per-model `capabilities` declarations support the boolean fields
+`chat`, `streaming`, `structured_output`, `tool_calling`,
+`provider_idempotency_keys`, and `lookup_by_idempotency_key`. Missing advanced
+capabilities default to false. Idempotency-key lookup cannot be declared unless
+provider idempotency-key support is also explicitly declared. No capability is
+inferred from a provider name, protocol, or successful model construction.
+
+Local/remote classification continues to use OCTOP's existing endpoint
+classification and existing project sensitivity / explicit remote opt-in checks.
+The registry is process-local and rebuilt from current provider configuration
+for each chapter model selection. Persistent capability administration,
+health-based routing, and cross-process registry synchronization remain future
+work.
+
+
+## Provider-agnostic model invocation service
+
+Chapter generation now executes the selected model through
+`ModelInvocationService` using a typed `ModelInvocationRequest` and
+`ModelInvocationResult`. The request carries the configured model reference,
+operation name, message sequence and validated timeout; the result carries the
+provider response and measured latency. Timeout and cancellation exceptions
+propagate unchanged to the API boundary, where existing audit behavior records
+ambiguous provider outcomes. The service deliberately does not make
+authorization, remote-data decisions, or idempotency claims; those remain
+separate application/provider contracts.
+
+The service is independent of Asset Review report entities and can be reused by
+future review and quality-control Agents. Token usage and response digests
+continue to be extracted at the application audit boundary in this increment;
+the next integration step is to centralize those audit fields without losing
+project/report/workflow attribution.
+
+
+## Model invocation telemetry summary
+
+The project API exposes an aggregate view at
+`GET /api/asset-review/projects/{project_id}/model-invocation-summary`.
+It is available only to project members (or administrators) and supports an
+optional `report_id` plus Unix-second time bounds:
+
+- `created_after`: inclusive lower bound on invocation creation time.
+- `created_before`: exclusive upper bound on invocation creation time.
+
+The response aggregates invocation counts by outcome, observed input/output/
+total token counts, average latency, and breakdowns by configured model
+reference and operation. `usage_reported_count` indicates how many invocations
+included a provider-reported total-token value; a zero token sum must not be
+interpreted as proof that no tokens were consumed when providers omit usage
+metadata.
+
+These metrics are operational telemetry, not a billing ledger. No currency
+amount is estimated because model prices, currency, cached-token treatment,
+discounts and provider billing adjustments are deployment-specific and are not
+yet represented by a versioned pricing configuration. Raw prompts and model
+responses are never included in the summary.
+
+
+## Versioned model pricing configuration and cost estimation
+
+The optional pricing module `octop.infra.asset_review.model_pricing` provides a
+provider-neutral `ModelPricingRegistry`. Deployments supply explicit entries
+for `provider/model`, pricing version, uppercase ISO-style currency code,
+input/output price per million tokens, optional cached-input price, and
+effective Unix-second interval. The code contains no vendor/model price defaults.
+Overlapping effective intervals and duplicate versions for the same model
+reference are rejected.
+
+`estimate_model_cost` uses decimal arithmetic and returns the applied pricing
+version and currency. It estimates only when both input and output token counts
+are known. Missing usage produces a non-estimated result rather than a zero-cost
+claim. Cached input tokens require a configured cached-token rate and must not
+exceed total input tokens. The estimator does not account for provider-specific
+discounts, taxes, currency conversion, batch pricing, image/audio units, or
+billing adjustments; these require explicit future pricing dimensions and
+provider billing reconciliation before the result can be treated as an invoice.
+This increment is a configuration/estimation foundation and is not yet wired
+into the model invocation write path or dashboard.
+
+
+## Versioned model cost persistence (migration 050)
+
+Model invocation rows can retain the exact pricing context used for an estimate:
+pricing version, currency, effective timestamp, immutable rate snapshot, cached
+input token count, per-category cost strings, total cost and pricing status.
+Amounts are stored as decimal text to avoid SQLite floating-point aggregation
+and preserve decimal representation across SQLite/PostgreSQL. The snapshot
+contains pricing metadata only, never prompts or model responses.
+
+The repository accepts explicit pricing results; it does not invent vendor
+prices or infer rates from provider names. Existing invocations and calls
+without an applicable configured price remain not_estimated. Calls with
+incomplete usage can be marked usage_incomplete; missing effective pricing can
+be marked pricing_unavailable. These states are not treated as zero cost.
+
+The project cost-summary API returns estimates grouped by currency, then model
+and pricing version. It never adds USD to EUR or other currencies. Totals use
+decimal arithmetic and are application estimates only, not provider invoices,
+taxes, discounts, foreign-exchange conversion or settled charges.
+
+The live chapter-generation invocation path is not yet wired to a
+deployment-provided ModelPricingRegistry. This increment establishes the
+storage and reporting contract first; live calls may remain unpriced until
+explicit registry injection and usage-metadata normalization are implemented.
+
+
+## Deployment pricing registry and live invocation cost capture
+
+The live chapter-generation audit path now optionally loads a deployment-owned
+JSON pricing file from `OCTOP_ASSET_REVIEW_MODEL_PRICING_FILE`. The file may
+contain either an array of pricing entries or an object with an `entries`
+array. It is bounded to 1 MiB and validated by the same version/overlap/rate
+rules as the in-process registry. No vendor or model rates are shipped as
+defaults. An unset path means calls remain `not_estimated`.
+
+Example deployment file:
+
+```json
+{
+  "entries": [
+    {
+      "model_ref": "provider/model",
+      "pricing_version": "contract-2026-01",
+      "currency": "USD",
+      "input_per_million": "2.5",
+      "output_per_million": "10",
+      "cached_input_per_million": "0.5",
+      "effective_from": 1798761600
+    }
+  ]
+}
+```
+
+The invocation service normalizes the canonical `cached_input_tokens` usage
+field in addition to input/output/total tokens. The chapter-generation audit
+resolves the price effective at invocation start, estimates using Decimal
+arithmetic, and persists the immutable rate snapshot and cost components in
+the same audit row. Missing or malformed usage produces `usage_incomplete`;
+no matching price produces `pricing_unavailable`; no configured pricing file
+produces `not_estimated`. Pricing load/estimate errors do not block report
+generation. The price snapshot contains only rate metadata, never prompt or
+response content.
+
+Only the canonical cached-token field is normalized in this increment.
+Provider-specific cached-token aliases require explicit adapter normalization
+and are not guessed. The estimate remains an application estimate, not an
+invoice or settled provider charge.
+
+
+When a configured price distinguishes cached input tokens but the provider
+does not report the canonical cached-token count, the invocation is marked
+`usage_incomplete` and no total is estimated. The system does not assume that
+all input tokens were uncached. Invalid cached-token counts are likewise
+excluded from estimation rather than being silently clamped.
+
+
+## Project model cost dashboard
+
+- The project workspace exposes a cost summary panel backed by `GET /api/asset-review/projects/{project_id}/model-invocation-cost-summary`.
+- The panel displays pricing-status counts, currency-separated estimated totals, and model/pricing-version breakdowns.
+- Currency totals are never combined. No exchange-rate conversion is implied.
+- Amounts are application-side estimates based on captured token usage and the effective deployment pricing configuration; they are not provider invoices or settled charges.
+- The dashboard does not expose prompt or response content. Project membership checks remain enforced by the summary API.
+- Optional API filters support report ID and an exclusive time window (`created_after`, `created_before`); invalid time windows return validation errors.
+- Pricing administration remains deployment-owned through the versioned JSON configuration file. The dashboard is read-only and does not mutate pricing files or historical invocation snapshots.
+
+
+### Workflow-level model cost attribution
+
+- The project cost summary additionally groups estimated calls by workflow run and operation, and by operation alone.
+- Workflow-linked calls retain the persisted `workflow_run_id`; calls made outside a durable workflow are represented with a null workflow ID and labeled as direct calls in the Dashboard.
+- Grouping remains currency-specific. A workflow that used more than one currency produces separate rows; no cross-currency total is calculated.
+- Only invocations with `pricing_status=estimated` and a persisted total cost contribute to amount totals. Incomplete usage, unavailable pricing and unestimated calls remain visible in the pricing-status counters but are not treated as zero-cost estimates.
+- The grouping uses existing invocation attribution columns from migration 046; no schema migration or prompt/response retention was introduced.
+
+
+## Project model budgets and threshold status
+
+- Migration 051 introduces project-scoped model budgets for both SQLite and PostgreSQL deployments.
+- A budget defines a three-letter currency code, a positive decimal amount, a half-open Unix timestamp period `[period_start, period_end)`, an enabled flag, and a configurable list of percentage thresholds.
+- Enabled budget periods for the same project and currency cannot overlap. Different currencies have independent budget periods. Project-row locking serializes concurrent budget writes before the overlap check.
+- Budget writes are restricted to project owners and administrators. Project members can read budget status subject to the existing project visibility checks.
+- Consumption includes only model invocations with `pricing_status=estimated`, a persisted total cost, matching currency, and a call timestamp inside the configured period. Other pricing statuses are not interpreted as zero-cost estimates.
+- Thresholds are currently informational state in the API and Dashboard. Reached thresholds are calculated from estimated consumption; this increment does not send email/webhook notifications, block model calls, or enforce hard spending limits.
+- No default currency, amount, period length, or threshold policy is imposed by the backend. The Dashboard supplies an editable threshold list as a user-selected configuration value.
+- Amounts are stored as decimal strings and aggregated with Decimal arithmetic. Different currencies are never converted or combined.
+
+
+## Model budget revision history and audit
+
+- Migration 052 adds an append-only `asset_review_model_budget_revisions` table for budget configuration snapshots.
+- Every successful budget create/update records the actor, action, timestamp and a normalized snapshot in the same database transaction as the budget write. Failed writes do not create revision rows.
+- Revision actions distinguish `created`, `updated`, `enabled` and `disabled`. Snapshots include currency, amount, half-open period, configured thresholds and enabled state; no model prompts, outputs, provider credentials or raw invocation payloads are stored.
+- The project-scoped history endpoint is `GET /projects/{project_id}/model-budgets/{budget_id}/revisions`, with bounded pagination (`limit` 1–200 and non-negative `offset`). Existing project membership visibility checks apply.
+- The Dashboard exposes the immutable revision list from each budget row. It currently displays the acting user ID; resolving user display names can be added through a separately permission-checked identity join.
+- Revision history is audit evidence, not a financial ledger. Historical consumption is still recalculated from immutable model invocation pricing snapshots; budget edits do not rewrite prior invocation costs.
+
+
+## Model cost attribution by durable Agent node
+
+Project cost aggregation now uses the existing invocation-to-workflow-node
+foreign key to expose an additional `estimated_by_agent_node` projection.
+Each group is scoped by currency, workflow run, node execution, persisted node
+identifier, registered agent type, model reference, pricing version and
+operation. The node metadata is joined from the durable workflow-node record;
+no second copy of the agent identity is accepted from model-provider payloads.
+
+Direct model calls without a durable workflow/node remain visible with null
+workflow and node identifiers. They are not assigned to a synthetic Agent
+node. Only rows with `pricing_status=estimated` and a non-null cost contribute
+to amounts; incomplete or unavailable pricing remains visible only in the
+existing pricing-status counts. Currency groups remain separate.
+
+This projection reuses migration 045 workflow-node metadata and migration 046
+invocation attribution. No new migration or hard-coded Agent catalogue is
+introduced. Agent version is not presented because the durable node schema
+does not currently persist a normalized Agent version; adding that dimension
+requires a separately versioned registry/runtime contract rather than
+inferring it from arbitrary workflow JSON.
+
+The Dashboard cost panel includes a paginated Agent-node breakdown. Repository
+regression coverage verifies that a model invocation linked to a durable node
+is attributed to its persisted node ID and agent type, while a direct call
+remains explicitly unassigned. Tests are committed but must be run in the
+supported development/CI environment before this increment is accepted.
+
+
+## Model budget alert event lifecycle
+
+Migration 053 adds project-scoped budget alert event records and an append-only
+status history. The event evaluator is an explicit manager-authorized command;
+ordinary budget list and cost-summary reads remain read-only.
+
+The evaluator considers enabled budgets and only estimated model invocations
+with a non-null cost in the budget's half-open period and matching currency.
+It creates `threshold_reached` events for each configured threshold already
+reached, and a separate `over_budget` event when consumption exceeds the
+budget. Each event key includes the budget identity, period bounds and
+threshold discriminator. A unique project/event-key constraint makes repeated
+and concurrent evaluations idempotent.
+
+Events retain the observed budget, consumed amount, consumption percentage,
+currency and period as a point-in-time snapshot. Re-evaluation does not rewrite
+an existing event snapshot or create another event for the same key. A changed
+budget period or newly configured threshold has a distinct key. Events are
+not automatically resolved when usage or budget configuration later changes;
+the immutable observation and operator disposition remain separately visible.
+
+Project members can list events with status filtering and pagination.
+Project managers can run evaluation and change event status among
+`open`, `acknowledged` and `closed`. Every actual status transition writes
+an append-only history row with actor, action, comment and timestamp; repeating
+the current status is a no-op. The Dashboard exposes evaluation, filtering,
+acknowledgement, closure, reopening and status history.
+
+This increment does not send external notifications and does not block model
+calls when a threshold or budget is exceeded. Automated scheduling, notification
+delivery and any enforcement policy remain separate operational/business
+decisions. Regression tests cover SQLite migration, threshold and over-budget
+event creation, currency isolation, repeated-evaluation idempotency, status
+history, project isolation, API authorization and Dashboard request contracts;
+they have been committed but must run in the supported CI environment before
+acceptance.
+
+
+## Model invocation detail query and cost traceability
+
+The project model invocation endpoint supports bounded server-side pagination
+(`limit` 1–200 and non-negative `offset`) and optional filters for report,
+workflow run, node execution, invocation status, pricing status, model reference
+and the half-open creation-time interval. The response includes the matching
+total count so clients can page without loading the complete audit history.
+
+Returned fields are invocation telemetry and pricing metadata only: invocation
+and project/report/workflow/node identifiers, actor, model and operation,
+status, latency, token usage, pricing version/currency/snapshot, estimated cost
+components, error category and timestamps. Prompt and response bodies are not
+stored or returned; prompt/response hashes and version identifiers remain
+metadata, not content.
+
+The Dashboard model cost view uses the same report and date filters as the
+summary, adds invocation and pricing status filters, and renders server-paged
+detail rows. Estimated costs are displayed only when a recorded total and
+currency exist. Usage-incomplete, unavailable and not-estimated calls remain
+visible without being coerced to zero cost. Workflow and node identifiers
+provide drill-through correlation keys for the existing workflow task center;
+this increment does not expose or infer node details from untrusted model
+payloads.
+
+
+## Provider billing import staging (migration 054)
+
+Provider billing exports are staged through a provider-neutral mapping profile.
+Each profile is scoped to a project and identified by a provider key plus an
+immutable mapping version. The profile maps normalized fields to source field
+paths; nested paths use dot notation. Required normalized fields are the
+external record key, model reference, operation, occurrence timestamp, currency
+and amount. Optional fields include provider request ID and input/output tokens.
+Changing a mapping requires publishing a new version; an existing version cannot
+silently change its interpretation.
+
+The initial import API accepts a JSON array of provider records and stores:
+- the provider-neutral normalized fields used by reconciliation;
+- the original row and normalized row for traceability;
+- row-level validation errors and an initial match status;
+- the import filename, mapping version, counts and a server-computed SHA-256
+  fingerprint of the canonical JSON payload.
+
+The payload is bounded by the deployment's configured upload-size limit and
+the import endpoint caps each request at 10,000 rows. Duplicate external record
+keys are quarantined as invalid rows rather than causing the entire import to
+fail. Repeated imports with the same project, provider, payload fingerprint and
+mapping version return the existing import batch.
+
+Only project owners (or administrators) can create mapping profiles or stage
+imports. Project members can view the staged imports and their line details.
+Original provider rows may contain commercially sensitive billing metadata and
+remain protected by project membership checks. Do not place prompt text,
+model responses, API keys or other credentials in provider billing exports.
+
+This increment intentionally stops at staging and structural validation.
+It does not yet parse uploaded CSV/XLSX files, reconcile provider request IDs or
+usage against model invocation records, calculate financial variances, or accept
+a batch as an accounting result. The Dashboard currently provides a generic
+JSON-record entry surface; provider-specific file parsers and matching rules
+must be introduced as separately configured adapters rather than inferred from
+provider names.
+
+
+Billing-to-model-provider association
+
+Each billing mapping profile may specify `model_provider_name`, which must exactly identify the configured OCTOP model-provider name used in model references. This is deliberately separate from the billing `provider_key`: the former identifies the platform model integration, while the latter identifies the billing export source. The association is versioned with the mapping profile and is immutable within a mapping version. Leave it unset only for legacy staging workflows; reconciliation must not infer a provider association from an arbitrary billing key.

@@ -1,0 +1,450 @@
+"""Tests for the institution workbook parser."""
+
+from __future__ import annotations
+
+from io import BytesIO
+
+import pytest
+from openpyxl import Workbook
+
+from octop.infra.asset_review.standard_workbook import (
+    WorkbookImportProfile,
+    parse_standard_workbook,
+)
+
+
+def _workbook_bytes() -> bytes:
+    workbook = Workbook()
+    overview = workbook.active
+    overview.title = "00_总览"
+    overview.append(["总览说明"])
+    sheet = workbook.create_sheet("02_数据字典")
+    sheet.append(["标题"])
+    sheet.append(["说明"])
+    sheet.append(["填写提示"])
+    sheet.append(["填写责任", "评估机构填写", "双方协同", "评估机构填写"])
+    sheet.append(["标准字段编码（Field Code）", "字段中文名称", "数据类型", "确认状态"])
+    sheet.append(["EXAMPLE", "示例字段", "文本", "已确认"])
+    sheet.append(["FIELD_A", "评估基准日", "日期", "待机构确认"])
+    sheet.append(["FIELD_B", "评估结论", "Decimal", "待机构确认"])
+    sample = workbook.create_sheet("18_填写样例")
+    sample.append(["示例内容"])
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def test_default_profile_maps_all_institution_workbook_v22_roles() -> None:
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    expected_roles = {
+        "01_项目范围": "project_scope",
+        "02_数据字典": "dictionary",
+        "03_字段映射": "field_mapping",
+        "04_字段关系": "field_relation",
+        "05_CEL审核规则": "cel_rule",
+        "06_计算校验规则": "calculation_rule",
+        "07_金标准项目": "gold_standard_project",
+        "08_审核问题标注": "review_issue_annotation",
+        "09_报告章节映射": "report_section_mapping",
+        "10_知识库目录": "knowledge_base_catalog",
+        "11_流程与权限": "workflow_permission",
+        "12_审核问题状态机": "issue_state_machine",
+        "13_文件样本清单": "file_sample",
+        "14_验收指标": "acceptance_metric",
+        "15_例外事项": "exception",
+        "16_版本变更": "version_change",
+        "17_交付检查清单": "delivery_checklist",
+        "19_受控词表": "controlled_vocabulary",
+        "20_准则规则表": "standard_rule",
+    }
+    workbook.create_sheet("00_总览").append(["总览"])
+    workbook.create_sheet("18_填写样例").append(["示例"])
+    for sheet_name in expected_roles:
+        sheet = workbook.create_sheet(sheet_name)
+        if sheet_name == "02_数据字典":
+            sheet.append(["标准字段编码（Field Code）", "字段中文名称", "数据类型"])
+            sheet.append(["FIELD_A", "评估基准日", "日期"])
+        elif sheet_name == "03_字段映射":
+            sheet.append(["映射ID", "目标标准字段编码（Field Code）", "源字段名称"])
+            sheet.append(["MAP_A", "FIELD_A", "基准日"])
+        else:
+            sheet.append(["记录ID", "名称", "说明"])
+            sheet.append([f"{sheet_name}_001", "测试记录", "测试数据"])
+
+    output = BytesIO()
+    workbook.save(output)
+    result = parse_standard_workbook(output.getvalue(), "institution-v2.2.xlsx")
+
+    assert result["summary"]["sheet_roles"] == expected_roles
+    assert result["summary"]["sheet_count"] == len(expected_roles)
+    assert result["summary"]["item_count"] == len(expected_roles)
+    assert result["summary"]["excluded_sheets"] == ["00_总览", "18_填写样例"]
+    assert not any(
+        warning["code"] == "unknown_dictionary_reference"
+        for warning in result["summary"]["warnings"]
+    )
+
+
+def test_parser_validates_report_section_field_references() -> None:
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    dictionary = workbook.create_sheet("02_数据字典")
+    dictionary.append(["标准字段编码（Field Code）", "字段中文名称", "数据类型"])
+    dictionary.append(["FIELD_A", "评估基准日", "日期"])
+    chapters = workbook.create_sheet("09_报告章节映射")
+    chapters.append(["模板编码", "业务类型", "章节编码", "章节名称", "所需统一字段编码"])
+    chapters.append(["GOODWILL", "goodwill_impairment", "C1", "基本事项", "field_a，FIELD_MISSING"])
+
+    output = BytesIO()
+    workbook.save(output)
+    result = parse_standard_workbook(output.getvalue(), "chapter-reference.xlsx")
+
+    warnings = [
+        warning
+        for warning in result["summary"]["warnings"]
+        if warning["code"] == "unknown_dictionary_reference"
+    ]
+    assert len(warnings) == 1
+    assert "FIELD_MISSING" in warnings[0]["message"]
+    assert warnings[0]["row_number"] == 2
+
+
+def test_parser_skips_metadata_and_example_rows_and_keeps_source_status() -> None:
+    result = parse_standard_workbook(_workbook_bytes(), "institution.xlsx")
+    assert result["summary"]["sheet_count"] == 1
+    assert result["summary"]["item_count"] == 2
+    assert result["summary"]["excluded_sheets"] == ["00_总览", "18_填写样例"]
+    first = result["items"][0]
+    assert first["row_number"] == 7
+    assert first["item_key"] == "字段编码=FIELD_A"
+    assert first["source_status"] == "待机构确认"
+    assert first["review_state"] == "pending"
+    assert first["responsibility"][1] == "评估机构填写"
+
+
+def test_parser_rejects_missing_required_dictionary_sheet() -> None:
+    workbook = Workbook()
+    workbook.active.title = "01_项目范围"
+    output = BytesIO()
+    workbook.save(output)
+    with pytest.raises(ValueError, match="缺少必要工作表"):
+        parse_standard_workbook(output.getvalue(), "institution.xlsx")
+
+
+def test_parser_rejects_unsupported_extension() -> None:
+    with pytest.raises(ValueError, match="仅支持 .xlsx"):
+        parse_standard_workbook(_workbook_bytes(), "institution.xls")
+
+
+def test_parser_prefers_professional_confirmation_over_rule_draft_status() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "评估机构填写"],
+        ["标准字段编码（Field Code）", "字段中文名称"],
+        ["示例", "示例"],
+        ["FIELD_A", "基准日"],
+    ]:
+        dictionary.append(row)
+    rules = workbook.create_sheet("05_CEL审核规则")
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "评估机构填写", "评估机构填写"],
+        ["规则ID", "规则状态", "专业确认状态"],
+        ["示例", "草拟", "已确认"],
+        ["RULE-001", "草拟", "待机构确认"],
+    ]:
+        rules.append(row)
+    output = BytesIO()
+    workbook.save(output)
+    result = parse_standard_workbook(output.getvalue(), "institution.xlsx")
+    rule = next(item for item in result["items"] if item["sheet_name"] == "05_CEL审核规则")
+    assert rule["source_status"] == "待机构确认"
+
+
+def test_mapping_reference_validation_uses_canonical_field_code_not_mapping_id() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "程序员填写", "评估机构填写"],
+        ["映射ID", "标准字段编码（Field Code）", "字段中文名称"],
+        ["示例ID", "EXAMPLE", "示例字段"],
+        ["MAP-001", "FIELD_A", "评估基准日"],
+    ]:
+        dictionary.append(row)
+
+    mappings = workbook.create_sheet("03_字段映射")
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "评估机构填写", "程序员填写"],
+        ["映射ID", "目标标准字段编码（Field Code）", "源字段名称"],
+        ["示例映射", "EXAMPLE", "示例"],
+        ["MAP-002", "FIELD_A", "基准日"],
+    ]:
+        mappings.append(row)
+
+    output = BytesIO()
+    workbook.save(output)
+    result = parse_standard_workbook(output.getvalue(), "institution.xlsx")
+
+    assert not any(
+        warning["code"] == "unknown_dictionary_reference"
+        for warning in result["summary"]["warnings"]
+    )
+    dictionary_row = next(item for item in result["items"] if item["sheet_name"] == "02_数据字典")
+    assert dictionary_row["item_key"] == "字段编码=FIELD_A"
+
+
+def test_duplicate_dictionary_codes_share_the_same_stable_item_key() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "程序员填写", "评估机构填写"],
+        ["映射ID", "标准字段编码（Field Code）", "字段中文名称"],
+        ["MAP-EXAMPLE", "EXAMPLE", "示例字段"],
+        ["MAP-001", "FIELD_DUP", "字段一"],
+        ["MAP-002", "FIELD_DUP", "字段二"],
+    ]:
+        dictionary.append(row)
+    output = BytesIO()
+    workbook.save(output)
+
+    result = parse_standard_workbook(output.getvalue(), "institution.xlsx")
+    rows = [item for item in result["items"] if item["sheet_name"] == "02_数据字典"]
+    duplicate_warnings = [
+        warning
+        for warning in result["summary"]["warnings"]
+        if warning["code"] == "duplicate_item_key"
+    ]
+    assert rows[-2]["item_key"] == rows[-1]["item_key"] == "字段编码=FIELD_DUP"
+    assert len(duplicate_warnings) == 1
+
+
+def test_parser_never_trusts_source_confirmation_status() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "评估机构填写", "评估机构填写"],
+        ["标准字段编码（Field Code）", "字段中文名称", "专业确认状态"],
+        ["示例", "示例", "示例"],
+        ["FIELD_A", "评估基准日", "已确认"],
+    ]:
+        dictionary.append(row)
+    output = BytesIO()
+    workbook.save(output)
+
+    result = parse_standard_workbook(output.getvalue(), "institution.xlsx")
+    imported = result["items"][0]
+    assert imported["source_status"] == "已确认"
+    assert imported["review_state"] == "pending"
+
+
+def test_parser_rejects_oversized_worksheet_before_reading_all_rows() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    for row in [
+        ["标题"],
+        ["说明"],
+        ["填写提示"],
+        ["填写责任", "评估机构填写"],
+        ["标准字段编码（Field Code）", "字段中文名称"],
+        ["示例", "示例"],
+    ]:
+        dictionary.append(row)
+    dictionary.cell(row=20_009, column=1, value="dimension sentinel")
+    output = BytesIO()
+    workbook.save(output)
+
+    with pytest.raises(ValueError, match="数据行超过限制"):
+        parse_standard_workbook(output.getvalue(), "institution.xlsx")
+
+
+def test_parser_uses_institution_profile_for_sheet_roles_and_field_aliases() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "Institution Field Catalog"
+    for row in [
+        ["说明"],
+        ["Owner", "Institution", "Developer"],
+        ["Canonical Code", "Field Name", "Professional State"],
+        ["EXAMPLE", "Sample", "Approved"],
+        ["ASSET_001", "Asset value", "Pending"],
+    ]:
+        dictionary.append(row)
+
+    mappings = workbook.create_sheet("Mapping Register")
+    for row in [
+        ["说明"],
+        ["Owner", "Institution", "Developer"],
+        ["Mapping Key", "Target Code", "Source Name"],
+        ["MAP-001", "ASSET_001", "Asset amount"],
+    ]:
+        mappings.append(row)
+
+    profile = {
+        "sheet_roles": {
+            "dictionary": ["Institution Field Catalog"],
+            "field_mapping": ["Mapping Register"],
+        },
+        "required_sheet_roles": ["dictionary"],
+        "metadata_sheet_tokens": ["说明"],
+        "responsibility_header": "Owner",
+        "field_code_columns": ["Canonical Code"],
+        "mapping_target_columns": ["Target Code"],
+        "status_column_priority": ["Professional State"],
+        "key_column_tokens": ["code", "key"],
+    }
+    output = BytesIO()
+    workbook.save(output)
+
+    result = parse_standard_workbook(output.getvalue(), "institution.xlsx", profile=profile)
+
+    assert result["summary"]["sheet_roles"] == {
+        "Institution Field Catalog": "dictionary",
+        "Mapping Register": "field_mapping",
+    }
+    dictionary_item = next(item for item in result["items"] if item["sheet_role"] == "dictionary")
+    assert dictionary_item["item_key"] == "字段编码=ASSET_001"
+    assert dictionary_item["source_status"] == "Pending"
+    assert not any(
+        warning["code"] == "unknown_dictionary_reference"
+        for warning in result["summary"]["warnings"]
+    )
+
+
+def test_profile_configures_dictionary_field_name_columns() -> None:
+    profile = WorkbookImportProfile.from_mapping(
+        {
+            "field_name_columns": ["Institution Variable", "Legacy Variable"],
+            "chapter_field_code_columns": ["Required Codes", "Chapter Fields"],
+        }
+    )
+
+    assert profile.field_name_columns == ("Institution Variable", "Legacy Variable")
+    assert profile.chapter_field_code_columns == ("Required Codes", "Chapter Fields")
+
+
+def test_parser_rejects_profile_with_unknown_required_sheet_role() -> None:
+    with pytest.raises(ValueError, match="unknown roles"):
+        parse_standard_workbook(
+            _workbook_bytes(),
+            "institution.xlsx",
+            profile={
+                "sheet_roles": {"dictionary": ["Field Catalog"]},
+                "required_sheet_roles": ["missing_role"],
+            },
+        )
+
+
+def test_parser_applies_profile_specific_row_limit() -> None:
+    with pytest.raises(ValueError, match="配置的限制"):
+        parse_standard_workbook(
+            _workbook_bytes(),
+            "institution.xlsx",
+            profile={"max_rows_per_sheet": 1},
+        )
+
+
+def test_profile_controls_minimum_header_columns_and_fallback_key_columns() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "Field Catalog"
+    dictionary.append(["Title"])
+    dictionary.append(["Code", "Name"])
+    dictionary.append(["ASSET_001", "Asset value"])
+    output = BytesIO()
+    workbook.save(output)
+
+    result = parse_standard_workbook(
+        output.getvalue(),
+        "institution.xlsx",
+        profile={
+            "sheet_roles": {"dictionary": ["Field Catalog"]},
+            "required_sheet_roles": ["dictionary"],
+            "metadata_sheet_tokens": [],
+            "minimum_header_columns": 2,
+            "minimum_data_columns": 2,
+            "field_code_columns": ["Code"],
+            "key_column_tokens": ["unmatched-token"],
+            "fallback_key_column_count": 1,
+        },
+    )
+
+    item = result["items"][0]
+    assert item["canonical_field_code"] == "ASSET_001"
+    assert item["item_key"] == "字段编码=ASSET_001"
+
+
+def test_profile_rejects_ambiguous_sheet_role_aliases() -> None:
+    workbook = Workbook()
+    workbook.active.title = "Dictionary Mapping"
+    workbook.active.append(["Code", "Name"])
+    workbook.active.append(["FIELD_001", "Asset value"])
+    output = BytesIO()
+    workbook.save(output)
+
+    with pytest.raises(ValueError, match="同时匹配多个业务角色"):
+        parse_standard_workbook(
+            output.getvalue(),
+            "institution.xlsx",
+            profile={
+                "sheet_roles": {
+                    "dictionary": ["Dictionary"],
+                    "field_mapping": ["Mapping"],
+                },
+                "required_sheet_roles": ["dictionary"],
+                "metadata_sheet_tokens": [],
+            },
+        )
+
+
+def test_explicit_role_map_does_not_inherit_legacy_sheet_aliases() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "Institution Catalog"
+    dictionary.append(["Canonical Code", "Name"])
+    dictionary.append(["FIELD_001", "Asset value"])
+    legacy_mapping = workbook.create_sheet("03_字段映射")
+    legacy_mapping.append(["Mapping ID", "Target Code"])
+    legacy_mapping.append(["MAP_001", "FIELD_001"])
+    output = BytesIO()
+    workbook.save(output)
+
+    result = parse_standard_workbook(
+        output.getvalue(),
+        "institution.xlsx",
+        profile={
+            "sheet_roles": {"dictionary": ["Institution Catalog"]},
+            "required_sheet_roles": ["dictionary"],
+            "metadata_sheet_tokens": [],
+            "minimum_header_columns": 2,
+            "field_code_columns": ["Canonical Code"],
+            "mapping_target_columns": ["Target Code"],
+        },
+    )
+
+    assert result["summary"]["sheet_roles"] == {"Institution Catalog": "dictionary"}
+    legacy_item = next(item for item in result["items"] if item["sheet_name"] == "03_字段映射")
+    assert legacy_item["sheet_role"] is None

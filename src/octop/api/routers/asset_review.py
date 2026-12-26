@@ -1,0 +1,3031 @@
+"""Project-scoped asset valuation review APIs."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import ipaddress
+import json
+import mimetypes
+import time
+import zipfile
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse, StreamingResponse
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, Field
+
+from octop.api.deps import current_user, get_server
+from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
+from octop.infra.agents.providers.model_flags import is_chat_eligible_model
+from octop.infra.agents.providers.probe import build_probe_chat_model
+from octop.infra.asset_review.chapter_generation_agent import (
+    DEFAULT_CHAPTER_GENERATION_AGENT_TYPE,
+)
+from octop.infra.asset_review.workflow_context import workflow_audit_fields
+from octop.infra.asset_review.model_invocation_config import (
+    load_model_invocation_settings,
+)
+from octop.infra.asset_review.model_pricing import estimate_model_cost
+from octop.infra.asset_review.model_pricing_config import load_model_pricing_registry
+from octop.infra.asset_review.model_provider_registry import (
+    ModelProviderRegistry,
+)
+from octop.infra.asset_review.model_invocation_service import (
+    ModelInvocationRequest,
+    ModelInvocationService,
+)
+from octop.infra.asset_review.workflow_orchestrator import analyze_workflow_recovery
+from octop.infra.asset_review.chapter_writer import (
+    build_chapter_prompt,
+    build_citation_trace,
+    build_evidence_manifest,
+    parse_chapter_response,
+    resolve_prompt_profile,
+)
+from octop.infra.asset_review.report_generation import (
+    build_chapter_context,
+    build_generation_summary,
+    resolve_template_values,
+)
+from octop.infra.asset_review.report_pipeline import (
+    extract_source_blocks,
+    render_docx_template,
+    unresolved_docx_variables,
+)
+from octop.infra.asset_review.standard_workbook import (
+    WorkbookImportProfile,
+    parse_standard_workbook,
+)
+from octop.infra.asset_review.storage import (
+    allocate_document_id,
+    delete_document_files,
+    delete_report,
+    read_extracted,
+    read_report,
+    read_source,
+    source_path,
+    write_extracted,
+    write_report,
+    write_source,
+)
+from octop.infra.asset_review.template_registry import (
+    inspect_docx_template,
+    suggest_variable_mappings,
+)
+from octop.infra.db.repos.asset_review import AssetReviewRepo
+from octop.infra.server import OctopServer
+from octop.infra.users.groups import model_ref_allowed
+from octop.infra.users.identity import User
+
+router = APIRouter(prefix="/asset-review")
+
+
+class ModelBudgetWrite(BaseModel):
+    currency: str = Field(min_length=3, max_length=3)
+    budget_amount: str = Field(min_length=1, max_length=64)
+    period_start: int = Field(ge=0)
+    period_end: int = Field(gt=0)
+    alert_thresholds: list[float] = Field(min_length=1, max_length=20)
+    enabled: bool = True
+
+
+class BillingMappingWrite(BaseModel):
+    provider_key: str = Field(min_length=1, max_length=100)
+    model_provider_name: str = Field(default="", max_length=100)
+    mapping_version: str = Field(min_length=1, max_length=100)
+    field_map: dict[str, str] = Field(min_length=1)
+    enabled: bool = True
+
+
+class BillingImportWrite(BaseModel):
+    mapping_id: str = Field(min_length=1, max_length=64)
+    source_filename: str = Field(min_length=1, max_length=255)
+    records: list[dict[str, Any]] = Field(min_length=1, max_length=10000)
+
+
+class ModelBudgetAlertEventStatusWrite(BaseModel):
+    status: str = Field(pattern="^(open|acknowledged|closed)$")
+    comment: str = Field(default="", max_length=4000)
+
+
+class WorkflowRecoveryApprovalRequest(BaseModel):
+    rationale: str = Field(min_length=1, max_length=4000)
+
+
+class WorkflowRecoveryApprovalDecision(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    comment: str = Field(default="", max_length=4000)
+
+
+class ProjectCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    project_type: str = Field(min_length=1, max_length=100)
+    valuation_subject: str = Field(default="", max_length=500)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ProjectMemberCreate(BaseModel):
+    user_id: int = Field(gt=0)
+    role: str = Field(
+        pattern="^(preparer|professional_reviewer|independent_reviewer|viewer)$"
+    )
+
+
+class ProjectMemberRoleUpdate(BaseModel):
+    role: str = Field(
+        pattern="^(preparer|professional_reviewer|independent_reviewer|viewer)$"
+    )
+
+
+class FactCreate(BaseModel):
+    field_code: str = Field(min_length=1, max_length=128)
+    subject_key: str = Field(default="", max_length=256)
+    period_key: str = Field(default="", max_length=128)
+    value: Any
+    unit: str = Field(default="", max_length=64)
+    source_document_id: str | None = Field(default=None, max_length=64)
+    fact_key: str | None = Field(default=None, max_length=64)
+    source_locator: dict[str, Any] = Field(default_factory=dict)
+
+
+class FactReview(BaseModel):
+    decision: str = Field(pattern="^(confirmed|rejected)$")
+    comment: str = Field(default="", max_length=4000)
+
+
+class ReportTemplateCreate(BaseModel):
+    source_document_id: str = Field(min_length=26, max_length=26)
+    template_code: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=200)
+    business_type: str = Field(min_length=1, max_length=100)
+    report_type: str = Field(min_length=1, max_length=100)
+
+
+class TemplateVariableMapping(BaseModel):
+    mapping_status: str = Field(pattern="^(mapped|ignored)$")
+    field_code: str | None = Field(default=None, max_length=128)
+    comment: str = Field(default="", max_length=4000)
+
+
+class TemplateRenderTest(BaseModel):
+    field_values: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReportGenerate(BaseModel):
+    template_id: str = Field(min_length=1, max_length=64)
+    subject_key: str | None = Field(default=None, max_length=256)
+    period_key: str | None = Field(default=None, max_length=128)
+
+
+class WorkflowRunCreate(BaseModel):
+    workflow_config: dict[str, Any]
+    input_data: dict[str, Any] = Field(default_factory=dict)
+    report_id: str | None = Field(default=None, max_length=64)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class ChapterGenerate(BaseModel):
+    model_ref: str | None = Field(default=None, max_length=256)
+    allow_remote_model: bool = False
+
+
+class ChapterDraftRevision(BaseModel):
+    content_markdown: str = Field(min_length=1, max_length=100000)
+    reason: str = Field(default="", max_length=4000)
+
+
+class ChapterDraftReview(BaseModel):
+    decision: str = Field(pattern="^(accepted|rejected)$")
+    comment: str = Field(default="", max_length=4000)
+
+
+class ReportSubmit(BaseModel):
+    reviewer_user_id: int = Field(gt=0)
+    comment: str = Field(default="", max_length=4000)
+
+
+class ReportReviewerReassignment(BaseModel):
+    reviewer_user_id: int = Field(gt=0)
+    comment: str = Field(min_length=1, max_length=4000)
+
+
+class ReportReview(BaseModel):
+    decision: str = Field(pattern="^(approve|request_changes)$")
+    comment: str = Field(default="", max_length=4000)
+
+
+class ReportFinalize(BaseModel):
+    comment: str = Field(default="", max_length=4000)
+
+
+class ReportIssueCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    description: str = Field(min_length=1, max_length=10000)
+    severity: str = Field(default="major", pattern="^(low|major|critical)$")
+    section_code: str | None = Field(default=None, max_length=128)
+    assigned_to: int | None = Field(default=None, gt=0)
+
+
+class ReportIssueUpdate(BaseModel):
+    decision: str = Field(pattern="^(respond|resolve)$")
+    response_text: str = Field(default="", max_length=10000)
+    comment: str = Field(default="", max_length=4000)
+
+
+def _model_cost_audit_fields(
+    model_ref: str,
+    invocation_result: Any,
+    *,
+    invoked_at: int,
+) -> dict[str, Any]:
+    """Return a non-blocking, immutable pricing snapshot for an invocation."""
+    input_tokens = getattr(invocation_result, "input_tokens", None)
+    output_tokens = getattr(invocation_result, "output_tokens", None)
+    cached_tokens = getattr(invocation_result, "cached_input_tokens", None)
+    cached_valid = (
+        cached_tokens is None
+        or (
+            isinstance(cached_tokens, int)
+            and not isinstance(cached_tokens, bool)
+            and input_tokens is not None
+            and isinstance(input_tokens, int)
+            and 0 <= cached_tokens <= input_tokens
+        )
+    )
+    fields: dict[str, Any] = {
+        "cached_input_tokens": cached_tokens if cached_valid else None,
+        "pricing_status": "not_estimated",
+    }
+    try:
+        registry = load_model_pricing_registry()
+        if registry is None:
+            return fields
+        pricing = registry.resolve(model_ref, at=invoked_at)
+        snapshot = {
+            "model_ref": pricing.model_ref,
+            "pricing_version": pricing.pricing_version,
+            "currency": pricing.currency,
+            "input_per_million": str(pricing.input_per_million),
+            "output_per_million": str(pricing.output_per_million),
+            "cached_input_per_million": (
+                str(pricing.cached_input_per_million)
+                if pricing.cached_input_per_million is not None else None
+            ),
+            "effective_from": pricing.effective_from,
+            "effective_until": pricing.effective_until,
+        }
+        fields.update({
+            "pricing_version": pricing.pricing_version,
+            "pricing_currency": pricing.currency,
+            "pricing_effective_at": invoked_at,
+            "pricing_snapshot": snapshot,
+        })
+        if not cached_valid or (
+            pricing.cached_input_per_million is not None and cached_tokens is None
+        ):
+            fields["pricing_status"] = "usage_incomplete"
+            return fields
+        estimate = estimate_model_cost(
+            pricing,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_input_tokens=cached_tokens,
+        )
+        fields.update({
+            "pricing_status": "estimated" if estimate.usage_complete else "usage_incomplete",
+            "input_cost": format(estimate.input_cost, "f") if estimate.input_cost is not None else None,
+            "output_cost": format(estimate.output_cost, "f") if estimate.output_cost is not None else None,
+            "cached_input_cost": (
+                format(estimate.cached_input_cost, "f")
+                if estimate.cached_input_cost is not None else None
+            ),
+            "total_cost": format(estimate.total_cost, "f") if estimate.total_cost is not None else None,
+        })
+    except LookupError:
+        fields["pricing_status"] = "pricing_unavailable"
+    except (OSError, ValueError, TypeError):
+        # Pricing configuration must never prevent report generation or audit.
+        fields["pricing_status"] = "pricing_unavailable"
+    return fields
+
+
+def _repo(server: OctopServer) -> AssetReviewRepo:
+    if server.services is None:
+        raise HTTPException(status_code=503, detail="database services unavailable")
+    return AssetReviewRepo(server.services.db)
+
+
+def _project_or_404(repo: AssetReviewRepo, project_id: str, user: User) -> dict[str, Any]:
+    project = repo.get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    if not user.is_admin and repo.get_project_member_role(project_id, user.id) is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    return project
+
+
+def _require_project_roles(
+    repo: AssetReviewRepo,
+    project_id: str,
+    user: User,
+    allowed_roles: set[str],
+) -> dict[str, Any]:
+    project = _project_or_404(repo, project_id, user)
+    if not user.is_admin:
+        role = repo.get_project_member_role(project_id, user.id)
+        if role not in allowed_roles:
+            raise HTTPException(
+                status_code=403, detail="project role does not permit this operation"
+            )
+    return project
+
+
+def _require_project_manager(
+    repo: AssetReviewRepo, project_id: str, user: User
+) -> dict[str, Any]:
+    return _require_project_roles(repo, project_id, user, {"project_owner"})
+
+
+def _report_or_404(repo: AssetReviewRepo, report_id: str, user: User) -> dict[str, Any]:
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    project = repo.get_project(str(report["project_id"]))
+    if project is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    allowed = (
+        user.is_admin
+        or repo.get_project_member_role(str(project["project_id"]), user.id) is not None
+    )
+    if not allowed:
+        raise HTTPException(status_code=404, detail="report not found")
+    return report
+
+
+async def _read_request_capped(request: Request, max_bytes: int) -> bytes:
+    declared_size = request.headers.get("content-length")
+    if declared_size:
+        try:
+            if int(declared_size) > max_bytes:
+                raise HTTPException(status_code=413, detail="uploaded file exceeds size limit")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid content length") from exc
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail="uploaded file exceeds size limit")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+_ALLOWED_DOCUMENT_SUFFIXES = {".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".txt", ".md"}
+
+
+def _validate_document(filename: str, content: bytes) -> None:
+    suffix = Path(filename).suffix.lower()
+    if suffix not in _ALLOWED_DOCUMENT_SUFFIXES:
+        raise HTTPException(status_code=415, detail="unsupported document type")
+    if suffix == ".pdf" and not content.startswith(b"%PDF-"):
+        raise HTTPException(status_code=415, detail="invalid PDF signature")
+    if suffix in {".docx", ".xlsx", ".xlsm"}:
+        if not zipfile.is_zipfile(BytesIO(content)):
+            raise HTTPException(status_code=415, detail="invalid Office document container")
+        try:
+            with zipfile.ZipFile(BytesIO(content)) as archive:
+                entries = archive.infolist()
+                expanded_size = sum(item.file_size for item in entries)
+                if len(entries) > 1000 or expanded_size > 200 * 1024 * 1024:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Office document expands beyond the safety limit",
+                    )
+                names = set(archive.namelist())
+                required = (
+                    {"[Content_Types].xml", "word/document.xml"}
+                    if suffix == ".docx"
+                    else {"[Content_Types].xml", "xl/workbook.xml"}
+                )
+                if not required.issubset(names):
+                    raise HTTPException(status_code=415, detail="invalid Office document structure")
+        except zipfile.BadZipFile as exc:
+            raise HTTPException(
+                status_code=415, detail="invalid Office document container"
+            ) from exc
+
+
+def _document_or_404(repo: AssetReviewRepo, document_id: str, user: User) -> dict[str, Any]:
+    document = repo.get_document(document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    _project_or_404(repo, str(document["project_id"]), user)
+    return document
+
+
+@router.post("/projects/{project_id}/documents", status_code=201)
+async def upload_project_document(
+    project_id: str,
+    request: Request,
+    filename_header: str = Header(..., alias="X-Asset-Review-Filename"),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
+    config = getattr(server.services, "config", None)
+    max_upload = getattr(config, "max_upload_bytes", None)
+    max_bytes = (
+        max_upload
+        if isinstance(max_upload, int) and max_upload > 0
+        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+    )
+    content = await _read_request_capped(request, max_bytes)
+    if not content:
+        raise HTTPException(status_code=400, detail="uploaded file is empty")
+    filename = Path(unquote(filename_header).replace(chr(92), "/")).name
+    _validate_document(filename, content)
+    document_id = allocate_document_id()
+    storage_key = write_source(document_id, content)
+    media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    try:
+        document = repo.create_document(
+            project_id=project_id,
+            filename=filename,
+            media_type=media_type,
+            byte_size=len(content),
+            sha256=hashlib.sha256(content).hexdigest(),
+            storage_key=storage_key,
+            created_by=user.id,
+            document_id=document_id,
+        )
+        # The repository and storage layer share this opaque document identifier.
+        if document["document_id"] != document_id:
+            raise RuntimeError("document id allocation mismatch")
+    except Exception:
+        delete_document_files(document_id)
+        raise
+    return {"document": document}
+
+
+@router.get("/projects/{project_id}/documents")
+async def list_project_documents(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {"items": repo.list_documents(project_id)}
+
+
+@router.get("/documents/{document_id}/download")
+async def download_project_document(
+    document_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> FileResponse:
+    document = _document_or_404(_repo(server), document_id, user)
+    try:
+        path = source_path(document_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="document file not found") from exc
+    with path.open("rb") as source:
+        actual_hash = hashlib.file_digest(source, "sha256").hexdigest()
+    if actual_hash != document["sha256"]:
+        raise HTTPException(status_code=500, detail="document integrity check failed")
+    return FileResponse(path, filename=document["filename"], media_type=document["media_type"])
+
+
+@router.post("/documents/{document_id}/parse")
+async def parse_project_document(
+    document_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    document = _document_or_404(repo, document_id, user)
+    _require_project_roles(
+        repo, str(document["project_id"]), user, {"project_owner", "preparer"}
+    )
+    try:
+        content = read_source(document_id)
+        blocks = extract_source_blocks(document["filename"], content)
+        serialized = [
+            {"text": block.text, "locator": block.locator, "block_type": block.block_type}
+            for block in blocks
+        ]
+        extracted_key = write_extracted(document_id, serialized)
+        repo.update_document_parse(
+            document_id=document_id,
+            status="parsed",
+            block_count=len(serialized),
+            extracted_key=extracted_key,
+        )
+        return {
+            "document_id": document_id,
+            "parse_status": "parsed",
+            "block_count": len(serialized),
+        }
+    except Exception as exc:
+        repo.update_document_parse(
+            document_id=document_id,
+            status="failed",
+            error=str(exc)[:1000],
+        )
+        raise HTTPException(status_code=422, detail="document parsing failed") from exc
+
+
+@router.get("/documents/{document_id}/text")
+async def get_project_document_text(
+    document_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    document = _document_or_404(_repo(server), document_id, user)
+    if document["parse_status"] != "parsed":
+        raise HTTPException(status_code=409, detail="document has not been parsed")
+    try:
+        blocks = read_extracted(document_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="extracted text not found") from exc
+    return {"document_id": document_id, "items": blocks}
+
+
+@router.delete("/documents/{document_id}", status_code=204)
+async def delete_project_document(
+    document_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> None:
+    repo = _repo(server)
+    document = _document_or_404(repo, document_id, user)
+    _require_project_roles(
+        repo, str(document["project_id"]), user, {"project_owner", "preparer"}
+    )
+    try:
+        deleted = repo.delete_document(document_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if deleted is not None:
+        delete_document_files(document_id)
+
+
+@router.get("/projects")
+async def list_projects(
+    server: OctopServer = Depends(get_server), user: User = Depends(current_user)
+) -> dict[str, Any]:
+    repo = _repo(server)
+    items = repo.list_projects(user_id=user.id, is_admin=user.is_admin)
+    for project in items:
+        project["member_role"] = (
+            "admin"
+            if user.is_admin and int(project["owner_user_id"]) != user.id
+            else repo.get_project_member_role(str(project["project_id"]), user.id)
+        )
+    return {"items": items}
+
+
+@router.post("/projects", status_code=201)
+async def create_project(
+    body: ProjectCreate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    project = _repo(server).create_project(
+        owner_user_id=user.id,
+        name=body.name,
+        project_type=body.project_type,
+        valuation_subject=body.valuation_subject,
+        metadata=body.metadata,
+    )
+    project["member_role"] = "project_owner"
+    return {"project": project}
+
+
+@router.get("/projects/{project_id}")
+async def get_project(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    project = _project_or_404(repo, project_id, user)
+    project["member_role"] = (
+        "admin"
+        if user.is_admin and int(project["owner_user_id"]) != user.id
+        else repo.get_project_member_role(project_id, user.id)
+    )
+    return {"project": project}
+
+
+@router.get("/projects/{project_id}/members")
+async def list_project_members(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {"items": repo.list_project_members(project_id)}
+
+
+@router.get("/projects/{project_id}/member-events")
+async def list_project_member_events(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {"items": repo.list_project_member_events(project_id)}
+
+
+@router.get("/projects/{project_id}/user-directory")
+async def search_project_user_directory(
+    project_id: str,
+    q: str = "",
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Search active OCTOP accounts for project membership assignment."""
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    query = q.strip().casefold()
+    if len(query) < 2:
+        return {"items": []}
+    existing_ids = {
+        int(item["user_id"]) for item in repo.list_project_members(project_id)
+    }
+    rows = server.user_manager.list_all(include_disabled=False)
+    matches = []
+    for row in rows:
+        if int(row.id) in existing_ids:
+            continue
+        username = str(row.username or "")
+        display_name = str(row.display_name or "")
+        email = str(getattr(row, "email", None) or "")
+        if (
+            query not in username.casefold()
+            and query not in display_name.casefold()
+            and query not in email.casefold()
+        ):
+            continue
+        matches.append(
+            {
+                "user_id": int(row.id),
+                "username": username,
+                "display_name": display_name or None,
+                "email": email or None,
+            }
+        )
+        if len(matches) >= 20:
+            break
+    return {"items": matches}
+
+
+@router.post("/projects/{project_id}/members", status_code=201)
+async def add_project_member(
+    project_id: str,
+    body: ProjectMemberCreate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        member = repo.add_project_member(
+            project_id=project_id,
+            user_id=body.user_id,
+            role=body.role,
+            added_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        if "UNIQUE" in str(exc).upper() or "DUPLICATE" in str(exc).upper():
+            raise HTTPException(status_code=409, detail="user is already a project member") from exc
+        raise
+    return {"member": member}
+
+
+@router.patch("/projects/{project_id}/members/{member_user_id}")
+async def update_project_member_role(
+    project_id: str,
+    member_user_id: int,
+    body: ProjectMemberRoleUpdate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        member = repo.update_project_member_role(
+            project_id=project_id,
+            user_id=member_user_id,
+            role=body.role,
+            changed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if member is None:
+        raise HTTPException(status_code=404, detail="project member not found")
+    return {"member": member}
+
+
+@router.delete("/projects/{project_id}/members/{member_user_id}", status_code=204)
+async def remove_project_member(
+    project_id: str,
+    member_user_id: int,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> None:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        removed = repo.remove_project_member(
+            project_id=project_id, user_id=member_user_id, removed_by=user.id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not removed:
+        raise HTTPException(status_code=404, detail="project member not found")
+
+
+@router.get("/projects/{project_id}/facts")
+async def list_project_facts(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {"items": repo.list_current_facts(project_id)}
+
+
+@router.post("/projects/{project_id}/facts", status_code=201)
+async def create_project_fact(
+    project_id: str,
+    body: FactCreate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
+    try:
+        fact = repo.create_fact_version(
+            project_id=project_id,
+            field_code=body.field_code,
+            subject_key=body.subject_key,
+            period_key=body.period_key,
+            value=body.value,
+            unit=body.unit,
+            source_document_id=body.source_document_id,
+            source_locator=body.source_locator,
+            created_by=user.id,
+            fact_key=body.fact_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"fact": fact}
+
+
+@router.post("/facts/{fact_version_id}/review")
+async def review_fact(
+    fact_version_id: str,
+    body: FactReview,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    fact = repo.get_fact_version(fact_version_id)
+    if fact is None:
+        raise HTTPException(status_code=404, detail="fact not found")
+    _require_project_roles(
+        repo, str(fact["project_id"]), user, {"project_owner", "professional_reviewer"}
+    )
+    current_ids = {
+        row["fact_version_id"] for row in repo.list_current_facts(str(fact["project_id"]))
+    }
+    if fact_version_id not in current_ids:
+        raise HTTPException(status_code=409, detail="only the current fact version can be reviewed")
+    try:
+        reviewed = repo.review_fact(
+            fact_version_id=fact_version_id,
+            decision=body.decision,
+            comment=body.comment,
+            reviewed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"fact": reviewed}
+
+
+@router.get("/standards/packages/{package_id}/source")
+async def download_standard_workbook(
+    package_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> FileResponse:
+    package = _standard_package_or_404(_repo(server), package_id, user)
+    try:
+        path = source_path(package_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="source workbook not found") from exc
+    with path.open("rb") as source:
+        actual_hash = hashlib.file_digest(source, "sha256").hexdigest()
+    if actual_hash != package["source_sha256"]:
+        raise HTTPException(status_code=500, detail="source workbook integrity check failed")
+    return FileResponse(
+        path,
+        filename=package["source_filename"],
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+class StandardItemReview(BaseModel):
+    decision: str = Field(pattern="^(confirmed|rejected)$")
+    comment: str = Field(default="", max_length=4000)
+
+
+def _validate_standard_workbook(filename: str, content: bytes) -> None:
+    if Path(filename).suffix.lower() != ".xlsx":
+        raise HTTPException(status_code=415, detail="institution workbook must be .xlsx")
+    if not zipfile.is_zipfile(BytesIO(content)):
+        raise HTTPException(status_code=415, detail="invalid Excel workbook container")
+    try:
+        with zipfile.ZipFile(BytesIO(content)) as archive:
+            entries = archive.infolist()
+            expanded_size = sum(item.file_size for item in entries)
+            if len(entries) > 2000 or expanded_size > 100 * 1024 * 1024:
+                raise HTTPException(
+                    status_code=413, detail="workbook expands beyond the safety limit"
+                )
+            names = set(archive.namelist())
+            if not {"[Content_Types].xml", "xl/workbook.xml"}.issubset(names):
+                raise HTTPException(status_code=415, detail="invalid Excel workbook structure")
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=415, detail="invalid Excel workbook container") from exc
+
+
+def _standard_package_or_404(repo: AssetReviewRepo, package_id: str, user: User) -> dict[str, Any]:
+    package = repo.get_standard_package(package_id)
+    if package is None or (not user.is_admin and int(package["owner_user_id"]) != user.id):
+        raise HTTPException(status_code=404, detail="standard package not found")
+    return package
+
+
+def _standard_item_or_404(repo: AssetReviewRepo, item_id: str, user: User) -> dict[str, Any]:
+    item = repo.get_standard_item(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="standard item not found")
+    package = repo.get_standard_package(str(item["package_id"]))
+    if package is None or (not user.is_admin and int(package["owner_user_id"]) != user.id):
+        # Keep the response identical for unknown and cross-owner item IDs.
+        raise HTTPException(status_code=404, detail="standard item not found")
+    return item
+
+
+@router.post("/standards/packages/import", status_code=201)
+async def import_standard_workbook(
+    request: Request,
+    filename_header: str = Header(..., alias="X-Asset-Review-Filename"),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    config = getattr(server.services, "config", None)
+    configured_limit = getattr(config, "max_upload_bytes", None)
+    max_bytes = (
+        configured_limit
+        if isinstance(configured_limit, int) and configured_limit > 0
+        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+    )
+    try:
+        import_profile = WorkbookImportProfile.from_mapping(
+            getattr(config, "asset_review_workbook", None)
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=500, detail="institution workbook import profile is invalid"
+        ) from exc
+    content = await _read_request_capped(request, min(max_bytes, import_profile.max_workbook_bytes))
+    if not content:
+        raise HTTPException(status_code=400, detail="uploaded workbook is empty")
+    filename = Path(unquote(filename_header).replace(chr(92), "/")).name
+    _validate_standard_workbook(filename, content)
+    try:
+        parsed = parse_standard_workbook(
+            content,
+            filename,
+            profile=import_profile,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="workbook parsing failed") from exc
+
+    package_id = allocate_document_id()
+    storage_key = write_source(package_id, content)
+    try:
+        package = repo.create_standard_package(
+            package_id=package_id,
+            owner_user_id=user.id,
+            name=Path(filename).stem[:200],
+            source_filename=filename,
+            source_sha256=parsed["summary"]["sha256"],
+            source_storage_key=storage_key,
+            summary=parsed["summary"],
+            items=parsed["items"],
+            created_by=user.id,
+        )
+    except Exception:
+        delete_document_files(package_id)
+        raise
+    return {"package": package}
+
+
+@router.get("/standards/packages")
+async def list_standard_packages(
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    return {"items": _repo(server).list_standard_packages(user_id=user.id, is_admin=user.is_admin)}
+
+
+@router.get("/standards/packages/{package_id}")
+async def get_standard_package(
+    package_id: str,
+    sheet_name: str | None = None,
+    sheet_role: str | None = None,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    package = _standard_package_or_404(repo, package_id, user)
+    return {
+        "package": package,
+        "items": repo.list_standard_package_items(
+            package_id, sheet_name=sheet_name, sheet_role=sheet_role, limit=10000
+        ),
+    }
+
+
+@router.get("/standards/packages/{package_id}/events")
+async def list_standard_package_events(
+    package_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _standard_package_or_404(repo, package_id, user)
+    return {"items": repo.list_standard_package_events(package_id)}
+
+
+@router.get("/standards/items/{item_id}/events")
+async def list_standard_item_events(
+    item_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _standard_item_or_404(repo, item_id, user)
+    return {"items": repo.list_standard_item_events(item_id)}
+
+
+@router.post("/standards/items/{item_id}/review")
+async def review_standard_item(
+    item_id: str,
+    body: StandardItemReview,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _standard_item_or_404(repo, item_id, user)
+    try:
+        reviewed = repo.review_standard_item(
+            item_id=item_id,
+            decision=body.decision,
+            comment=body.comment,
+            reviewed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if reviewed is None:
+        raise HTTPException(status_code=404, detail="standard item not found")
+    return {"item": reviewed}
+
+
+@router.post("/standards/packages/{package_id}/activate")
+async def activate_standard_package(
+    package_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _standard_package_or_404(repo, package_id, user)
+    try:
+        package = repo.activate_standard_package(package_id, activated_by=user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if package is None:
+        raise HTTPException(status_code=404, detail="standard package not found")
+    return {"package": package}
+
+
+def _report_template_or_404(repo: AssetReviewRepo, template_id: str, user: User) -> dict[str, Any]:
+    template = repo.get_report_template(template_id)
+    if template is None:
+        raise HTTPException(status_code=404, detail="report template not found")
+    _project_or_404(repo, str(template["project_id"]), user)
+    return template
+
+
+@router.post("/projects/{project_id}/templates", status_code=201)
+async def register_report_template(
+    project_id: str,
+    body: ReportTemplateCreate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
+    document = repo.get_document(body.source_document_id)
+    if document is None or str(document["project_id"]) != project_id:
+        raise HTTPException(status_code=404, detail="template source document not found")
+    if not str(document["filename"]).casefold().endswith(".docx"):
+        raise HTTPException(status_code=415, detail="report template source must be DOCX")
+    try:
+        content = read_source(body.source_document_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="template source file not found") from exc
+    actual_hash = hashlib.sha256(content).hexdigest()
+    if actual_hash != document["sha256"]:
+        raise HTTPException(status_code=500, detail="template source integrity check failed")
+    try:
+        inspected = inspect_docx_template(content)
+        template = repo.create_report_template(
+            project_id=project_id,
+            source_document_id=body.source_document_id,
+            template_code=body.template_code.strip(),
+            name=body.name.strip(),
+            business_type=body.business_type.strip(),
+            report_type=body.report_type.strip(),
+            source_sha256=actual_hash,
+            structure=inspected["structure"],
+            variables=inspected["variables"],
+            created_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="DOCX template inspection failed") from exc
+    return {"template": template}
+
+
+@router.get("/projects/{project_id}/templates")
+async def list_report_templates(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {"items": repo.list_report_templates(project_id)}
+
+
+@router.get("/templates/{template_id}")
+async def get_report_template(
+    template_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    template = _report_template_or_404(repo, template_id, user)
+    project = _project_or_404(repo, str(template["project_id"]), user)
+    packages = repo.list_standard_packages(user_id=int(project["owner_user_id"]))
+    active = next(
+        (item for item in packages if item["package_id"] == template.get("standard_package_id")),
+        None,
+    )
+    if active is None:
+        active = next((item for item in packages if item["status"] == "active"), None)
+    dictionary_items = (
+        repo.list_standard_package_items(str(active["package_id"]), sheet_role="dictionary")
+        if active
+        else []
+    )
+    try:
+        import_profile = WorkbookImportProfile.from_mapping(
+            getattr(getattr(server.services, "config", None), "asset_review_workbook", None)
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=500, detail="institution workbook import profile is invalid"
+        ) from exc
+    suggestions = suggest_variable_mappings(
+        [item["variable_name"] for item in template["variables"]],
+        [item for item in dictionary_items if item["review_state"] == "confirmed"],
+        field_code_columns=import_profile.field_code_columns,
+        field_name_columns=import_profile.field_name_columns,
+    )
+    return {"template": template, "mapping_suggestions": suggestions}
+
+
+@router.get("/templates/{template_id}/events")
+async def list_report_template_events(
+    template_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _report_template_or_404(repo, template_id, user)
+    return {"items": repo.list_report_template_events(template_id)}
+
+
+@router.post("/templates/{template_id}/variables/{variable_name}/mapping")
+async def map_report_template_variable(
+    template_id: str,
+    variable_name: str,
+    body: TemplateVariableMapping,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    template = _report_template_or_404(repo, template_id, user)
+    _require_project_roles(
+        repo, str(template["project_id"]), user, {"project_owner", "preparer"}
+    )
+    if body.mapping_status == "ignored" and not body.comment.strip():
+        raise HTTPException(
+            status_code=422, detail="ignoring a template variable requires a reason"
+        )
+    try:
+        variable = repo.map_report_template_variable(
+            template_id=template_id,
+            variable_name=variable_name,
+            mapping_status=body.mapping_status,
+            field_code=body.field_code,
+            comment=body.comment.strip(),
+            reviewed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if variable is None:
+        raise HTTPException(status_code=404, detail="template variable not found")
+    return {"variable": variable}
+
+
+@router.post("/templates/{template_id}/publish")
+async def publish_report_template(
+    template_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    template = _report_template_or_404(repo, template_id, user)
+    _require_project_roles(
+        repo, str(template["project_id"]), user, {"project_owner", "preparer"}
+    )
+    try:
+        template = repo.publish_report_template(template_id=template_id, published_by=user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if template is None:
+        raise HTTPException(status_code=404, detail="report template not found")
+    return {"template": template}
+
+
+@router.get("/templates/{template_id}/source")
+async def download_report_template_source(
+    template_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> FileResponse:
+    repo = _repo(server)
+    template = _report_template_or_404(repo, template_id, user)
+    document = repo.get_document(str(template["source_document_id"]))
+    if document is None:
+        raise HTTPException(status_code=404, detail="template source document not found")
+    try:
+        path = source_path(str(template["source_document_id"]))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="template source file not found") from exc
+    with path.open("rb") as source:
+        actual_hash = hashlib.file_digest(source, "sha256").hexdigest()
+    if actual_hash != template["source_sha256"]:
+        raise HTTPException(status_code=500, detail="template source integrity check failed")
+    return FileResponse(
+        path,
+        filename=document["filename"],
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+
+
+@router.post("/templates/{template_id}/test")
+async def test_report_template_render(
+    template_id: str,
+    body: TemplateRenderTest,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    template = _report_template_or_404(repo, template_id, user)
+    if len(body.field_values) > 5000:
+        raise HTTPException(status_code=413, detail="too many test field values")
+    if any(len(str(key)) > 128 for key in body.field_values):
+        raise HTTPException(status_code=422, detail="test field code is too long")
+    if any(len(str(value)) > 100_000 for value in body.field_values.values()):
+        raise HTTPException(status_code=413, detail="test field value is too large")
+    variables = template["variables"]
+    pending = [item["variable_name"] for item in variables if item["mapping_status"] == "pending"]
+    if pending:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "all variables must be mapped or explicitly ignored before testing",
+                "pending_variables": pending,
+            },
+        )
+    document = repo.get_document(str(template["source_document_id"]))
+    if document is None:
+        raise HTTPException(status_code=404, detail="template source document not found")
+    try:
+        content = read_source(str(template["source_document_id"]))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="template source file not found") from exc
+    if hashlib.sha256(content).hexdigest() != template["source_sha256"]:
+        raise HTTPException(status_code=500, detail="template source integrity check failed")
+    variable_mapping: dict[str, str] = {}
+    field_values = dict(body.field_values)
+    for item in variables:
+        if item["mapping_status"] == "mapped":
+            variable_mapping[str(item["variable_name"])] = str(item["field_code"])
+        else:
+            variable_mapping[str(item["variable_name"])] = "__ASSET_REVIEW_IGNORED__"
+    if any(item["mapping_status"] == "ignored" for item in variables):
+        field_values["__ASSET_REVIEW_IGNORED__"] = ""
+    unresolved = unresolved_docx_variables(content, variable_mapping, field_values)
+    if unresolved:
+        return {
+            "test_passed": False,
+            "unresolved_variables": unresolved,
+            "message": "缺少测试值或映射字段值；本次未生成可发布报告",
+        }
+    try:
+        rendered = render_docx_template(content, field_values, variable_mapping)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="DOCX test rendering failed") from exc
+    return {
+        "test_passed": True,
+        "unresolved_variables": [],
+        "rendered_size": len(rendered),
+        "rendered_sha256": hashlib.sha256(rendered).hexdigest(),
+        "message": "模板变量均已解析，DOCX 试渲染成功；测试值未写入项目事实或正式报告",
+    }
+
+
+@router.post("/projects/{project_id}/workflow-runs", status_code=201)
+async def create_project_workflow_run(
+    project_id: str,
+    body: WorkflowRunCreate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
+    if body.report_id:
+        report = repo.get_report(body.report_id)
+        if report is None or str(report["project_id"]) != project_id:
+            raise HTTPException(status_code=404, detail="report not found")
+    try:
+        run = repo.create_workflow_run(
+            workflow_config=body.workflow_config,
+            input_data=body.input_data,
+            created_by=user.id,
+            project_id=project_id,
+            report_id=body.report_id,
+            idempotency_key=body.idempotency_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"run": run}
+
+
+@router.get("/projects/{project_id}/workflow-runs")
+async def list_project_workflow_runs(
+    project_id: str,
+    status: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if status is not None and status not in {"queued", "running", "succeeded", "failed", "cancelled"}:
+        raise HTTPException(status_code=422, detail="unsupported workflow run status")
+    if limit < 1 or limit > 100:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 100")
+    if offset < 0:
+        raise HTTPException(status_code=422, detail="offset cannot be negative")
+    rows = repo.list_workflow_run_summaries(
+        project_id=project_id, status=status, limit=limit + 1, offset=offset
+    )
+    return {
+        "items": rows[:limit],
+        "has_more": len(rows) > limit,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.get("/workflow-runs/{run_id}")
+async def get_workflow_run_detail(
+    run_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        _project_or_404(repo, str(run["project_id"]), user)
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    return {"run": run}
+
+
+@router.get("/workflow-runs/{run_id}/side-effects")
+async def list_workflow_run_side_effects(
+    run_id: str,
+    node_execution_id: str | None = None,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Return a permission-scoped side-effect ledger and read-only assessment."""
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        _project_or_404(repo, str(run["project_id"]), user)
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if node_execution_id is not None and not any(
+        str(node.get("node_execution_id")) == node_execution_id
+        for node in run.get("nodes", [])
+    ):
+        raise HTTPException(status_code=404, detail="workflow node not found")
+    from octop.infra.asset_review.side_effect_reconciliation import (
+        assess_side_effect_reconciliation,
+    )
+
+    effects = repo.list_workflow_side_effects(
+        run_id=run_id, node_execution_id=node_execution_id
+    )
+    assessment = assess_side_effect_reconciliation(effects)
+    # Event metadata is retained in the ledger for audit, but this endpoint
+    # exposes only the normalized event type/actor/time and bounded metadata.
+    safe_effects = [
+        {
+            **{
+                key: value
+                for key, value in effect.items()
+                if key
+                not in {
+                    "events",
+                    "provider_idempotency_key",
+                    "request_sha256",
+                    "response_sha256",
+                }
+            },
+            "events": [
+                {
+                    "event_id": event["event_id"],
+                    "event_type": event["event_type"],
+                    "actor": event["actor"],
+                    "created_at": event["created_at"],
+                }
+                for event in effect.get("events", [])
+            ],
+        }
+        for effect in effects
+    ]
+    return {"items": safe_effects, "reconciliation": assessment}
+
+
+@router.get("/workflow-runs/{run_id}/recovery-analysis")
+async def analyze_workflow_run_recovery(
+    run_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Return a permission-scoped, read-only recovery impact assessment."""
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        _project_or_404(repo, str(run["project_id"]), user)
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    try:
+        analysis = analyze_workflow_recovery(run)
+    except (TypeError, ValueError) as exc:
+        # Persisted workflow definitions can predate current validation rules.
+        # Do not expose raw config, node outputs, or event payloads on this API.
+        raise HTTPException(
+            status_code=409,
+            detail="workflow recovery analysis is unavailable for inconsistent persisted state",
+        ) from exc
+    return {"analysis": analysis}
+
+
+@router.post("/workflow-runs/{run_id}/recovery-approvals")
+async def request_workflow_recovery_approval(
+    run_id: str,
+    payload: WorkflowRecoveryApprovalRequest,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Create an auditable operator-review request; never requeues the workflow."""
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        project = _project_or_404(repo, str(run["project_id"]), user)
+        if not user.is_admin and user.id not in {
+            int(run["created_by"]), int(project["owner_user_id"])
+        }:
+            raise HTTPException(status_code=404, detail="workflow run not found")
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    try:
+        analysis = analyze_workflow_recovery(run)
+        if analysis["run_status"] != "failed" or not analysis["failed_node_ids"]:
+            raise ValueError("recovery review requires a failed workflow with failed nodes")
+        approval = repo.create_workflow_recovery_approval(
+            run_id=run_id,
+            requested_by=user.id,
+            rationale=payload.rationale,
+            analysis=analysis,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"approval": approval, "replay_enqueued": False}
+
+
+@router.get("/workflow-runs/{run_id}/recovery-approvals")
+async def list_workflow_recovery_approvals(
+    run_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    can_request = user.is_admin or int(run["created_by"]) == user.id
+    can_decide_for_project = user.is_admin
+    if run.get("project_id"):
+        project = _project_or_404(repo, str(run["project_id"]), user)
+        member = repo.get_project_member(str(run["project_id"]), user.id)
+        is_owner = user.id == int(project["owner_user_id"])
+        can_request = can_request or is_owner
+        can_decide_for_project = (
+            user.is_admin
+            or is_owner
+            or (
+                member is not None
+                and member["role"] in {"professional_reviewer", "independent_reviewer"}
+            )
+        )
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    items = repo.list_workflow_recovery_approvals(run_id=run_id)
+    for item in items:
+        item["can_decide"] = (
+            can_decide_for_project and int(item["requested_by"]) != user.id
+        )
+    return {"items": items, "can_request": can_request}
+
+
+@router.post("/recovery-approvals/{approval_id}/decision")
+async def decide_workflow_recovery_approval(
+    approval_id: str,
+    payload: WorkflowRecoveryApprovalDecision,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Record an independent decision; an approval is not a replay command."""
+    repo = _repo(server)
+    approval = repo.get_workflow_recovery_approval(approval_id)
+    if approval is None:
+        raise HTTPException(status_code=404, detail="recovery approval not found")
+    run = repo.get_workflow_run(str(approval["run_id"]))
+    if run is None:
+        raise HTTPException(status_code=404, detail="recovery approval not found")
+    if run.get("project_id"):
+        project = _project_or_404(repo, str(run["project_id"]), user)
+        member = repo.get_project_member(str(run["project_id"]), user.id)
+        can_decide = (
+            user.is_admin
+            or user.id == int(project["owner_user_id"])
+            or (
+                member is not None
+                and member["role"] in {"professional_reviewer", "independent_reviewer"}
+            )
+        )
+    else:
+        can_decide = user.is_admin
+    if not can_decide or int(approval["requested_by"]) == user.id:
+        raise HTTPException(status_code=404, detail="recovery approval not found")
+    try:
+        current_analysis = analyze_workflow_recovery(run)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="workflow recovery analysis is no longer valid",
+        ) from exc
+    if (
+        current_analysis["run_status"] != "failed"
+        or current_analysis != approval["analysis"]
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="workflow state changed after the recovery request; submit a new review",
+        )
+    try:
+        decided = repo.decide_workflow_recovery_approval(
+            approval_id=approval_id,
+            actor_user_id=user.id,
+            decision=payload.decision,
+            comment=payload.comment,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"approval": decided, "replay_enqueued": False}
+
+
+@router.post("/workflow-runs/{run_id}/retry")
+async def retry_workflow_run(
+    run_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Request a guarded manual retry; only project owners/creators may do so."""
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        project = _project_or_404(repo, str(run["project_id"]), user)
+        if not user.is_admin and user.id not in {
+            int(run["created_by"]), int(project["owner_user_id"])
+        }:
+            raise HTTPException(status_code=404, detail="workflow run not found")
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    try:
+        retried = repo.retry_failed_single_node_workflow_run(
+            run_id=run_id, actor_user_id=user.id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"run": retried}
+
+
+@router.post("/workflow-runs/{run_id}/cancel")
+async def cancel_workflow_run(
+    run_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        project = _project_or_404(repo, str(run["project_id"]), user)
+        if not user.is_admin and user.id not in {int(run["created_by"]), int(project["owner_user_id"])}:
+            raise HTTPException(status_code=404, detail="workflow run not found")
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    try:
+        return {"run": repo.cancel_workflow_run(run_id=run_id, actor_user_id=user.id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/model-invocations")
+async def list_project_model_invocations(
+    project_id: str,
+    report_id: str | None = None,
+    workflow_run_id: str | None = None,
+    node_execution_id: str | None = None,
+    status: str | None = None,
+    pricing_status: str | None = None,
+    model_ref: str | None = None,
+    created_after: int | None = None,
+    created_before: int | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """List privacy-preserving, paginated model invocation details."""
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if report_id:
+        report = repo.get_report(report_id)
+        if report is None or str(report.get("project_id")) != project_id:
+            raise HTTPException(status_code=404, detail="report not found")
+    try:
+        return repo.list_model_invocation_details(
+            project_id=project_id,
+            report_id=report_id,
+            workflow_run_id=workflow_run_id,
+            node_execution_id=node_execution_id,
+            status=status,
+            pricing_status=pricing_status,
+            model_ref=model_ref,
+            created_after=created_after,
+            created_before=created_before,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/model-invocation-summary")
+async def list_project_model_invocation_summary(
+    project_id: str,
+    report_id: str | None = None,
+    created_after: int | None = None,
+    created_before: int | None = None,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Return aggregated model telemetry for authorized project members."""
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if report_id:
+        report = repo.get_report(report_id)
+        if report is None or str(report.get("project_id")) != project_id:
+            raise HTTPException(status_code=404, detail="report not found")
+    try:
+        summary = repo.summarize_model_invocations(
+            project_id=project_id,
+            report_id=report_id,
+            created_after=created_after,
+            created_before=created_before,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"summary": summary}
+
+
+@router.get("/projects/{project_id}/billing-mapping-profiles")
+async def list_project_billing_mapping_profiles(
+    project_id: str,
+    include_disabled: bool = False,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if include_disabled:
+        _require_project_manager(repo, project_id, user)
+    return {"items": repo.list_billing_mapping_profiles(
+        project_id=project_id, include_disabled=include_disabled
+    )}
+
+
+@router.post("/projects/{project_id}/billing-mapping-profiles", status_code=201)
+async def save_project_billing_mapping_profile(
+    project_id: str,
+    body: BillingMappingWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        profile = repo.save_billing_mapping_profile(
+            project_id=project_id,
+            actor_user_id=user.id,
+            provider_key=body.provider_key,
+            mapping_version=body.mapping_version,
+            field_map=body.field_map,
+            model_provider_name=body.model_provider_name,
+            enabled=body.enabled,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="project not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"mapping": profile}
+
+
+@router.get("/projects/{project_id}/billing-imports")
+async def list_project_billing_imports(
+    project_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    try:
+        return repo.list_billing_imports(
+            project_id=project_id, limit=limit, offset=offset
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/billing-imports", status_code=201)
+async def create_project_billing_import(
+    project_id: str,
+    body: BillingImportWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        import hashlib
+        canonical_payload = json.dumps(
+            body.records, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        config = getattr(server.services, "config", None)
+        configured_limit = getattr(config, "max_upload_bytes", None)
+        payload_limit = (
+            configured_limit
+            if isinstance(configured_limit, int) and configured_limit > 0
+            else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+        )
+        if len(canonical_payload) > payload_limit:
+            raise HTTPException(status_code=413, detail="billing import payload exceeds size limit")
+        payload_digest = hashlib.sha256(canonical_payload).hexdigest()
+        return {"import": repo.create_billing_import(
+            project_id=project_id,
+            mapping_id=body.mapping_id,
+            imported_by=user.id,
+            source_filename=body.source_filename,
+            source_sha256=payload_digest,
+            records=body.records,
+        )}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="billing mapping profile not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-imports/{import_id}/lines")
+async def list_project_billing_import_lines(
+    project_id: str,
+    import_id: str,
+    match_status: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if repo.get_billing_import(project_id=project_id, import_id=import_id) is None:
+        raise HTTPException(status_code=404, detail="billing import not found")
+    try:
+        return repo.list_billing_import_lines(
+            project_id=project_id,
+            import_id=import_id,
+            match_status=match_status,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/model-budgets")
+async def list_project_model_budgets(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    items = repo.list_model_budgets(project_id=project_id)
+    return {
+        "items": [
+            {**item, "summary": repo.summarize_model_budget(budget=item)}
+            for item in items
+        ]
+    }
+
+
+@router.get("/projects/{project_id}/model-budgets/{budget_id}/revisions")
+async def list_project_model_budget_revisions(
+    project_id: str,
+    budget_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    budget = next(
+        (item for item in repo.list_model_budgets(project_id=project_id)
+         if str(item["budget_id"]) == budget_id),
+        None,
+    )
+    if budget is None:
+        raise HTTPException(status_code=404, detail="model budget not found")
+    return {
+        "items": repo.list_model_budget_revisions(
+            project_id=project_id,
+            budget_id=budget_id,
+            limit=limit,
+            offset=offset,
+        ),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.post("/projects/{project_id}/model-budget-alert-events/evaluate")
+async def evaluate_project_model_budget_alert_events(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    return repo.evaluate_model_budget_alert_events(
+        project_id=project_id,
+        actor_user_id=user.id,
+    )
+
+
+@router.get("/projects/{project_id}/model-budget-alert-events")
+async def list_project_model_budget_alert_events(
+    project_id: str,
+    status: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    try:
+        return repo.list_model_budget_alert_events(
+            project_id=project_id,
+            status=status,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/model-budget-alert-events/{event_id}/history")
+async def list_project_model_budget_alert_event_history(
+    project_id: str,
+    event_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {
+        "items": repo.list_model_budget_alert_event_history(
+            project_id=project_id,
+            event_id=event_id,
+            limit=limit,
+            offset=offset,
+        ),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.post("/projects/{project_id}/model-budget-alert-events/{event_id}/status")
+async def update_project_model_budget_alert_event_status(
+    project_id: str,
+    event_id: str,
+    body: ModelBudgetAlertEventStatusWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        event = repo.update_model_budget_alert_event_status(
+            project_id=project_id,
+            event_id=event_id,
+            actor_user_id=user.id,
+            status=body.status,
+            comment=body.comment,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="model budget alert event not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"event": event}
+
+
+@router.post("/projects/{project_id}/model-budgets", status_code=201)
+async def create_project_model_budget(
+    project_id: str,
+    body: ModelBudgetWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        budget = repo.save_model_budget(
+            project_id=project_id,
+            actor_user_id=user.id,
+            currency=body.currency,
+            budget_amount=body.budget_amount,
+            period_start=body.period_start,
+            period_end=body.period_end,
+            alert_thresholds=body.alert_thresholds,
+            enabled=body.enabled,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"budget": budget, "summary": repo.summarize_model_budget(budget=budget)}
+
+
+@router.put("/projects/{project_id}/model-budgets/{budget_id}")
+async def update_project_model_budget(
+    project_id: str,
+    budget_id: str,
+    body: ModelBudgetWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        budget = repo.save_model_budget(
+            project_id=project_id,
+            budget_id=budget_id,
+            actor_user_id=user.id,
+            currency=body.currency,
+            budget_amount=body.budget_amount,
+            period_start=body.period_start,
+            period_end=body.period_end,
+            alert_thresholds=body.alert_thresholds,
+            enabled=body.enabled,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="model budget not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"budget": budget, "summary": repo.summarize_model_budget(budget=budget)}
+
+
+@router.get("/projects/{project_id}/model-invocation-cost-summary")
+async def list_project_model_invocation_cost_summary(
+    project_id: str, report_id: str | None = None,
+    created_after: int | None = None, created_before: int | None = None,
+    server: OctopServer = Depends(get_server), user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Return cost estimates grouped by currency for authorized project members."""
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if report_id:
+        report = repo.get_report(report_id)
+        if report is None or str(report.get("project_id")) != project_id:
+            raise HTTPException(status_code=404, detail="report not found")
+    try:
+        summary = repo.summarize_model_invocation_costs(
+            project_id=project_id, report_id=report_id,
+            created_after=created_after, created_before=created_before,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"summary": summary}
+
+
+@router.get("/projects/{project_id}/reports")
+async def list_project_reports(
+    project_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {"items": repo.list_reports(project_id)}
+
+
+@router.post("/projects/{project_id}/reports/generate", status_code=201)
+async def generate_report_draft(
+    project_id: str,
+    body: ReportGenerate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    project = _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
+    template = repo.get_report_template(body.template_id)
+    if template is None or str(template["project_id"]) != project_id:
+        raise HTTPException(status_code=404, detail="report template not found")
+    if template["status"] != "published":
+        raise HTTPException(
+            status_code=409, detail="only a published template can generate a report"
+        )
+    if str(template["business_type"]) != str(project["project_type"]):
+        raise HTTPException(
+            status_code=409, detail="template business type does not match project type"
+        )
+    if int(template.get("pending_count") or 0):
+        raise HTTPException(status_code=409, detail="template contains pending variable mappings")
+    package_id = template.get("standard_package_id")
+    if not package_id or repo.get_standard_package(str(package_id)) is None:
+        raise HTTPException(
+            status_code=409, detail="pinned institution standard package is unavailable"
+        )
+    document = repo.get_document(str(template["source_document_id"]))
+    if document is None or str(document["project_id"]) != project_id:
+        raise HTTPException(status_code=404, detail="template source document not found")
+    try:
+        template_bytes = read_source(str(template["source_document_id"]))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="template source file not found") from exc
+    if hashlib.sha256(template_bytes).hexdigest() != template["source_sha256"]:
+        raise HTTPException(status_code=500, detail="template source integrity check failed")
+    all_facts = repo.list_current_facts(project_id)
+    facts = [
+        item
+        for item in all_facts
+        if item.get("status") == "confirmed"
+        and (body.subject_key is None or str(item.get("subject_key") or "") == body.subject_key)
+        and (body.period_key is None or str(item.get("period_key") or "") == body.period_key)
+    ]
+    variable_mapping, field_values, ambiguous = resolve_template_values(
+        template["variables"],
+        facts,
+        subject_key=body.subject_key,
+        period_key=body.period_key,
+    )
+    unresolved = [
+        str(item["variable_name"])
+        for item in template["variables"]
+        if item["mapping_status"] == "pending"
+        or (
+            item["mapping_status"] == "mapped"
+            and str(item["variable_name"]) not in variable_mapping
+        )
+    ]
+    try:
+        sections = build_chapter_context(
+            template=template,
+            standard_items=repo.list_standard_package_items(
+                str(package_id), sheet_role="report_section_mapping"
+            ),
+            facts=facts,
+            subject_key=body.subject_key,
+            period_key=body.period_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        unresolved = sorted(
+            set(
+                unresolved
+                + unresolved_docx_variables(template_bytes, variable_mapping, field_values)
+            )
+        )
+        rendered = render_docx_template(template_bytes, field_values, variable_mapping)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="report DOCX rendering failed") from exc
+    summary = build_generation_summary(
+        variables=template["variables"],
+        unresolved_variables=unresolved,
+        ambiguous_fields=ambiguous,
+        sections=sections,
+        confirmed_fact_count=len(facts),
+        excluded_unconfirmed_count=sum(
+            1 for item in all_facts if item.get("status") != "confirmed"
+        ),
+    )
+    report_id = allocate_document_id()
+    storage_key = write_report(project_id, report_id, rendered)
+    try:
+        report = repo.create_report_draft(
+            report_id=report_id,
+            project_id=project_id,
+            template_id=str(template["template_id"]),
+            template_version=int(template["version"]),
+            standard_package_id=str(package_id),
+            subject_key=body.subject_key,
+            period_key=body.period_key,
+            file_storage_key=storage_key,
+            file_sha256=hashlib.sha256(rendered).hexdigest(),
+            byte_size=len(rendered),
+            facts_snapshot=facts,
+            generation_summary=summary,
+            sections=sections,
+            created_by=user.id,
+        )
+    except Exception:
+        delete_report(project_id, report_id)
+        raise
+    return {"report": report}
+
+
+def _is_local_model_endpoint(provider: Any) -> bool:
+    """Recognize local Ollama or loopback/private-network model endpoints."""
+    is_ollama = str(getattr(provider, "kind", "")).lower() == "ollama"
+    base_url = str(getattr(provider, "base_url", "") or "").strip()
+    if not base_url:
+        return False
+    try:
+        host = (urlsplit(base_url).hostname or "").lower()
+    except ValueError:
+        return False
+    if (
+        host in {"localhost", "host.docker.internal"}
+        or host.endswith((".local", ".internal"))
+        or (is_ollama and "." not in host)
+    ):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+        return address.is_private or address.is_loopback
+    except ValueError:
+        return False
+
+
+def _choose_chapter_model(
+    server: OctopServer, user: User, project: dict[str, Any], request: ChapterGenerate
+) -> tuple[Any, str]:
+    services = server.services
+    if services is None:
+        raise HTTPException(status_code=503, detail="database services unavailable")
+    providers = services.provider_repo.list_all()
+    chosen_provider = None
+    chosen_model_id = ""
+    if request.model_ref:
+        provider_name, separator, model_id = request.model_ref.partition("/")
+        if not separator or not provider_name or not model_id:
+            raise HTTPException(status_code=422, detail="model_ref must use provider/model format")
+        chosen_provider = next(
+            (item for item in providers if item.name.casefold() == provider_name.casefold()), None
+        )
+        chosen_model_id = model_id
+        if chosen_provider is None or not chosen_provider.enabled or not chosen_provider.api_key:
+            raise HTTPException(status_code=404, detail="requested model provider is unavailable")
+        if not _is_local_model_endpoint(chosen_provider):
+            metadata = project.get("metadata") or {}
+            if isinstance(metadata, str):
+                try:
+                    metadata = json.loads(metadata)
+                except json.JSONDecodeError:
+                    metadata = {}
+            classification = (
+                str(metadata.get("data_classification") or metadata.get("sensitivity") or "")
+                .strip()
+                .lower()
+                if isinstance(metadata, dict)
+                else ""
+            )
+            if not request.allow_remote_model or classification not in {"public", "non_sensitive"}:
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        "remote model use requires explicit opt-in and a "
+                        "public/non_sensitive project"
+                    ),
+                )
+    else:
+        for provider in providers:
+            if (
+                not provider.enabled
+                or not provider.api_key
+                or not _is_local_model_endpoint(provider)
+            ):
+                continue
+            candidate = next(
+                (
+                    item
+                    for item in provider.get_models()
+                    if isinstance(item, dict)
+                    and is_chat_eligible_model(
+                        item, provider_name=provider.name, provider_api_key=provider.api_key
+                    )
+                ),
+                None,
+            )
+            if candidate is not None:
+                chosen_provider, chosen_model_id = provider, str(candidate["id"])
+                break
+        if chosen_provider is None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "no enabled local chat model is configured; remote use requires "
+                    "explicit opt-in "
+                    "for a public/non-sensitive project"
+                ),
+            )
+
+    model_entry = next(
+        (
+            item
+            for item in chosen_provider.get_models()
+            if isinstance(item, dict) and str(item.get("id") or "") == chosen_model_id
+        ),
+        None,
+    )
+    if model_entry is None or not is_chat_eligible_model(
+        model_entry, provider_name=chosen_provider.name, provider_api_key=chosen_provider.api_key
+    ):
+        raise HTTPException(status_code=404, detail="chat model is unavailable or disabled")
+    model_ref = f"{chosen_provider.name}/{chosen_model_id}"
+    if not model_ref_allowed(
+        services.repos, user_id=user.id, is_admin=user.is_admin, model_ref=model_ref
+    ):
+        raise HTTPException(status_code=403, detail="user is not allowed to use this model")
+    try:
+        model_registry = ModelProviderRegistry.from_configured_providers(
+            providers,
+            locality_resolver=lambda provider: (
+                "local" if _is_local_model_endpoint(provider) else "remote"
+            ),
+            model_factory=build_probe_chat_model,
+            model_refs={model_ref},
+        )
+        registration = model_registry.get(model_ref)
+        if registration is None or not registration.capabilities.chat:
+            raise ValueError("selected chat model is not registered")
+        model = model_registry.build(model_ref)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="configured model could not be initialized"
+        ) from exc
+    return model, model_ref
+
+
+@router.post("/reports/{report_id}/sections/{section_code}/generate", status_code=201)
+async def generate_report_section(
+    report_id: str,
+    section_code: str,
+    body: ChapterGenerate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+    generation_idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    project = _require_project_roles(
+        repo, str(report["project_id"]), user, {"project_owner", "preparer"}
+    )
+    if report.get("status") != "draft":
+        raise HTTPException(
+            status_code=409, detail="only draft reports can generate chapter content"
+        )
+    section = next(
+        (item for item in report.get("sections", []) if item.get("section_code") == section_code),
+        None,
+    )
+    if section is None:
+        raise HTTPException(status_code=404, detail="report section not found")
+    if section.get("status") == "reviewed":
+        raise HTTPException(
+            status_code=409, detail="reviewed report sections cannot be overwritten"
+        )
+    template = repo.get_report_template(str(report["template_id"]))
+    if template is None:
+        raise HTTPException(status_code=409, detail="report template is unavailable")
+
+    standard_items = (
+        repo.list_standard_package_items(
+            str(report["standard_package_id"]), sheet_role="report_section_mapping"
+        )
+        if report.get("standard_package_id")
+        else []
+    )
+    guidance: dict[str, Any] = {}
+    for item in standard_items:
+        if item.get("review_state") != "confirmed":
+            continue
+        payload = item.get("payload") or {}
+        if not isinstance(payload, dict):
+            continue
+        if (
+            str(payload.get("模板ID") or payload.get("模板编码") or "")
+            == str(report.get("template_code") or "")
+            and str(payload.get("业务类型") or "") == str(template.get("business_type") or "")
+            and str(payload.get("章节编码") or "") == section_code
+        ):
+            guidance = payload
+            break
+
+    required_codes = set(section.get("required_field_codes") or [])
+    facts = [
+        item
+        for item in (report.get("facts_snapshot") or [])
+        if isinstance(item, dict)
+        and item.get("status") == "confirmed"
+        and bool(required_codes)
+        and str(item.get("field_code") or "") in required_codes
+        and (
+            report.get("subject_key") is None
+            or str(item.get("subject_key") or "") == str(report.get("subject_key"))
+        )
+        and (
+            report.get("period_key") is None
+            or str(item.get("period_key") or "") == str(report.get("period_key"))
+        )
+    ]
+    prompt_profile = resolve_prompt_profile(guidance)
+    prompt = build_chapter_prompt(
+        report=report,
+        section=section,
+        facts=facts,
+        guidance=guidance,
+        prompt_profile=prompt_profile,
+    )
+    model, model_ref = _choose_chapter_model(server, user, project, body)
+    try:
+        invocation_settings = load_model_invocation_settings()
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="model invocation configuration is invalid") from exc
+    invocation_started = asyncio.get_running_loop().time()
+    pricing_timestamp = int(time.time())
+    invocation_status = "succeeded"
+    invocation_error = ""
+    response = None
+    invocation_result = None
+    try:
+        invocation_result = await ModelInvocationService().invoke(
+            model,
+            ModelInvocationRequest(
+                model_ref=model_ref,
+                operation="chapter_generation",
+                messages=[
+                    SystemMessage(content=prompt["system"]),
+                    HumanMessage(content=prompt["user"]),
+                ],
+                timeout_seconds=invocation_settings.timeout_seconds,
+            ),
+        )
+        response = invocation_result.response
+    except asyncio.CancelledError:
+        # Cancellation only stops the local await; it cannot prove the remote
+        # model provider did not finish processing the request.
+        invocation_status = "timed_out"
+        invocation_error = "cancelled_outcome_unknown"
+        elapsed_ms = max(
+            0,
+            int((asyncio.get_running_loop().time() - invocation_started) * 1000),
+        )
+        try:
+            repo.record_model_invocation(
+                project_id=str(report["project_id"]),
+                report_id=report_id,
+                **workflow_audit_fields(),
+                actor_user_id=user.id,
+                model_ref=model_ref,
+                operation="chapter_generation",
+                prompt_version=prompt["prompt_version"],
+                prompt_sha256=hashlib.sha256(
+                    (prompt["system"] + "\\n" + prompt["user"]).encode("utf-8")
+                ).hexdigest(),
+                status=invocation_status,
+                latency_ms=elapsed_ms,
+                error_category=invocation_error,
+            )
+        except Exception as audit_exc:
+            raise HTTPException(
+                status_code=503,
+                detail="model invocation audit could not be persisted",
+            ) from audit_exc
+        raise
+    except TimeoutError as exc:
+        invocation_status = "timed_out"
+        invocation_error = "timeout_outcome_unknown"
+        elapsed_ms = max(0, int((asyncio.get_running_loop().time() - invocation_started) * 1000))
+        try:
+            repo.record_model_invocation(
+                project_id=str(report["project_id"]),
+                report_id=report_id,
+                **workflow_audit_fields(),
+                actor_user_id=user.id,
+                model_ref=model_ref,
+                operation="chapter_generation",
+                prompt_version=prompt["prompt_version"],
+                prompt_sha256=hashlib.sha256(
+                    (prompt["system"] + "\n" + prompt["user"]).encode("utf-8")
+                ).hexdigest(),
+                status=invocation_status,
+                latency_ms=elapsed_ms,
+                error_category=invocation_error,
+            )
+        except Exception as audit_exc:
+            raise HTTPException(status_code=503, detail="model invocation audit could not be persisted") from audit_exc
+        raise HTTPException(status_code=504, detail="chapter generation timed out") from exc
+    except Exception as exc:
+        invocation_status = "failed"
+        invocation_error = type(exc).__name__
+        elapsed_ms = max(0, int((asyncio.get_running_loop().time() - invocation_started) * 1000))
+        try:
+            repo.record_model_invocation(
+                project_id=str(report["project_id"]),
+                report_id=report_id,
+                **workflow_audit_fields(),
+                actor_user_id=user.id,
+                model_ref=model_ref,
+                operation="chapter_generation",
+                prompt_version=prompt["prompt_version"],
+                prompt_sha256=hashlib.sha256(
+                    (prompt["system"] + "\n" + prompt["user"]).encode("utf-8")
+                ).hexdigest(),
+                status=invocation_status,
+                latency_ms=elapsed_ms,
+                error_category=invocation_error,
+            )
+        except Exception as audit_exc:
+            raise HTTPException(status_code=503, detail="model invocation audit could not be persisted") from audit_exc
+        raise HTTPException(
+            status_code=502, detail="chapter generation failed at model provider"
+        ) from exc
+
+    response_content = invocation_result.response_content
+    input_tokens = invocation_result.input_tokens
+    output_tokens = invocation_result.output_tokens
+    total_tokens = invocation_result.total_tokens
+    elapsed_ms = invocation_result.latency_ms
+    try:
+        repo.record_model_invocation(
+            project_id=str(report["project_id"]),
+            report_id=report_id,
+            **workflow_audit_fields(),
+            actor_user_id=user.id,
+            model_ref=model_ref,
+            operation="chapter_generation",
+            prompt_version=prompt["prompt_version"],
+            prompt_sha256=hashlib.sha256(
+                (prompt["system"] + "\n" + prompt["user"]).encode("utf-8")
+            ).hexdigest(),
+            response_sha256=invocation_result.response_sha256,
+            provider_request_id=invocation_result.provider_request_id,
+            status="succeeded",
+            latency_ms=elapsed_ms,
+            input_tokens=int(input_tokens) if input_tokens is not None else None,
+            output_tokens=int(output_tokens) if output_tokens is not None else None,
+            total_tokens=int(total_tokens) if total_tokens is not None else None,
+            **_model_cost_audit_fields(
+                model_ref, invocation_result, invoked_at=pricing_timestamp
+            ),
+        )
+    except Exception as audit_exc:
+        raise HTTPException(status_code=503, detail="model invocation audit could not be persisted") from audit_exc
+
+    allowed_fact_fields = {
+        str(item.get("fact_version_id") or item.get("fact_id")): str(item.get("field_code") or "")
+        for item in facts
+        if (item.get("fact_version_id") or item.get("fact_id")) and item.get("field_code")
+    }
+    allowed_ids = set(allowed_fact_fields)
+    try:
+        parsed = parse_chapter_response(
+            response_content,
+            allowed_fact_ids=allowed_ids,
+            allowed_fact_fields=allowed_fact_fields,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=502, detail="model returned an invalid chapter response"
+        ) from exc
+    draft = repo.create_chapter_draft(
+        report_id=report_id,
+        section_code=section_code,
+        content_markdown=parsed["content_markdown"],
+        citations=parsed["citations"],
+        missing_data=parsed["missing_data"],
+        warnings=parsed["warnings"],
+        model_ref=model_ref,
+        prompt_version=prompt["prompt_version"],
+        input_snapshot={
+            "provenance_schema_version": 1,
+            "section": {
+                "section_code": section_code,
+                "section_name": section.get("section_name"),
+                "required_field_codes": section.get("required_field_codes") or [],
+            },
+            "report_context": {
+                "report_id": report_id,
+                "template_code": report.get("template_code"),
+                "template_version": report.get("template_version"),
+                "standard_package_id": report.get("standard_package_id"),
+                "subject_key": report.get("subject_key"),
+                "period_key": report.get("period_key"),
+                "business_type": report.get("business_type"),
+            },
+            "fact_version_ids": sorted(allowed_ids),
+            "evidence_manifest": build_evidence_manifest(facts),
+            "guidance": guidance,
+            "prompt_profile": prompt_profile,
+            "prompt_sha256": hashlib.sha256(
+                (prompt["system"] + "\n" + prompt["user"]).encode("utf-8")
+            ).hexdigest(),
+            "prompt_profile_sha256": hashlib.sha256(
+                json.dumps(prompt_profile, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest(),
+        },
+        created_by=user.id,
+        idempotency_key=generation_idempotency_key,
+    )
+    return {"draft": draft}
+
+
+@router.post(
+    "/reports/{report_id}/sections/{section_code}/generate-async", status_code=202
+)
+async def enqueue_report_section_generation(
+    report_id: str,
+    section_code: str,
+    body: ChapterGenerate,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Queue chapter generation using a server-defined, single-node workflow."""
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    project = _require_project_roles(
+        repo, str(report["project_id"]), user, {"project_owner", "preparer"}
+    )
+    if report.get("status") != "draft":
+        raise HTTPException(
+            status_code=409, detail="only draft reports can queue chapter generation"
+        )
+    section = next(
+        (item for item in report.get("sections", []) if item.get("section_code") == section_code),
+        None,
+    )
+    if section is None:
+        raise HTTPException(status_code=404, detail="report section not found")
+    if section.get("status") == "reviewed":
+        raise HTTPException(
+            status_code=409, detail="reviewed report sections cannot be overwritten"
+        )
+    if repo.get_report_template(str(report.get("template_id") or "")) is None:
+        raise HTTPException(status_code=409, detail="report template is unavailable")
+
+    # Resolve model eligibility and current user authorization before enqueue;
+    # the handler repeats these checks at execution time.
+    _choose_chapter_model(server, user, project, body)
+    from octop.infra.asset_review.workflow_orchestrator import WorkflowSpec
+
+    workflow_config = {
+        "workflow_id": "asset_review.chapter_generation",
+        "max_concurrency": 1,
+        "nodes": [
+            {
+                "node_id": "generate_chapter",
+                "agent_type": DEFAULT_CHAPTER_GENERATION_AGENT_TYPE,
+                "timeout_seconds": 180,
+                "retry": {"max_attempts": 1, "delay_seconds": 0},
+                "recovery_policy": {
+                    "side_effect_class": "non_idempotent_write",
+                },
+            }
+        ],
+    }
+    input_data = {
+        "report_id": report_id,
+        "section_code": section_code,
+        "actor_user_id": user.id,
+        "model_ref": body.model_ref,
+        "allow_remote_model": body.allow_remote_model,
+    }
+    try:
+        WorkflowSpec.from_mapping(workflow_config)
+        run = repo.create_workflow_run(
+            workflow_config=workflow_config,
+            input_data=input_data,
+            created_by=user.id,
+            project_id=str(report["project_id"]),
+            report_id=report_id,
+            idempotency_key=idempotency_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"run": run, "queued": run.get("status") == "queued"}
+
+
+@router.get("/reports/{report_id}/sections/{section_code}/drafts")
+async def list_report_section_drafts(
+    report_id: str,
+    section_code: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _report_or_404(repo, report_id, user)
+    if not any(item.get("section_code") == section_code for item in report.get("sections", [])):
+        raise HTTPException(status_code=404, detail="report section not found")
+    return {"items": repo.list_chapter_drafts(report_id, section_code)}
+
+
+@router.post("/chapter-drafts/{draft_id}/revise", status_code=201)
+async def revise_chapter_draft(
+    draft_id: str,
+    body: ChapterDraftRevision,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    original = repo.get_chapter_draft(draft_id)
+    if original is None:
+        raise HTTPException(status_code=404, detail="chapter draft not found")
+    report = repo.get_report(str(original["report_id"]))
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _require_project_roles(
+        repo, str(report["project_id"]), user, {"project_owner", "preparer"}
+    )
+    if report.get("workflow_status") not in {"drafting", "rectification"}:
+        raise HTTPException(
+            status_code=409,
+            detail="chapter revisions are allowed only during drafting or rectification",
+        )
+    if report.get("status") != "draft":
+        raise HTTPException(status_code=409, detail="only draft reports can be edited")
+    if original.get("status") == "accepted" and report.get("workflow_status") != "rectification":
+        raise HTTPException(
+            status_code=409,
+            detail="accepted chapter drafts can only be revised during rectification",
+        )
+    snapshot = dict(original.get("input_snapshot") or {})
+    snapshot["revision_of"] = draft_id
+    snapshot["revision_reason"] = body.reason
+    if (
+        report.get("workflow_status") != "rectification"
+        and any(
+            item.get("section_code") == original.get("section_code")
+            and item.get("status") == "reviewed"
+            for item in report.get("sections", [])
+        )
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="reviewed report sections can only be revised during rectification",
+        )
+    draft = repo.create_chapter_draft(
+        report_id=str(original["report_id"]),
+        section_code=str(original["section_code"]),
+        content_markdown=body.content_markdown.strip(),
+        citations=list(original.get("citations") or []),
+        missing_data=list(original.get("missing_data") or []),
+        warnings=list(original.get("warnings") or []),
+        model_ref="human/edited",
+        prompt_version=str(original.get("prompt_version") or "manual-edit"),
+        input_snapshot=snapshot,
+        created_by=user.id,
+    )
+    return {"draft": draft}
+
+
+@router.post("/chapter-drafts/{draft_id}/review")
+async def review_chapter_draft(
+    draft_id: str,
+    body: ChapterDraftReview,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    draft = repo.get_chapter_draft(draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="chapter draft not found")
+    report = repo.get_report(str(draft["report_id"]))
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _require_project_roles(
+        repo, str(report["project_id"]), user, {"project_owner", "professional_reviewer"}
+    )
+    if report.get("status") != "draft":
+        raise HTTPException(status_code=409, detail="only draft reports can be reviewed")
+    if (
+        body.decision == "accepted"
+        and (draft.get("missing_data") or draft.get("warnings"))
+        and not body.comment.strip()
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="accepting a chapter with missing data or warnings requires a review comment",
+        )
+    try:
+        reviewed = repo.review_chapter_draft(
+            draft_id=draft_id,
+            decision=body.decision,
+            comment=body.comment,
+            reviewed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if reviewed is None:
+        raise HTTPException(status_code=404, detail="chapter draft not found")
+    return {"draft": reviewed, "events": repo.list_chapter_draft_events(draft_id)}
+
+
+@router.get("/chapter-drafts/{draft_id}/events")
+async def list_chapter_draft_events(
+    draft_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    draft = repo.get_chapter_draft(draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="chapter draft not found")
+    report = repo.get_report(str(draft["report_id"]))
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _report_or_404(repo, str(report["report_id"]), user)
+    return {"items": repo.list_chapter_draft_events(draft_id)}
+
+
+@router.get("/chapter-drafts/{draft_id}/provenance")
+async def get_chapter_draft_provenance(
+    draft_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Return value-bearing source evidence and prompt hashes for an auditable chapter draft."""
+    repo = _repo(server)
+    draft = repo.get_chapter_draft(draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="chapter draft not found")
+    report = repo.get_report(str(draft["report_id"]))
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _report_or_404(repo, str(report["report_id"]), user)
+    return {"provenance": build_citation_trace(draft)}
+
+
+@router.get("/review-inbox")
+async def list_assigned_report_review_inbox(
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    return {"items": repo.list_reports_for_reviewer(user.id)}
+
+
+@router.post("/reports/{report_id}/submit")
+async def submit_report_for_review(
+    report_id: str,
+    body: ReportSubmit,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _require_project_manager(repo, str(report["project_id"]), user)
+    try:
+        submitted = repo.submit_report_for_review(
+            report_id=report_id,
+            reviewer_user_id=body.reviewer_user_id,
+            submitted_by=user.id,
+            comment=body.comment,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if submitted is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    return {"report": submitted, "events": repo.list_report_workflow_events(report_id)}
+
+
+@router.post("/reports/{report_id}/reassign-reviewer")
+async def reassign_report_independent_reviewer(
+    report_id: str,
+    body: ReportReviewerReassignment,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    project = repo.get_project(str(report["project_id"]))
+    if project is None or int(project["owner_user_id"]) != user.id:
+        raise HTTPException(status_code=404, detail="report not found")
+    try:
+        reassigned = repo.reassign_report_reviewer(
+            report_id=report_id,
+            reviewer_user_id=body.reviewer_user_id,
+            reassigned_by=user.id,
+            comment=body.comment,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if reassigned is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    return {"report": reassigned, "events": repo.list_report_workflow_events(report_id)}
+
+
+@router.post("/reports/{report_id}/review")
+async def review_report_submission(
+    report_id: str,
+    body: ReportReview,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = _report_or_404(repo, report_id, user)
+    _require_project_roles(
+        repo, str(report["project_id"]), user, {"independent_reviewer"}
+    )
+    try:
+        reviewed = repo.review_report_submission(
+            report_id=report_id,
+            decision=body.decision,
+            comment=body.comment,
+            reviewed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if reviewed is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    return {"report": reviewed, "events": repo.list_report_workflow_events(report_id)}
+
+
+@router.post("/reports/{report_id}/finalize")
+async def finalize_project_report(
+    report_id: str,
+    body: ReportFinalize,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    project = repo.get_project(str(report["project_id"]))
+    if project is None or (not user.is_admin and int(project["owner_user_id"]) != user.id):
+        raise HTTPException(status_code=404, detail="report not found")
+    try:
+        finalized = repo.finalize_report(
+            report_id=report_id, finalized_by=user.id, comment=body.comment
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if finalized is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    return {"report": finalized, "events": repo.list_report_workflow_events(report_id)}
+
+
+@router.get("/reports/{report_id}/workflow-events")
+async def list_report_workflow_events(
+    report_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _report_or_404(repo, report_id, user)
+    return {"items": repo.list_report_workflow_events(report_id)}
+
+
+@router.get("/reports/{report_id}/issues")
+async def list_report_issues(
+    report_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _report_or_404(repo, report_id, user)
+    return {"items": repo.list_report_issues(report_id)}
+
+
+@router.post("/reports/{report_id}/issues", status_code=201)
+async def create_report_issue(
+    report_id: str,
+    body: ReportIssueCreate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = _report_or_404(repo, report_id, user)
+    _require_project_roles(
+        repo, str(report["project_id"]), user, {"independent_reviewer", "professional_reviewer"}
+    )
+    try:
+        issue = repo.create_report_issue(
+            report_id=report_id,
+            title=body.title,
+            description=body.description,
+            severity=body.severity,
+            section_code=body.section_code,
+            assigned_to=body.assigned_to,
+            created_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"issue": issue, "events": repo.list_report_issue_events(str(issue["issue_id"]))}
+
+
+@router.post("/report-issues/{issue_id}/update")
+async def update_report_issue(
+    issue_id: str,
+    body: ReportIssueUpdate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    issue = repo.get_report_issue(issue_id)
+    if issue is None:
+        raise HTTPException(status_code=404, detail="report issue not found")
+    _report_or_404(repo, str(issue["report_id"]), user)
+    try:
+        updated = repo.update_report_issue(
+            issue_id=issue_id,
+            decision=body.decision,
+            response_text=body.response_text,
+            comment=body.comment,
+            actor_user_id=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="report issue not found")
+    return {"issue": updated, "events": repo.list_report_issue_events(issue_id)}
+
+
+@router.get("/report-issues/{issue_id}/events")
+async def list_report_issue_events(
+    issue_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    issue = repo.get_report_issue(issue_id)
+    if issue is None:
+        raise HTTPException(status_code=404, detail="report issue not found")
+    _report_or_404(repo, str(issue["report_id"]), user)
+    return {"items": repo.list_report_issue_events(issue_id)}
+
+
+@router.get("/reports/{report_id}")
+async def get_project_report(
+    report_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)
+) -> dict[str, Any]:
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _report_or_404(repo, report_id, user)
+    return {"report": report}
+
+
+@router.get("/reports/{report_id}/download")
+async def download_project_report(
+    report_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)
+) -> Any:
+    repo = _repo(server)
+    report = repo.get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _report_or_404(repo, report_id, user)
+    try:
+        content = read_report(str(report["project_id"]), report_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="generated report file not found") from exc
+    if hashlib.sha256(content).hexdigest() != report["file_sha256"]:
+        raise HTTPException(status_code=500, detail="generated report integrity check failed")
+    file_stage = "final" if report.get("workflow_status") == "finalized" else "draft"
+    filename = f"asset-review-report-{report_id}-{file_stage}-v{report['version']}.docx"
+    return StreamingResponse(
+        BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

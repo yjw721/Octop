@@ -375,6 +375,71 @@ class OctopServer:
         self._ldap_service: LdapAuthService | None = None
         self._ldap_bind_throttle: LdapBindThrottle | None = None
         self._ldap_bind_throttle_services: SharedServices | None = None
+        self._asset_review_worker_service: Any | None = None
+
+    async def start_asset_review_worker(
+        self,
+        handlers: Any,
+        *,
+        worker_id: str | None = None,
+        lease_seconds: int | None = None,
+        idle_poll_seconds: float | None = None,
+    ) -> None:
+        """Start the durable Asset Review worker under OctopServer ownership.
+
+        Application composition must register approved business handlers before
+        calling this method. The worker is stopped before the shared database is
+        closed during runtime teardown.
+        """
+        if self.services is None:
+            raise RuntimeError("shared services must be ready before starting Asset Review worker")
+        if self._asset_review_worker_service is not None:
+            if self._asset_review_worker_service.running:
+                return
+            raise RuntimeError("Asset Review worker service is already attached")
+
+        from octop.infra.asset_review.workflow_service import (  # noqa: PLC0415
+            WorkflowWorkerService,
+        )
+        from octop.infra.db.repos.asset_review import AssetReviewRepo  # noqa: PLC0415
+
+        def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+            raw = os.environ.get(name)
+            value = default if raw is None or not raw.strip() else int(raw)
+            if value < minimum or value > maximum:
+                raise ValueError(f"{name} must be between {minimum} and {maximum}")
+            return value
+
+        def _env_float(name: str, default: float, minimum: float, maximum: float) -> float:
+            raw = os.environ.get(name)
+            value = default if raw is None or not raw.strip() else float(raw)
+            if value < minimum or value > maximum:
+                raise ValueError(f"{name} must be between {minimum} and {maximum}")
+            return value
+
+        configured_worker_id = (
+            worker_id
+            or os.environ.get("OCTOP_ASSET_REVIEW_WORKER_ID")
+            or f"octop-{self.instance_id}-asset-review"
+        )
+        service = WorkflowWorkerService(
+            repository=AssetReviewRepo(self.services.db),
+            handlers=handlers,
+            worker_id=configured_worker_id,
+            lease_seconds=(
+                lease_seconds
+                if lease_seconds is not None
+                else _env_int("OCTOP_ASSET_REVIEW_WORKER_LEASE_SECONDS", 60, 5, 3600)
+            ),
+            idle_poll_seconds=(
+                idle_poll_seconds
+                if idle_poll_seconds is not None
+                else _env_float("OCTOP_ASSET_REVIEW_WORKER_POLL_SECONDS", 1.0, 0.05, 60.0)
+            ),
+        )
+        await service.start()
+        self._asset_review_worker_service = service
+        logger.info("Asset Review workflow worker started: %s", service.worker_id)
 
     # Backward compat: expose user_manager directly
     @property
@@ -774,6 +839,21 @@ class OctopServer:
         self._start_theme_sync_loop()
         await self._resume_tailscale()
 
+        # Compose and supervise the Asset Review durable worker only after the
+        # application runtime (including UserManager) is fully available.
+        # Set OCTOP_ASSET_REVIEW_WORKER_ENABLED=0 to disable it on web-only replicas.
+        worker_enabled = os.environ.get("OCTOP_ASSET_REVIEW_WORKER_ENABLED", "1").strip().lower()
+        if self._serve_background and worker_enabled not in {"0", "false", "no", "off"}:
+            from octop.infra.asset_review.agent_registry import AgentRegistry  # noqa: PLC0415
+            from octop.infra.asset_review.chapter_generation_agent import (  # noqa: PLC0415
+                register_chapter_generation_agent,
+            )
+
+            asset_review_agents = AgentRegistry()
+            register_chapter_generation_agent(asset_review_agents, self)
+            await self.start_asset_review_worker(asset_review_agents)
+
+
     def _start_theme_sync_loop(self) -> None:
         from octop.infra.theme_sync import (  # noqa: PLC0415
             SYNC_INTERVAL_SECONDS,
@@ -931,6 +1011,15 @@ class OctopServer:
     async def _teardown_runtime(self) -> None:
         """Stop extensions and the runtime, close the DB, and clear both handles."""
         try:
+            worker_service, self._asset_review_worker_service = (
+                self._asset_review_worker_service,
+                None,
+            )
+            if worker_service is not None:
+                try:
+                    await worker_service.stop()
+                except Exception:
+                    logger.exception("Asset Review workflow worker shutdown failed")
             theme_task = getattr(self, "_theme_sync_task", None)
             if theme_task is not None and not theme_task.done():
                 theme_task.cancel()

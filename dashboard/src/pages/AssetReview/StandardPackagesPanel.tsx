@@ -1,0 +1,415 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Button, Card, Drawer, Empty, Space, Table, Tag, Typography, message } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { Check, FileSpreadsheet, RefreshCw, UploadCloud, X } from "lucide-react";
+import {
+  assetReviewApi,
+  type AssetReviewStandardItem,
+  type AssetReviewStandardItemEvent,
+  type AssetReviewStandardPackage,
+  type AssetReviewStandardPackageEvent,
+} from "../../api/modules/assetReview";
+
+function formatPayload(payload: Record<string, unknown>): string {
+  return Object.entries(payload)
+    .map(([key, value]) => `${key}: ${String(value ?? "")}`)
+    .join(" · ");
+}
+
+export default function StandardPackagesPanel() {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [packages, setPackages] = useState<AssetReviewStandardPackage[]>([]);
+  const [selected, setSelected] = useState<AssetReviewStandardPackage | null>(null);
+  const [items, setItems] = useState<AssetReviewStandardItem[]>([]);
+  const [events, setEvents] = useState<AssetReviewStandardPackageEvent[]>([]);
+  const [itemEvents, setItemEvents] = useState<Record<string, AssetReviewStandardItemEvent[]>>({});
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [activating, setActivating] = useState(false);
+
+  const loadPackages = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await assetReviewApi.listStandardPackages();
+      setPackages(result.items);
+      setSelected((current) =>
+        current
+          ? result.items.find((item) => item.package_id === current.package_id) ?? null
+          : null,
+      );
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "机构标准批次加载失败");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadPackage = useCallback(async (packageId: string) => {
+    try {
+      const [result, history] = await Promise.all([
+        assetReviewApi.getStandardPackage(packageId),
+        assetReviewApi.listStandardPackageEvents(packageId),
+      ]);
+      setSelected(result.package);
+      setItems(result.items);
+      setEvents(history.items);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "机构标准详情加载失败");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open) void loadPackages();
+  }, [open, loadPackages]);
+
+  const importWorkbook = async (file?: File) => {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".xlsx")) {
+      message.error("请选择 .xlsx 格式的机构填报工作簿");
+      return;
+    }
+    setUploading(true);
+    try {
+      const result = await assetReviewApi.importStandardWorkbook(file);
+      await loadPackages();
+      await loadPackage(result.package.package_id);
+      setOpen(true);
+      message.success(
+        `导入完成：${result.package.item_count} 条数据已保存为待审核草稿，未自动启用。`,
+      );
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "机构标准导入失败");
+    } finally {
+      setUploading(false);
+      if (fileInput.current) fileInput.current.value = "";
+    }
+  };
+
+  const loadItemEvents = async (itemId: string) => {
+    try {
+      const result = await assetReviewApi.listStandardItemEvents(itemId);
+      setItemEvents((current) => ({ ...current, [itemId]: result.items }));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "审核事件加载失败");
+    }
+  };
+
+  const reviewItem = async (
+    item: AssetReviewStandardItem,
+    decision: "confirmed" | "rejected",
+  ) => {
+    try {
+      await assetReviewApi.reviewStandardItem(
+        item.item_id,
+        decision,
+        decision === "confirmed" ? "机构专业人员确认" : "退回机构补充或修订",
+      );
+      setItemEvents((current) => {
+        const next = { ...current };
+        delete next[item.item_id];
+        return next;
+      });
+      if (selected) await loadPackage(selected.package_id);
+      await loadItemEvents(item.item_id);
+      await loadPackages();
+      message.success(decision === "confirmed" ? "数据项已确认" : "数据项已退回");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "数据项审核失败");
+    }
+  };
+
+  const activatePackage = async () => {
+    if (!selected) return;
+    setActivating(true);
+    try {
+      await assetReviewApi.activateStandardPackage(selected.package_id);
+      await loadPackages();
+      await loadPackage(selected.package_id);
+      message.success("标准版本已启用；只有逐项确认的数据进入可用配置");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "标准版本启用失败");
+    } finally {
+      setActivating(false);
+    }
+  };
+
+  const columns: ColumnsType<AssetReviewStandardItem> = [
+    { title: "工作表", dataIndex: "sheet_name", width: 150, fixed: "left" },
+    { title: "源行", dataIndex: "row_number", width: 70 },
+    { title: "记录标识", dataIndex: "item_key", width: 150 },
+    {
+      title: "原表状态",
+      dataIndex: "source_status",
+      width: 120,
+      render: (value: string) => value || "未填写",
+    },
+    {
+      title: "系统复核",
+      dataIndex: "review_state",
+      width: 100,
+      render: (value: AssetReviewStandardItem["review_state"]) => (
+        <Tag color={value === "confirmed" ? "success" : value === "rejected" ? "error" : "default"}>
+          {value === "confirmed" ? "已确认" : value === "rejected" ? "已退回" : "待确认"}
+        </Tag>
+      ),
+    },
+    {
+      title: "字段内容",
+      dataIndex: "payload",
+      render: (value: Record<string, unknown>) => (
+        <Typography.Text ellipsis={{ tooltip: formatPayload(value) }}>
+          {formatPayload(value)}
+        </Typography.Text>
+      ),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      width: 150,
+      fixed: "right",
+      render: (_, item) =>
+        selected?.status === "draft" && item.review_state === "pending" ? (
+          <Space size={4}>
+            <Button
+              size="small"
+              type="primary"
+              icon={<Check size={13} />}
+              onClick={() => void reviewItem(item, "confirmed")}
+            >
+              确认
+            </Button>
+            <Button
+              size="small"
+              danger
+              icon={<X size={13} />}
+              onClick={() => void reviewItem(item, "rejected")}
+            >
+              退回
+            </Button>
+          </Space>
+        ) : null,
+    },
+  ];
+
+  return (
+    <>
+      <Card
+        size="small"
+        title={
+          <Space>
+            <FileSpreadsheet size={16} />
+            <span>机构数据标准与专业规则</span>
+          </Space>
+        }
+        extra={
+          <Space>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".xlsx"
+              style={{ display: "none" }}
+              onChange={(event) => void importWorkbook(event.target.files?.[0])}
+            />
+            <Button
+              size="small"
+              icon={<UploadCloud size={14} />}
+              loading={uploading}
+              onClick={() => fileInput.current?.click()}
+            >
+              导入机构 Excel
+            </Button>
+            <Button size="small" icon={<RefreshCw size={14} />} onClick={() => setOpen(true)}>
+              批次管理
+            </Button>
+          </Space>
+        }
+      >
+        <Typography.Text type="secondary">
+          导入字段字典、字段映射、审核规则、报告章节映射、流程权限及准则规则。导入记录默认待确认，不会直接成为生产规则。
+        </Typography.Text>
+        {packages.length > 0 ? (
+          <div style={{ marginTop: 10 }}>
+            <Space wrap>
+              {packages.slice(0, 3).map((item) => (
+                <Tag key={item.package_id} color={item.status === "active" ? "success" : "default"}>
+                  {item.name} · {item.confirmed_count}/{item.item_count} 已确认
+                </Tag>
+              ))}
+            </Space>
+          </div>
+        ) : null}
+      </Card>
+
+      <Drawer
+        title="机构数据标准批次管理"
+        open={open}
+        onClose={() => setOpen(false)}
+        width={1080}
+        extra={
+          <Button
+            type="primary"
+            disabled={!selected || selected.status !== "draft" || selected.confirmed_dictionary_count < 1}
+            loading={activating}
+            onClick={() => void activatePackage()}
+          >
+            启用已确认配置
+          </Button>
+        }
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="安全规则"
+          description="工作簿中的示例行不会导入；原表中的确认状态只作为来源信息保存。所有导入记录均需在系统内再次审核，只有已确认的记录可供后续配置使用。"
+        />
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "minmax(260px, 320px) minmax(0, 1fr)",
+            gap: 16,
+          }}
+        >
+          <Card title="导入批次" size="small" loading={loading}>
+            {packages.length === 0 ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无导入批次" />
+            ) : (
+              <Space direction="vertical" style={{ width: "100%" }} size={6}>
+                {packages.map((item) => (
+                  <Button
+                    key={item.package_id}
+                    block
+                    type={selected?.package_id === item.package_id ? "primary" : "default"}
+                    style={{ height: "auto", textAlign: "left", padding: 10 }}
+                    onClick={() => void loadPackage(item.package_id)}
+                  >
+                    <div>
+                      <div>{item.name}</div>
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        {item.status === "active"
+                          ? "已启用"
+                          : item.status === "archived"
+                            ? "已归档"
+                            : "草稿"} · {item.confirmed_count}/{item.item_count} 已确认
+                      </Typography.Text>
+                    </div>
+                  </Button>
+                ))}
+              </Space>
+            )}
+          </Card>
+          <Card
+            size="small"
+            title={selected ? selected.name : "请选择导入批次"}
+            extra={
+              selected ? (
+                <Tag>
+                  {selected.status === "active"
+                    ? "已启用"
+                    : selected.status === "archived"
+                      ? "已归档"
+                      : "草稿"}
+                </Tag>
+              ) : null
+            }
+          >
+            {!selected ? (
+              <Empty description="选择左侧批次查看导入内容" />
+            ) : (
+              <>
+                <Space wrap style={{ marginBottom: 12 }}>
+                  <Tag>数据行 {selected.item_count}</Tag>
+                  <Tag color="success">已确认 {selected.confirmed_count}</Tag>
+                  <Tag color="warning">待确认 {selected.pending_count}</Tag>
+                  <Tag>SHA-256 {selected.source_sha256.slice(0, 12)}…</Tag>
+                </Space>
+                <Table
+                  rowKey="item_id"
+                  size="small"
+                  columns={columns}
+                  dataSource={items}
+                  pagination={{ pageSize: 8, showSizeChanger: true }}
+                  scroll={{ x: 1050 }}
+                  expandable={{
+                    onExpand: (expanded, item) => {
+                      if (expanded && !itemEvents[item.item_id]) {
+                        void loadItemEvents(item.item_id);
+                      }
+                    },
+                    expandedRowRender: (item) => {
+                      const history = itemEvents[item.item_id];
+                      if (!history) {
+                        return <Typography.Text type="secondary">正在加载审核记录…</Typography.Text>;
+                      }
+                      if (history.length === 0) {
+                        return <Typography.Text type="secondary">暂无审核事件</Typography.Text>;
+                      }
+                      return (
+                        <Space direction="vertical" size={4}>
+                          {history.map((event) => (
+                            <Typography.Text key={event.event_id}>
+                              {event.from_state} → {event.to_state} · 操作人 {event.actor_user_id}
+                              {event.comment ? ` · ${event.comment}` : ""}
+                              {` · ${new Date(event.created_at * 1000).toLocaleString()}`}
+                            </Typography.Text>
+                          ))}
+                        </Space>
+                      );
+                    },
+                  }}
+                />
+                <Card
+                  size="small"
+                  title="批次生命周期操作记录"
+                  style={{ marginTop: 16 }}
+                >
+                  <Table
+                    rowKey="event_id"
+                    size="small"
+                    pagination={false}
+                    dataSource={events}
+                    columns={[
+                      {
+                        title: "操作",
+                        dataIndex: "event_type",
+                        width: 110,
+                        render: (value: AssetReviewStandardPackageEvent["event_type"]) =>
+                          value === "imported"
+                            ? "导入"
+                            : value === "activated"
+                              ? "启用"
+                              : "归档",
+                      },
+                      {
+                        title: "状态变化",
+                        width: 150,
+                        render: (_, event) =>
+                          `${event.from_status || "—"} → ${event.to_status}`,
+                      },
+                      { title: "操作人 ID", dataIndex: "actor_user_id", width: 100 },
+                      {
+                        title: "时间",
+                        dataIndex: "created_at",
+                        render: (value: number) =>
+                          new Date(value * 1000).toLocaleString(),
+                      },
+                      {
+                        title: "详情",
+                        dataIndex: "payload",
+                        render: (value: Record<string, unknown>) =>
+                          Object.entries(value)
+                            .map(([key, item]) => `${key}: ${String(item)}`)
+                            .join(" · ") || "—",
+                      },
+                    ]}
+                  />
+                </Card>
+              </>
+            )}
+          </Card>
+        </div>
+      </Drawer>
+    </>
+  );
+}

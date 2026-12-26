@@ -1,0 +1,531 @@
+"""Configuration-driven importer for institution asset-review workbooks."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from io import BytesIO
+from typing import Any
+
+from openpyxl import load_workbook
+
+
+@dataclass(frozen=True)
+class WorkbookImportProfile:
+    """Institution-specific workbook conventions, independent of parser logic."""
+
+    sheet_roles: dict[str, tuple[str, ...]] = field(
+        default_factory=lambda: {
+            "project_scope": ("01_项目范围",),
+            "dictionary": ("02_数据字典",),
+            "field_mapping": ("03_字段映射",),
+            "field_relation": ("04_字段关系",),
+            "cel_rule": ("05_CEL审核规则",),
+            "calculation_rule": ("06_计算校验规则",),
+            "gold_standard_project": ("07_金标准项目",),
+            "review_issue_annotation": ("08_审核问题标注",),
+            "report_section_mapping": ("09_报告章节映射",),
+            "knowledge_base_catalog": ("10_知识库目录",),
+            "workflow_permission": ("11_流程与权限",),
+            "issue_state_machine": ("12_审核问题状态机",),
+            "file_sample": ("13_文件样本清单",),
+            "acceptance_metric": ("14_验收指标",),
+            "exception": ("15_例外事项",),
+            "version_change": ("16_版本变更",),
+            "delivery_checklist": ("17_交付检查清单",),
+            "controlled_vocabulary": ("19_受控词表",),
+            "standard_rule": ("20_准则规则表",),
+        }
+    )
+    required_sheet_roles: tuple[str, ...] = ("dictionary",)
+    metadata_sheet_tokens: tuple[str, ...] = ("总览", "填写样例", "说明")
+    reference_sheet_tokens: tuple[str, ...] = ("受控词表",)
+    responsibility_header: str = "填写责任"
+    field_code_columns: tuple[str, ...] = (
+        "标准字段编码（Field Code）",
+        "标准字段编码",
+        "字段编码",
+        "Field Code",
+    )
+    mapping_target_columns: tuple[str, ...] = (
+        "目标标准字段编码（Field Code）",
+        "目标标准字段编码",
+        "目标字段编码",
+        "Target Field Code",
+    )
+    field_name_columns: tuple[str, ...] = (
+        "英文/系统字段名（可选）",
+        "系统字段名",
+        "英文名称",
+        "字段英文名称",
+        "系统变量名",
+        "English Name",
+    )
+    chapter_field_code_columns: tuple[str, ...] = (
+        "所需统一字段编码",
+        "required_field_codes",
+        "field_codes",
+        "Required Field Codes",
+    )
+    status_column_priority: tuple[str, ...] = (
+        "专业确认状态",
+        "确认状态",
+        "核验状态",
+        "规则状态",
+        "标注状态",
+        "质量状态",
+        "当前有效状态",
+        "状态",
+    )
+    key_column_tokens: tuple[str, ...] = ("id", "编码", "编号", "code")
+    header_scan_rows: int = 8
+    minimum_header_columns: int = 3
+    minimum_data_columns: int = 2
+    fallback_key_column_count: int = 2
+    max_workbook_bytes: int = 20 * 1024 * 1024
+    max_sheets: int = 80
+    max_rows_per_sheet: int = 20_000
+    max_total_items: int = 50_000
+
+    @classmethod
+    def from_mapping(
+        cls, raw: dict[str, Any] | WorkbookImportProfile | None
+    ) -> WorkbookImportProfile:
+        if raw is None:
+            return cls()
+        if isinstance(raw, cls):
+            return raw
+        if not isinstance(raw, dict):
+            raise ValueError("asset_review_workbook configuration must be an object")
+        defaults = cls()
+
+        def strings(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
+            value = raw.get(name, default)
+            if isinstance(value, str):
+                value = [value]
+            if not isinstance(value, (list, tuple)):
+                raise ValueError(f"asset_review_workbook.{name} must be a string or list")
+            return tuple(str(item).strip() for item in value if str(item).strip())
+
+        roles_raw = raw.get("sheet_roles")
+        if roles_raw is None:
+            roles_raw = defaults.sheet_roles
+            roles: dict[str, tuple[str, ...]] = dict(defaults.sheet_roles)
+        else:
+            # An explicit role map is authoritative; do not silently retain
+            # legacy aliases that the institution did not configure.
+            roles = {}
+        if not isinstance(roles_raw, dict):
+            raise ValueError("asset_review_workbook.sheet_roles must be an object")
+        for role, aliases in roles_raw.items():
+            if isinstance(aliases, str):
+                aliases = [aliases]
+            if not isinstance(aliases, (list, tuple)):
+                raise ValueError(f"asset_review_workbook.sheet_roles.{role} must be a list")
+            normalized = tuple(str(alias).strip() for alias in aliases if str(alias).strip())
+            role_name = str(role).strip()
+            if not role_name:
+                raise ValueError("asset_review_workbook sheet role names must not be empty")
+            if normalized:
+                roles[role_name] = normalized
+            else:
+                roles.pop(role_name, None)
+        try:
+            limits = {
+                name: int(raw.get(name, getattr(defaults, name)))
+                for name in (
+                    "header_scan_rows",
+                    "minimum_header_columns",
+                    "minimum_data_columns",
+                    "fallback_key_column_count",
+                    "max_workbook_bytes",
+                    "max_sheets",
+                    "max_rows_per_sheet",
+                    "max_total_items",
+                )
+            }
+        except (TypeError, ValueError) as exc:
+            raise ValueError("asset_review_workbook limits must be integers") from exc
+        if any(value < 1 for value in limits.values()):
+            raise ValueError("asset_review_workbook limits must be positive")
+        required = strings("required_sheet_roles", defaults.required_sheet_roles)
+        unknown = set(required).difference(roles)
+        if unknown:
+            raise ValueError(
+                "asset_review_workbook.required_sheet_roles references unknown roles: "
+                + ", ".join(sorted(unknown))
+            )
+        return cls(
+            sheet_roles=roles,
+            required_sheet_roles=required,
+            metadata_sheet_tokens=strings("metadata_sheet_tokens", defaults.metadata_sheet_tokens),
+            reference_sheet_tokens=strings(
+                "reference_sheet_tokens", defaults.reference_sheet_tokens
+            ),
+            responsibility_header=str(
+                raw.get("responsibility_header", defaults.responsibility_header)
+            ).strip(),
+            field_code_columns=strings("field_code_columns", defaults.field_code_columns),
+            mapping_target_columns=strings(
+                "mapping_target_columns", defaults.mapping_target_columns
+            ),
+            field_name_columns=strings("field_name_columns", defaults.field_name_columns),
+            chapter_field_code_columns=strings(
+                "chapter_field_code_columns", defaults.chapter_field_code_columns
+            ),
+            status_column_priority=strings(
+                "status_column_priority", defaults.status_column_priority
+            ),
+            key_column_tokens=strings("key_column_tokens", defaults.key_column_tokens),
+            **limits,
+        )
+
+
+def _sheet_role(title: str, profile: WorkbookImportProfile) -> str | None:
+    normalized = title.casefold()
+    matches = {
+        role
+        for role, aliases in profile.sheet_roles.items()
+        if any(alias.casefold() in normalized for alias in aliases)
+    }
+    if len(matches) > 1:
+        raise ValueError(f"工作表 {title} 同时匹配多个业务角色：{', '.join(sorted(matches))}")
+    return next(iter(matches), None)
+
+
+def _is_meta_sheet(title: str, profile: WorkbookImportProfile) -> bool:
+    normalized = title.casefold()
+    return any(token.casefold() in normalized for token in profile.metadata_sheet_tokens)
+
+
+def _json_value(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, (list, tuple)):
+        return [_json_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _json_value(item) for key, item in value.items()}
+    return str(value)
+
+
+def _text(value: Any) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def _header_row_index(
+    rows: list[tuple[Any, ...]], title: str, profile: WorkbookImportProfile
+) -> int:
+    if any(token.casefold() in title.casefold() for token in profile.reference_sheet_tokens):
+        return 0
+    for index, row in enumerate(rows[: profile.header_scan_rows]):
+        if row and _text(row[0]) == profile.responsibility_header:
+            header_index = index + 1
+            if header_index < len(rows):
+                return header_index
+    for index, row in enumerate(rows[: profile.header_scan_rows]):
+        if sum(bool(_text(value)) for value in row) >= profile.minimum_header_columns:
+            return index
+    raise ValueError(f"工作表 {title} 未识别到有效表头")
+
+
+def _key_column_indices(
+    headers: list[str], data_rows: list[tuple[Any, ...]], profile: WorkbookImportProfile
+) -> list[int]:
+    candidates = [
+        index
+        for index, header in enumerate(headers)
+        if any(token.casefold() in header.casefold() for token in profile.key_column_tokens)
+    ]
+    if candidates:
+        scored = []
+        for index in candidates:
+            values = {
+                _text(row[index]) for row in data_rows if index < len(row) and _text(row[index])
+            }
+            scored.append((len(values), -index, index))
+        return [max(scored)[2]]
+    return list(range(min(profile.fallback_key_column_count, len(headers))))
+
+
+def _item_key(
+    headers: list[str], payload: dict[str, Any], row_number: int, key_indices: list[int]
+) -> str:
+    parts = [
+        f"{headers[index]}={_text(payload.get(headers[index]))}"
+        for index in key_indices
+        if index < len(headers) and _text(payload.get(headers[index]))
+    ]
+    return "|".join(parts) if parts else f"row:{row_number}"
+
+
+def _source_status(
+    headers: list[str], payload: dict[str, Any], profile: WorkbookImportProfile
+) -> str:
+    for header in profile.status_column_priority:
+        if header in headers:
+            return _text(payload.get(header))
+    return ""
+
+
+def parse_standard_workbook(
+    content: bytes,
+    filename: str,
+    profile: WorkbookImportProfile | dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Parse a workbook into a reviewable draft; no imported row is auto-approved.
+
+    Headers are discovered per sheet, source column names and row numbers are
+    retained, and explanatory/example tabs are excluded.
+    """
+    import_profile = WorkbookImportProfile.from_mapping(profile)
+    if not content:
+        raise ValueError("工作簿内容为空")
+    if len(content) > import_profile.max_workbook_bytes:
+        raise ValueError("工作簿超过配置的导入大小上限")
+    if not filename.lower().endswith(".xlsx"):
+        raise ValueError("目前仅支持 .xlsx 格式的机构填报工作簿")
+
+    try:
+        workbook = load_workbook(BytesIO(content), read_only=True, data_only=False)
+    except Exception as exc:
+        raise ValueError("无法读取 Excel 工作簿，请检查文件是否损坏或格式是否正确") from exc
+
+    try:
+        if len(workbook.sheetnames) > import_profile.max_sheets:
+            raise ValueError("工作簿工作表数量超过配置的限制")
+        sheet_roles = {
+            name: _sheet_role(name.strip(), import_profile) for name in workbook.sheetnames
+        }
+        available_roles = {role for role in sheet_roles.values() if role is not None}
+        missing_roles = [
+            role for role in import_profile.required_sheet_roles if role not in available_roles
+        ]
+        if missing_roles:
+            raise ValueError("缺少必要工作表角色：" + ", ".join(missing_roles))
+
+        items: list[dict[str, Any]] = []
+        sheet_summaries: list[dict[str, Any]] = []
+        warnings: list[dict[str, Any]] = []
+        seen_keys: dict[str, set[str]] = defaultdict(set)
+
+        for worksheet in workbook.worksheets:
+            title = worksheet.title.strip()
+            if _is_meta_sheet(title, import_profile):
+                continue
+            # Guard before materializing worksheet rows: read_only mode limits
+            # cell objects, but list(iter_rows()) can still exhaust memory on a
+            # maliciously inflated worksheet dimension.
+            if (
+                worksheet.max_row
+                and worksheet.max_row
+                > import_profile.max_rows_per_sheet + import_profile.header_scan_rows
+            ):
+                raise ValueError(f"工作表 {title} 数据行超过限制（配置上限：{import_profile.max_rows_per_sheet}）")
+            rows = list(worksheet.iter_rows(values_only=True))
+            if not rows:
+                continue
+            header_index = _header_row_index(rows, title, import_profile)
+            headers = [_text(value) for value in rows[header_index]]
+            while headers and not headers[-1]:
+                headers.pop()
+            if (
+                not headers
+                or sum(bool(header) for header in headers) < import_profile.minimum_data_columns
+            ):
+                warnings.append(
+                    {
+                        "sheet_name": title,
+                        "row_number": header_index + 1,
+                        "code": "invalid_header",
+                        "message": "有效表头列不足",
+                    }
+                )
+                continue
+
+            responsibility = []
+            if header_index > 0:
+                preceding = rows[header_index - 1]
+                if preceding and _text(preceding[0]) == import_profile.responsibility_header:
+                    responsibility = [_text(value) for value in preceding[: len(headers)]]
+
+            first_data_index = header_index + 1
+            if (
+                header_index > 0
+                and rows[header_index - 1]
+                and _text(rows[header_index - 1][0]) == import_profile.responsibility_header
+            ):
+                first_data_index += 1
+
+            sheet_count = 0
+            data_rows = rows[first_data_index:]
+            key_indices = _key_column_indices(headers, data_rows, import_profile)
+            if len(rows) - first_data_index > import_profile.max_rows_per_sheet:
+                raise ValueError(f"工作表 {title} 数据行超过配置的限制")
+
+            for row_index in range(first_data_index, len(rows)):
+                row = rows[row_index]
+                values = list(row[: len(headers)])
+                if not any(value is not None and _text(value) for value in values):
+                    continue
+                payload = {
+                    header: _json_value(values[column_index])
+                    for column_index, header in enumerate(headers)
+                    if header
+                }
+                key = _item_key(headers, payload, row_index + 1, key_indices)
+                role = sheet_roles.get(worksheet.title)
+                canonical_field_code = ""
+                if role == "dictionary":
+                    canonical_field_code = next(
+                        (
+                            _text(payload.get(column))
+                            for column in import_profile.field_code_columns
+                            if _text(payload.get(column))
+                        ),
+                        "",
+                    )
+                    if canonical_field_code:
+                        # Dictionary identity is the canonical field code, not an
+                        # auxiliary mapping ID or another descriptive identifier.
+                        key = f"字段编码={canonical_field_code}"
+                if key.startswith("row:"):
+                    warnings.append(
+                        {
+                            "sheet_name": title,
+                            "row_number": row_index + 1,
+                            "code": "missing_item_key",
+                            "message": "该行缺少标识，已使用工作表行号作为临时标识",
+                        }
+                    )
+                if key in seen_keys[title]:
+                    warnings.append(
+                        {
+                            "sheet_name": title,
+                            "row_number": row_index + 1,
+                            "code": "duplicate_item_key",
+                            "message": f"标识 {key} 在本工作表重复出现",
+                        }
+                    )
+                seen_keys[title].add(key)
+                items.append(
+                    {
+                        "sheet_name": title,
+                        "sheet_role": role,
+                        "canonical_field_code": canonical_field_code,
+                        "row_number": row_index + 1,
+                        "item_key": key,
+                        "payload": payload,
+                        "responsibility": responsibility,
+                        "source_status": _source_status(headers, payload, import_profile),
+                        "review_state": "pending",
+                    }
+                )
+                sheet_count += 1
+                if len(items) > import_profile.max_total_items:
+                    raise ValueError("工作簿有效数据行总数超过配置的限制")
+
+            sheet_summaries.append(
+                {
+                    "sheet_name": title,
+                    "header_row": header_index + 1,
+                    "column_count": len(headers),
+                    "item_count": sheet_count,
+                    "headers": headers,
+                }
+            )
+
+        if not items:
+            raise ValueError("工作簿中没有发现可导入的数据行")
+
+        dictionary = {
+            _text(
+                next(
+                    (
+                        item["payload"].get(column)
+                        for column in import_profile.field_code_columns
+                        if _text(item["payload"].get(column))
+                    ),
+                    "",
+                )
+            ).casefold()
+            for item in items
+            if item.get("sheet_role") == "dictionary"
+        }
+        dictionary.discard("")
+        for item in items:
+            if item.get("sheet_role") != "field_mapping":
+                continue
+            target = _text(
+                next(
+                    (
+                        item["payload"].get(column)
+                        for column in import_profile.mapping_target_columns
+                        if _text(item["payload"].get(column))
+                    ),
+                    "",
+                )
+            )
+            if target and target.casefold() not in dictionary:
+                warnings.append(
+                    {
+                        "sheet_name": item["sheet_name"],
+                        "row_number": item["row_number"],
+                        "code": "unknown_dictionary_reference",
+                        "message": f"目标字段编码 {target} 未在字典角色工作表中找到",
+                    }
+                )
+        for item in items:
+            if item.get("sheet_role") != "report_section_mapping":
+                continue
+            payload = item.get("payload") or {}
+            if not isinstance(payload, dict):
+                continue
+            raw_codes = next(
+                (
+                    payload.get(column)
+                    for column in import_profile.chapter_field_code_columns
+                    if payload.get(column) not in (None, "")
+                ),
+                "",
+            )
+            referenced_codes = [
+                code.strip() for code in re.split(r"[,，;；、\n]+", str(raw_codes)) if code.strip()
+            ]
+            for field_code in referenced_codes:
+                if field_code.casefold() not in dictionary:
+                    warnings.append(
+                        {
+                            "sheet_name": item["sheet_name"],
+                            "row_number": item["row_number"],
+                            "code": "unknown_dictionary_reference",
+                            "message": f"报告章节引用字段编码 {field_code} 未在字典角色工作表中找到",
+                        }
+                    )
+
+        counts = Counter(item["sheet_name"] for item in items)
+        summary = {
+            "filename": filename,
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "sheet_count": len(sheet_summaries),
+            "item_count": len(items),
+            "pending_count": len(items),
+            "warning_count": len(warnings),
+            "sheet_counts": dict(counts),
+            "sheets": sheet_summaries,
+            "warnings": warnings,
+            "excluded_sheets": [
+                name for name in workbook.sheetnames if _is_meta_sheet(name, import_profile)
+            ],
+            "sheet_roles": {name: role for name, role in sheet_roles.items() if role is not None},
+        }
+        return {"summary": summary, "items": items}
+    finally:
+        workbook.close()

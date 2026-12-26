@@ -71,6 +71,8 @@ def build_probe_chat_model(
     mid = _probe_model_id(row, model_id)
     entry = next((m for m in models if m.get("id") == mid), None)
     model_data = dict(entry) if isinstance(entry, dict) else {}
+    # Asset Review capability metadata is registry-only, not ModelConfig input.
+    model_data.pop("capabilities", None)
     model_data["id"] = mid
     model_data.setdefault("name", mid)
     if api_mode is not None:

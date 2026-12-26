@@ -1,0 +1,301 @@
+"""API access-control tests for institution standard packages."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+from fastapi import HTTPException
+
+from octop.api.routers import asset_review
+from octop.infra.db.migrate import run_migrations
+from octop.infra.db.pool import SqlitePool
+from octop.infra.db.repos.asset_review import AssetReviewRepo
+from octop.infra.db.repos.users import UserRepo
+from octop.infra.users.identity import User
+
+
+class _Repo:
+    def __init__(self) -> None:
+        self.packages = {
+            "pkg-owner-7": {"package_id": "pkg-owner-7", "owner_user_id": 7},
+            "pkg-owner-8": {"package_id": "pkg-owner-8", "owner_user_id": 8},
+        }
+        self.items = {"item-owner-8": {"item_id": "item-owner-8", "package_id": "pkg-owner-8"}}
+
+    def get_standard_package(self, package_id: str) -> dict[str, Any] | None:
+        return self.packages.get(package_id)
+
+    def get_standard_item(self, item_id: str) -> dict[str, Any] | None:
+        return self.items.get(item_id)
+
+
+def _user(user_id: int, role: str = "user") -> User:
+    return User(
+        id=user_id,
+        username=f"user-{user_id}",
+        role=role,
+        display_name=None,
+    )
+
+
+def test_standard_package_access_is_owner_scoped() -> None:
+    repo = cast(AssetReviewRepo, _Repo())
+
+    package = asset_review._standard_package_or_404(repo, "pkg-owner-7", _user(7))
+    assert package["owner_user_id"] == 7
+    with pytest.raises(HTTPException) as error:
+        asset_review._standard_package_or_404(repo, "pkg-owner-8", _user(7))
+
+    assert error.value.status_code == 404
+    assert error.value.detail == "standard package not found"
+
+
+@pytest.mark.parametrize("item_id", ["item-owner-8", "missing-item"])
+def test_cross_owner_and_unknown_items_have_identical_not_found_response(
+    item_id: str,
+) -> None:
+    repo = cast(AssetReviewRepo, _Repo())
+
+    with pytest.raises(HTTPException) as error:
+        asset_review._standard_item_or_404(repo, item_id, _user(7))
+
+    assert error.value.status_code == 404
+    assert error.value.detail == "standard item not found"
+
+
+def test_admin_can_access_another_owners_standard_item() -> None:
+    repo = cast(AssetReviewRepo, _Repo())
+
+    item = asset_review._standard_item_or_404(repo, "item-owner-8", _user(99, role="admin"))
+
+    assert item["package_id"] == "pkg-owner-8"
+
+
+@pytest.mark.asyncio
+async def test_item_event_api_returns_history_and_enforces_owner_scope(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "standard-item-events.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="standard-event-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        package = repo.create_standard_package(
+            package_id="01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            owner_user_id=owner_id,
+            name="Event API standards",
+            source_filename="standards.xlsx",
+            source_sha256="f" * 64,
+            source_storage_key="events/source.xlsx",
+            summary={},
+            items=[
+                {
+                    "sheet_name": "Institution Rules",
+                    "sheet_role": "professional_rule",
+                    "row_number": 3,
+                    "item_key": "RULE-API",
+                    "payload": {"rule_code": "RULE-API"},
+                    "responsibility": [],
+                    "source_status": "",
+                }
+            ],
+            created_by=owner_id,
+        )
+        item = repo.list_standard_package_items(package["package_id"])[0]
+        repo.review_standard_item(
+            item_id=item["item_id"],
+            decision="confirmed",
+            comment="API audit test",
+            reviewed_by=owner_id,
+        )
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+
+        response = await asset_review.list_standard_item_events(
+            item["item_id"],
+            server=server,
+            user=_user(owner_id),
+        )
+        assert len(response["items"]) == 1
+        assert response["items"][0]["to_state"] == "confirmed"
+        assert response["items"][0]["comment"] == "API audit test"
+
+        with pytest.raises(HTTPException) as error:
+            await asset_review.list_standard_item_events(
+                item["item_id"],
+                server=server,
+                user=_user(owner_id + 100),
+            )
+        assert error.value.status_code == 404
+        assert error.value.detail == "standard item not found"
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_review_activation_and_package_event_api_enforce_owner_scope(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "standard-package-lifecycle.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="standard-lifecycle-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        package = repo.create_standard_package(
+            package_id="01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+            owner_user_id=owner_id,
+            name="Lifecycle standards",
+            source_filename="standards.xlsx",
+            source_sha256="d" * 64,
+            source_storage_key="lifecycle/source.xlsx",
+            summary={},
+            items=[
+                {
+                    "sheet_name": "02_数据字典",
+                    "sheet_role": "dictionary",
+                    "canonical_field_code": "FIELD_A",
+                    "row_number": 7,
+                    "item_key": "字段编码=FIELD_A",
+                    "payload": {"标准字段编码（Field Code）": "FIELD_A"},
+                    "responsibility": [],
+                    "source_status": "待机构确认",
+                }
+            ],
+            created_by=owner_id,
+        )
+        item = repo.list_standard_package_items(package["package_id"])[0]
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+        review_body = asset_review.StandardItemReview(
+            decision="confirmed",
+            comment="字段定义和适用口径已确认",
+        )
+
+        with pytest.raises(HTTPException) as review_error:
+            await asset_review.review_standard_item(
+                item["item_id"],
+                review_body,
+                server=server,
+                user=_user(owner_id + 100),
+            )
+        assert review_error.value.status_code == 404
+
+        reviewed = await asset_review.review_standard_item(
+            item["item_id"],
+            review_body,
+            server=server,
+            user=_user(owner_id),
+        )
+        assert reviewed["item"]["review_state"] == "confirmed"
+
+        with pytest.raises(HTTPException) as activate_error:
+            await asset_review.activate_standard_package(
+                package["package_id"],
+                server=server,
+                user=_user(owner_id + 100),
+            )
+        assert activate_error.value.status_code == 404
+
+        with pytest.raises(HTTPException) as events_error:
+            await asset_review.list_standard_package_events(
+                package["package_id"],
+                server=server,
+                user=_user(owner_id + 100),
+            )
+        assert events_error.value.status_code == 404
+
+        activated = await asset_review.activate_standard_package(
+            package["package_id"],
+            server=server,
+            user=_user(owner_id),
+        )
+        assert activated["package"]["status"] == "active"
+
+        events = await asset_review.list_standard_package_events(
+            package["package_id"],
+            server=server,
+            user=_user(owner_id),
+        )
+        assert [event["event_type"] for event in events["items"]] == [
+            "activated",
+            "imported",
+        ]
+
+        with pytest.raises(HTTPException) as immutable_error:
+            await asset_review.review_standard_item(
+                item["item_id"],
+                asset_review.StandardItemReview(decision="rejected", comment="不应再修改"),
+                server=server,
+                user=_user(owner_id),
+            )
+        assert immutable_error.value.status_code == 409
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_template_event_api_returns_history_and_enforces_project_owner(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "template-events.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="template-event-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        project = repo.create_project(
+            owner_user_id=owner_id,
+            name="Template event project",
+            project_type="goodwill_impairment",
+        )
+        document = repo.create_document(
+            project_id=project["project_id"],
+            filename="template.docx",
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            byte_size=100,
+            sha256="a" * 64,
+            storage_key="template/source.docx",
+            created_by=owner_id,
+            document_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        )
+        template = repo.create_report_template(
+            project_id=project["project_id"],
+            source_document_id=document["document_id"],
+            template_code="GOODWILL",
+            name="商誉减值报告",
+            business_type="goodwill_impairment",
+            report_type="valuation_report",
+            source_sha256=document["sha256"],
+            structure={},
+            variables=[],
+            created_by=owner_id,
+        )
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+
+        response = await asset_review.list_report_template_events(
+            template["template_id"],
+            server=server,
+            user=_user(owner_id),
+        )
+        assert [event["event_type"] for event in response["items"]] == ["created"]
+        assert response["items"][0]["payload"]["variable_count"] == 0
+
+        with pytest.raises(HTTPException) as error:
+            await asset_review.list_report_template_events(
+                template["template_id"],
+                server=server,
+                user=_user(owner_id + 100),
+            )
+        assert error.value.status_code == 404
+    finally:
+        pool.close()

@@ -1,0 +1,1135 @@
+import { request, requestBlob } from "../request";
+
+export interface AssetReviewProject {
+  project_id: string;
+  owner_user_id: number;
+  member_role?: AssetReviewProjectRole | "admin" | null;
+  name: string;
+  project_type: string;
+  valuation_subject: string;
+  status: string;
+  metadata: Record<string, unknown>;
+  created_at: number;
+  updated_at: number;
+}
+
+export type AssetReviewProjectRole =
+  | "project_owner"
+  | "preparer"
+  | "professional_reviewer"
+  | "independent_reviewer"
+  | "viewer";
+
+export interface AssetReviewWorkflowNode {
+  node_execution_id: string;
+  node_id: string;
+  agent_type: string;
+  status: "pending" | "running" | "retry_wait" | "succeeded" | "failed" | "skipped" | "cancelled";
+  attempts: number;
+  max_attempts: number;
+  timeout_seconds: number;
+  retry_delay_seconds: number;
+  error_text: string;
+  output: Record<string, unknown>;
+  depends_on: string[];
+}
+
+export interface AssetReviewWorkflowRunSummary {
+  run_id: string;
+  workflow_id: string;
+  project_id: string;
+  report_id?: string | null;
+  created_by: number;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  created_at: number;
+  updated_at: number;
+  started_at?: number | null;
+  finished_at?: number | null;
+  node_count: number;
+  succeeded_nodes: number;
+  failed_nodes: number;
+  running_nodes: number;
+  pending_nodes: number;
+  latest_event_at?: number | null;
+}
+
+export interface AssetReviewWorkflowRecoveryAnalysis {
+  run_id: string;
+  run_status: string;
+  failed_node_ids: string[];
+  affected_node_ids: string[];
+  candidate_pending_node_ids: string[];
+  blocked_downstream_nodes: Array<{
+    node_id: string;
+    status: string;
+    reason: string;
+  }>;
+  node_recovery_policies: Array<{
+    node_id: string;
+    side_effect_class: "read_only" | "idempotent_write" | "non_idempotent_write" | "unknown";
+    replay_assessment: string;
+  }>;
+  policy_blocked_node_ids: string[];
+  unaffected_node_ids: string[];
+  requires_operator_review: boolean;
+  requires_operator_approval: true;
+  automatic_replay_permitted: false;
+  automatic_replay_reason: string;
+}
+
+export interface AssetReviewWorkflowRecoveryApproval {
+  approval_id: string;
+  run_id: string;
+  requested_by: number;
+  requested_at: number;
+  rationale: string;
+  analysis: AssetReviewWorkflowRecoveryAnalysis;
+  status: "pending" | "approved" | "rejected";
+  decided_by?: number | null;
+  decided_at?: number | null;
+  decision_comment: string;
+  can_decide?: boolean;
+  events: Array<{
+    event_id: string;
+    event_type: "requested" | "approved" | "rejected";
+    actor_user_id: number;
+    comment: string;
+    created_at: number;
+  }>;
+}
+
+export interface AssetReviewWorkflowRun {
+  run_id: string;
+  workflow_id: string;
+  project_id?: string | null;
+  report_id?: string | null;
+  created_by: number;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  created_at: number;
+  started_at?: number | null;
+  finished_at?: number | null;
+  input: Record<string, unknown>;
+  config: Record<string, unknown>;
+  nodes: AssetReviewWorkflowNode[];
+  events: Array<Record<string, unknown>>;
+}
+
+export interface AssetReviewModelInvocation {
+  invocation_id: string;
+  project_id?: string | null;
+  report_id?: string | null;
+  workflow_run_id?: string | null;
+  node_execution_id?: string | null;
+  actor_user_id?: number | null;
+  model_ref: string;
+  operation: string;
+  prompt_version: string;
+  prompt_sha256: string;
+  response_sha256: string;
+  provider_request_id?: string | null;
+  status: "succeeded" | "failed" | "timed_out";
+  latency_ms: number;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  total_tokens?: number | null;
+  cached_input_tokens?: number | null;
+  pricing_version: string;
+  pricing_currency: string;
+  pricing_snapshot: Record<string, unknown>;
+  pricing_effective_at?: number | null;
+  input_cost?: string | null;
+  output_cost?: string | null;
+  cached_input_cost?: string | null;
+  total_cost?: string | null;
+  pricing_status: "estimated" | "usage_incomplete" | "pricing_unavailable" | "not_estimated";
+  error_category: string;
+  created_at: number;
+  finished_at: number;
+}
+
+export interface AssetReviewModelCostSummary {
+  estimated_by_currency: Array<{
+    currency: string;
+    invocation_count: number;
+    total_cost: string;
+  }>;
+  estimated_by_model_and_pricing_version: Array<{
+    currency: string;
+    model_ref: string;
+    pricing_version: string;
+    invocation_count: number;
+    total_cost: string;
+  }>;
+  estimated_by_workflow_run_and_operation: Array<{
+    currency: string;
+    workflow_run_id: string | null;
+    operation: string;
+    invocation_count: number;
+    total_cost: string;
+  }>;
+  estimated_by_agent_node: Array<{
+    currency: string;
+    workflow_run_id: string | null;
+    node_execution_id: string | null;
+    node_id: string | null;
+    agent_type: string | null;
+    model_ref: string;
+    pricing_version: string;
+    operation: string;
+    invocation_count: number;
+    total_cost: string;
+  }>;
+  estimated_by_operation: Array<{
+    currency: string;
+    operation: string;
+    invocation_count: number;
+    total_cost: string;
+  }>;
+  pricing_status_counts: Record<string, number>;
+  filters: {
+    report_id?: string | null;
+    created_after?: number | null;
+    created_before?: number | null;
+  };
+  billing_notice: string;
+}
+
+export interface AssetReviewBillingMapping {
+  mapping_id: string;
+  project_id: string;
+  provider_key: string;
+  model_provider_name?: string;
+  mapping_version: string;
+  mapping: { field_map: Record<string, string>; model_provider_name?: string };
+  enabled: boolean;
+  created_by: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AssetReviewBillingImport {
+  import_id: string;
+  project_id: string;
+  mapping_id: string;
+  provider_key: string;
+  mapping_version: string;
+  source_filename: string;
+  source_sha256: string;
+  status: "staged" | "reconciled" | "accepted" | "rejected";
+  record_count: number;
+  valid_count: number;
+  invalid_count: number;
+  imported_by: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AssetReviewBillingImportLine {
+  line_id: string;
+  import_id: string;
+  project_id: string;
+  record_index: number;
+  external_record_key: string;
+  provider_request_id?: string | null;
+  model_ref?: string | null;
+  operation?: string | null;
+  occurred_at?: number | null;
+  currency?: string | null;
+  amount?: string | null;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  match_status: "pending" | "matched" | "ambiguous" | "unmatched" | "mismatch" | "ignored";
+  validation_errors: string[];
+  raw_record: Record<string, unknown>;
+  normalized_record: Record<string, unknown>;
+  discrepancy: Record<string, unknown>;
+}
+
+export interface AssetReviewModelBudget {
+  budget_id: string;
+  project_id: string;
+  currency: string;
+  budget_amount: string;
+  period_start: number;
+  period_end: number;
+  alert_thresholds: number[];
+  enabled: boolean;
+  created_by: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AssetReviewModelBudgetRevision {
+  revision_id: string;
+  budget_id: string;
+  project_id: string;
+  actor_user_id: number;
+  action: "created" | "updated" | "enabled" | "disabled";
+  snapshot: {
+    currency: string;
+    budget_amount: string;
+    period_start: number;
+    period_end: number;
+    alert_thresholds: number[];
+    enabled: boolean;
+  };
+  created_at: number;
+}
+
+export interface AssetReviewModelBudgetAlertEvent {
+  event_id: string;
+  project_id: string;
+  budget_id: string;
+  event_key: string;
+  event_type: "threshold_reached" | "over_budget";
+  threshold_percent?: number | null;
+  currency: string;
+  budget_amount: string;
+  consumed_amount: string;
+  consumption_percent: number;
+  period_start: number;
+  period_end: number;
+  status: "open" | "acknowledged" | "closed";
+  observed_at: number;
+  updated_at: number;
+  updated_by?: number | null;
+}
+
+export interface AssetReviewModelBudgetAlertEventHistory {
+  history_id: string;
+  event_id: string;
+  project_id: string;
+  actor_user_id: number;
+  action: "acknowledged" | "closed" | "reopened";
+  comment: string;
+  created_at: number;
+}
+
+export interface AssetReviewModelBudgetSummary {
+  budget_id: string;
+  project_id: string;
+  currency: string;
+  budget_amount: string;
+  consumed_amount: string;
+  remaining_amount: string;
+  consumption_percent: number;
+  alert_thresholds: number[];
+  reached_thresholds: number[];
+  estimated_invocation_count: number;
+  period_start: number;
+  period_end: number;
+  enabled: boolean;
+  over_budget: boolean;
+}
+
+export interface AssetReviewProjectMember {
+  project_id: string;
+  user_id: number;
+  role: AssetReviewProjectRole;
+  added_by?: number | null;
+  created_at: number;
+  username?: string;
+  display_name?: string | null;
+  email?: string | null;
+  disabled?: number;
+}
+
+export interface AssetReviewProjectMemberEvent {
+  event_id: string;
+  project_id: string;
+  user_id: number;
+  action: "added" | "role_changed" | "removed";
+  from_role: string;
+  to_role: string;
+  actor_user_id: number;
+  created_at: number;
+}
+
+export interface AssetReviewFact {
+  fact_version_id: string;
+  fact_key: string;
+  project_id: string;
+  version: number;
+  field_code: string;
+  subject_key: string;
+  period_key: string;
+  value: unknown;
+  unit: string;
+  source_locator: Record<string, unknown>;
+  status: "pending" | "confirmed" | "rejected";
+  review_comment?: string | null;
+}
+
+export interface AssetReviewTemplateVariable {
+  variable_id: string;
+  template_id: string;
+  variable_name: string;
+  occurrence_count: number;
+  locations: Array<Record<string, unknown>>;
+  mapping_status: "pending" | "mapped" | "ignored";
+  field_code?: string | null;
+  mapping_comment: string;
+}
+
+export interface AssetReviewTemplateEvent {
+  event_id: string;
+  template_id: string;
+  variable_id?: string | null;
+  event_type: string;
+  payload: Record<string, unknown>;
+  actor_user_id: number;
+  created_at: number;
+}
+
+export interface AssetReviewReportTemplate {
+  template_id: string;
+  project_id: string;
+  source_document_id: string;
+  template_code: string;
+  name: string;
+  business_type: string;
+  report_type: string;
+  version: number;
+  source_sha256: string;
+  standard_package_id?: string | null;
+  status: "draft" | "published" | "retired";
+  structure: {
+    headings?: Array<{ text: string; style?: string; locator?: Record<string, unknown> }>;
+    table_count?: number;
+    paragraph_count?: number;
+    section_count?: number;
+  };
+  variable_count: number;
+  pending_count: number;
+  variables?: AssetReviewTemplateVariable[];
+  created_at: number;
+  published_at?: number | null;
+}
+
+export const assetReviewApi = {
+  listProjects: () =>
+    request<{ items: AssetReviewProject[] }>("/asset-review/projects"),
+  createProject: (body: {
+    name: string;
+    project_type: string;
+    valuation_subject: string;
+  }) =>
+    request<{ project: AssetReviewProject }>("/asset-review/projects", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listProjectMembers: (projectId: string) =>
+    request<{ items: AssetReviewProjectMember[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/members`,
+    ),
+  searchProjectUserDirectory: (projectId: string, query: string) =>
+    request<{ items: Array<{ user_id: number; username: string; display_name?: string | null; email?: string | null }> }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/user-directory?q=${encodeURIComponent(query)}`,
+    ),
+  listProjectMemberEvents: (projectId: string) =>
+    request<{ items: AssetReviewProjectMemberEvent[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/member-events`,
+    ),
+  addProjectMember: (
+    projectId: string,
+    body: { user_id: number; role: Exclude<AssetReviewProjectRole, "project_owner"> },
+  ) =>
+    request<{ member: AssetReviewProjectMember }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/members`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  updateProjectMemberRole: (
+    projectId: string,
+    userId: number,
+    role: Exclude<AssetReviewProjectRole, "project_owner">,
+  ) =>
+    request<{ member: AssetReviewProjectMember }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/members/${userId}`,
+      { method: "PATCH", body: JSON.stringify({ role }) },
+    ),
+  removeProjectMember: (projectId: string, userId: number) =>
+    request<void>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/members/${userId}`,
+      { method: "DELETE" },
+    ),
+  listFacts: (projectId: string) =>
+    request<{ items: AssetReviewFact[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/facts`,
+    ),
+  createFact: (
+    projectId: string,
+    body: {
+      field_code: string;
+      subject_key: string;
+      period_key: string;
+      value: unknown;
+      unit: string;
+      source_document_id?: string;
+      source_locator?: Record<string, unknown>;
+    },
+  ) =>
+    request<{ fact: AssetReviewFact }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/facts`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  listDocuments: (projectId: string) =>
+    request<{ items: AssetReviewDocument[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/documents`,
+    ),
+  uploadDocument: (projectId: string, file: File) =>
+    request<{ document: AssetReviewDocument }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/documents`,
+      {
+        method: "POST",
+        body: file,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Asset-Review-Filename": encodeURIComponent(file.name),
+        },
+      },
+    ),
+  parseDocument: (documentId: string) =>
+    request<{ document_id: string; parse_status: string; block_count: number }>(
+      `/asset-review/documents/${encodeURIComponent(documentId)}/parse`,
+      { method: "POST" },
+    ),
+  getDocumentText: (documentId: string) =>
+    request<{ document_id: string; items: AssetReviewSourceBlock[] }>(
+      `/asset-review/documents/${encodeURIComponent(documentId)}/text`,
+    ),
+  downloadDocument: (documentId: string) =>
+    requestBlob(`/asset-review/documents/${encodeURIComponent(documentId)}/download`),
+  deleteDocument: (documentId: string) =>
+    request<void>(`/asset-review/documents/${encodeURIComponent(documentId)}`, {
+      method: "DELETE",
+    }),
+  importStandardWorkbook: (file: File) =>
+    request<{ package: AssetReviewStandardPackage }>("/asset-review/standards/packages/import", {
+      method: "POST",
+      body: file,
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Asset-Review-Filename": encodeURIComponent(file.name),
+      },
+    }),
+  listStandardPackages: () =>
+    request<{ items: AssetReviewStandardPackage[] }>("/asset-review/standards/packages"),
+  getStandardPackage: (packageId: string) =>
+    request<{ package: AssetReviewStandardPackage; items: AssetReviewStandardItem[] }>(
+      `/asset-review/standards/packages/${encodeURIComponent(packageId)}`,
+    ),
+  listStandardPackageEvents: (packageId: string) =>
+    request<{ items: AssetReviewStandardPackageEvent[] }>(
+      `/asset-review/standards/packages/${encodeURIComponent(packageId)}/events`,
+    ),
+  listStandardItemEvents: (itemId: string) =>
+    request<{ items: AssetReviewStandardItemEvent[] }>(
+      `/asset-review/standards/items/${encodeURIComponent(itemId)}/events`,
+    ),
+  reviewStandardItem: (
+    itemId: string,
+    decision: "confirmed" | "rejected",
+    comment = "",
+  ) =>
+    request<{ item: AssetReviewStandardItem }>(
+      `/asset-review/standards/items/${encodeURIComponent(itemId)}/review`,
+      { method: "POST", body: JSON.stringify({ decision, comment }) },
+    ),
+  activateStandardPackage: (packageId: string) =>
+    request<{ package: AssetReviewStandardPackage }>(
+      `/asset-review/standards/packages/${encodeURIComponent(packageId)}/activate`,
+      { method: "POST" },
+    ),
+  listWorkflowRuns: (projectId: string, status?: string, limit = 50, offset = 0) => {
+    const query = new URLSearchParams();
+    if (status) query.set("status", status);
+    query.set("limit", String(limit));
+    query.set("offset", String(offset));
+    return request<{
+      items: AssetReviewWorkflowRunSummary[];
+      has_more: boolean;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/workflow-runs?${query.toString()}`,
+    );
+  },
+  getWorkflowRun: (runId: string) =>
+    request<{ run: AssetReviewWorkflowRun }>(
+      `/asset-review/workflow-runs/${encodeURIComponent(runId)}`,
+    ),
+  analyzeWorkflowRunRecovery: (runId: string) =>
+    request<{ analysis: AssetReviewWorkflowRecoveryAnalysis }>(
+      `/asset-review/workflow-runs/${encodeURIComponent(runId)}/recovery-analysis`,
+    ),
+  listWorkflowRecoveryApprovals: (runId: string) =>
+    request<{ items: AssetReviewWorkflowRecoveryApproval[]; can_request: boolean }>(
+      `/asset-review/workflow-runs/${encodeURIComponent(runId)}/recovery-approvals`,
+    ),
+  requestWorkflowRecoveryApproval: (runId: string, rationale: string) =>
+    request<{ approval: AssetReviewWorkflowRecoveryApproval; replay_enqueued: false }>(
+      `/asset-review/workflow-runs/${encodeURIComponent(runId)}/recovery-approvals`,
+      { method: "POST", body: JSON.stringify({ rationale }) },
+    ),
+  decideWorkflowRecoveryApproval: (
+    approvalId: string,
+    decision: "approved" | "rejected",
+    comment: string,
+  ) =>
+    request<{ approval: AssetReviewWorkflowRecoveryApproval; replay_enqueued: false }>(
+      `/asset-review/recovery-approvals/${encodeURIComponent(approvalId)}/decision`,
+      { method: "POST", body: JSON.stringify({ decision, comment }) },
+    ),
+  retryWorkflowRun: (runId: string) =>
+    request<{ run: AssetReviewWorkflowRun }>(
+      `/asset-review/workflow-runs/${encodeURIComponent(runId)}/retry`,
+      { method: "POST" },
+    ),
+  cancelWorkflowRun: (runId: string) =>
+    request<{ run: AssetReviewWorkflowRun }>(
+      `/asset-review/workflow-runs/${encodeURIComponent(runId)}/cancel`,
+      { method: "POST" },
+    ),
+  listModelBudgetRevisions: (projectId: string, budgetId: string, limit = 50, offset = 0) =>
+    request<{ items: AssetReviewModelBudgetRevision[]; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budgets/${encodeURIComponent(budgetId)}/revisions?limit=${limit}&offset=${offset}`,
+    ),
+  evaluateModelBudgetAlertEvents: (projectId: string) =>
+    request<{ created_count: number; items: AssetReviewModelBudgetAlertEvent[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budget-alert-events/evaluate`,
+      { method: "POST" },
+    ),
+  listModelBudgetAlertEvents: (
+    projectId: string,
+    filters?: { status?: AssetReviewModelBudgetAlertEvent["status"]; limit?: number; offset?: number },
+  ) => {
+    const params = new URLSearchParams();
+    if (filters?.status) params.set("status", filters.status);
+    params.set("limit", String(filters?.limit ?? 50));
+    params.set("offset", String(filters?.offset ?? 0));
+    return request<{
+      items: AssetReviewModelBudgetAlertEvent[];
+      total: number;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budget-alert-events?${params.toString()}`,
+    );
+  },
+  updateModelBudgetAlertEventStatus: (
+    projectId: string,
+    eventId: string,
+    status: AssetReviewModelBudgetAlertEvent["status"],
+    comment = "",
+  ) =>
+    request<{ event: AssetReviewModelBudgetAlertEvent }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budget-alert-events/${encodeURIComponent(eventId)}/status`,
+      { method: "POST", body: JSON.stringify({ status, comment }) },
+    ),
+  listModelBudgetAlertEventHistory: (
+    projectId: string,
+    eventId: string,
+    limit = 50,
+    offset = 0,
+  ) =>
+    request<{
+      items: AssetReviewModelBudgetAlertEventHistory[];
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budget-alert-events/${encodeURIComponent(eventId)}/history?limit=${limit}&offset=${offset}`,
+    ),
+  listBillingMappingProfiles: (projectId: string, includeDisabled = false) =>
+    request<{ items: AssetReviewBillingMapping[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles?include_disabled=${includeDisabled}`,
+    ),
+  saveBillingMappingProfile: (
+    projectId: string,
+    body: {
+      provider_key: string;
+      model_provider_name?: string;
+      mapping_version: string;
+      field_map: Record<string, string>;
+      enabled?: boolean;
+    },
+  ) =>
+    request<{ mapping: AssetReviewBillingMapping }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  listBillingImports: (projectId: string, limit = 50, offset = 0) =>
+    request<{ items: AssetReviewBillingImport[]; total: number; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports?limit=${limit}&offset=${offset}`,
+    ),
+  createBillingImport: (
+    projectId: string,
+    body: {
+      mapping_id: string;
+      source_filename: string;
+      records: Array<Record<string, unknown>>;
+    },
+  ) =>
+    request<{ import: AssetReviewBillingImport }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  listBillingImportLines: (
+    projectId: string,
+    importId: string,
+    filters?: { matchStatus?: AssetReviewBillingImportLine["match_status"]; limit?: number; offset?: number },
+  ) => {
+    const params = new URLSearchParams();
+    if (filters?.matchStatus) params.set("match_status", filters.matchStatus);
+    params.set("limit", String(filters?.limit ?? 50));
+    params.set("offset", String(filters?.offset ?? 0));
+    return request<{
+      items: AssetReviewBillingImportLine[];
+      total: number;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports/${encodeURIComponent(importId)}/lines?${params.toString()}`,
+    );
+  },
+  listModelBudgets: (projectId: string) =>
+    request<{ items: Array<AssetReviewModelBudget & { summary: AssetReviewModelBudgetSummary }> }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budgets`,
+    ),
+  createModelBudget: (
+    projectId: string,
+    body: {
+      currency: string;
+      budget_amount: string;
+      period_start: number;
+      period_end: number;
+      alert_thresholds: number[];
+      enabled?: boolean;
+    },
+  ) =>
+    request<{ budget: AssetReviewModelBudget; summary: AssetReviewModelBudgetSummary }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-budgets`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  getModelInvocationCostSummary: (projectId: string, filters?: {
+    reportId?: string;
+    createdAfter?: number;
+    createdBefore?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.reportId) params.set("report_id", filters.reportId);
+    if (filters?.createdAfter !== undefined) params.set("created_after", String(filters.createdAfter));
+    if (filters?.createdBefore !== undefined) params.set("created_before", String(filters.createdBefore));
+    const query = params.toString();
+    return request<{ summary: AssetReviewModelCostSummary }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-invocation-cost-summary${query ? `?${query}` : ""}`,
+    );
+  },
+  listModelInvocations: (
+    projectId: string,
+    filters?: {
+      reportId?: string;
+      workflowRunId?: string;
+      nodeExecutionId?: string;
+      status?: AssetReviewModelInvocation["status"];
+      pricingStatus?: AssetReviewModelInvocation["pricing_status"];
+      modelRef?: string;
+      createdAfter?: number;
+      createdBefore?: number;
+      limit?: number;
+      offset?: number;
+    },
+  ) => {
+    const params = new URLSearchParams();
+    if (filters?.reportId) params.set("report_id", filters.reportId);
+    if (filters?.workflowRunId) params.set("workflow_run_id", filters.workflowRunId);
+    if (filters?.nodeExecutionId) params.set("node_execution_id", filters.nodeExecutionId);
+    if (filters?.status) params.set("status", filters.status);
+    if (filters?.pricingStatus) params.set("pricing_status", filters.pricingStatus);
+    if (filters?.modelRef) params.set("model_ref", filters.modelRef);
+    if (filters?.createdAfter !== undefined) params.set("created_after", String(filters.createdAfter));
+    if (filters?.createdBefore !== undefined) params.set("created_before", String(filters.createdBefore));
+    params.set("limit", String(filters?.limit ?? 50));
+    params.set("offset", String(filters?.offset ?? 0));
+    return request<{
+      items: AssetReviewModelInvocation[];
+      total: number;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-invocations?${params.toString()}`,
+    );
+  },
+  listReports: (projectId: string) =>
+    request<{ items: AssetReviewReport[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/reports`,
+    ),
+  generateReportDraft: (
+    projectId: string,
+    body: { template_id: string; subject_key?: string; period_key?: string },
+  ) =>
+    request<{ report: AssetReviewReport }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/reports/generate`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  generateChapterDraft: (reportId: string, sectionCode: string) =>
+    request<{ draft: AssetReviewChapterDraft }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/sections/${encodeURIComponent(sectionCode)}/generate`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+  enqueueChapterGeneration: (
+    reportId: string,
+    sectionCode: string,
+    idempotencyKey: string,
+    body: { model_ref?: string; allow_remote_model?: boolean } = {},
+  ) =>
+    request<{ run: AssetReviewWorkflowRun; queued: boolean }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/sections/${encodeURIComponent(sectionCode)}/generate-async`,
+      {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify(body),
+      },
+    ),
+  listChapterDrafts: (reportId: string, sectionCode: string) =>
+    request<{ items: AssetReviewChapterDraft[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/sections/${encodeURIComponent(sectionCode)}/drafts`,
+    ),
+  reviseChapterDraft: (draftId: string, body: { content_markdown: string; reason?: string }) =>
+    request<{ draft: AssetReviewChapterDraft }>(
+      `/asset-review/chapter-drafts/${encodeURIComponent(draftId)}/revise`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  reviewChapterDraft: (
+    draftId: string,
+    decision: "accepted" | "rejected",
+    comment = "",
+  ) =>
+    request<{ draft: AssetReviewChapterDraft; events: Array<Record<string, unknown>> }>(
+      `/asset-review/chapter-drafts/${encodeURIComponent(draftId)}/review`,
+      { method: "POST", body: JSON.stringify({ decision, comment }) },
+    ),
+  listChapterDraftEvents: (draftId: string) =>
+    request<{ items: Array<Record<string, unknown>> }>(
+      `/asset-review/chapter-drafts/${encodeURIComponent(draftId)}/events`,
+    ),
+  getChapterDraftProvenance: (draftId: string) =>
+    request<{ provenance: AssetReviewChapterProvenance }>(
+      `/asset-review/chapter-drafts/${encodeURIComponent(draftId)}/provenance`,
+    ),
+  listAssignedReportReviewInbox: () =>
+    request<{ items: AssetReviewReport[] }>("/asset-review/review-inbox"),
+  submitReportForReview: (reportId: string, reviewerUserId: number, comment = "") =>
+    request<{ report: AssetReviewReport; events: AssetReviewReportWorkflowEvent[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/submit`,
+      { method: "POST", body: JSON.stringify({ reviewer_user_id: reviewerUserId, comment }) },
+    ),
+  reassignReportIndependentReviewer: (
+    reportId: string,
+    reviewerUserId: number,
+    comment: string,
+  ) =>
+    request<{ report: AssetReviewReport; events: AssetReviewReportWorkflowEvent[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/reassign-reviewer`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          reviewer_user_id: reviewerUserId,
+          comment,
+        }),
+      },
+    ),
+  reviewReportSubmission: (
+    reportId: string,
+    decision: "approve" | "request_changes",
+    comment = "",
+  ) =>
+    request<{ report: AssetReviewReport; events: AssetReviewReportWorkflowEvent[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/review`,
+      { method: "POST", body: JSON.stringify({ decision, comment }) },
+    ),
+  finalizeReport: (reportId: string, comment = "") =>
+    request<{ report: AssetReviewReport; events: AssetReviewReportWorkflowEvent[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/finalize`,
+      { method: "POST", body: JSON.stringify({ comment }) },
+    ),
+  listReportWorkflowEvents: (reportId: string) =>
+    request<{ items: AssetReviewReportWorkflowEvent[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/workflow-events`,
+    ),
+  listReportIssues: (reportId: string) =>
+    request<{ items: AssetReviewReportIssue[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/issues`,
+    ),
+  createReportIssue: (
+    reportId: string,
+    body: {
+      title: string;
+      description: string;
+      severity: "low" | "major" | "critical";
+      section_code?: string;
+      assigned_to?: number;
+    },
+  ) =>
+    request<{ issue: AssetReviewReportIssue }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/issues`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  updateReportIssue: (
+    issueId: string,
+    body: { decision: "respond" | "resolve"; response_text?: string; comment?: string },
+  ) =>
+    request<{ issue: AssetReviewReportIssue }>(
+      `/asset-review/report-issues/${encodeURIComponent(issueId)}/update`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  downloadReport: (reportId: string) =>
+    requestBlob(`/asset-review/reports/${encodeURIComponent(reportId)}/download`),
+  getReport: (reportId: string) =>
+    request<{ report: AssetReviewReport }>(`/asset-review/reports/${encodeURIComponent(reportId)}`),
+  listReportTemplates: (projectId: string) =>
+    request<{ items: AssetReviewReportTemplate[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/templates`,
+    ),
+  registerReportTemplate: (projectId: string, body: {
+    source_document_id: string;
+    template_code: string;
+    name: string;
+    business_type: string;
+    report_type: string;
+  }) =>
+    request<{ template: AssetReviewReportTemplate }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/templates`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  getReportTemplate: (templateId: string) =>
+    request<{
+      template: AssetReviewReportTemplate;
+      mapping_suggestions: Record<string, string[]>;
+    }>(`/asset-review/templates/${encodeURIComponent(templateId)}`),
+  listReportTemplateEvents: (templateId: string) =>
+    request<{ items: AssetReviewTemplateEvent[] }>(
+      `/asset-review/templates/${encodeURIComponent(templateId)}/events`,
+    ),
+  mapReportTemplateVariable: (
+    templateId: string,
+    variableName: string,
+    body: { mapping_status: "mapped" | "ignored"; field_code?: string; comment: string },
+  ) =>
+    request<{ variable: AssetReviewTemplateVariable }>(
+      `/asset-review/templates/${encodeURIComponent(templateId)}/variables/${encodeURIComponent(variableName)}/mapping`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  publishReportTemplate: (templateId: string) =>
+    request<{ template: AssetReviewReportTemplate }>(
+      `/asset-review/templates/${encodeURIComponent(templateId)}/publish`,
+      { method: "POST" },
+    ),
+  testReportTemplate: (templateId: string, fieldValues: Record<string, unknown>) =>
+    request<{
+      test_passed: boolean;
+      unresolved_variables: string[];
+      rendered_size?: number;
+      rendered_sha256?: string;
+      message: string;
+    }>(`/asset-review/templates/${encodeURIComponent(templateId)}/test`, {
+      method: "POST",
+      body: JSON.stringify({ field_values: fieldValues }),
+    }),
+  downloadReportTemplate: (templateId: string) =>
+    requestBlob(`/asset-review/templates/${encodeURIComponent(templateId)}/source`),
+  reviewFact: (
+    factVersionId: string,
+    decision: "confirmed" | "rejected",
+    comment = "",
+  ) =>
+    request<{ fact: AssetReviewFact }>(
+      `/asset-review/facts/${encodeURIComponent(factVersionId)}/review`,
+      { method: "POST", body: JSON.stringify({ decision, comment }) },
+    ),
+};
+
+export interface AssetReviewDocument {
+  document_id: string;
+  project_id: string;
+  filename: string;
+  media_type: string;
+  byte_size: number;
+  sha256: string;
+  parse_status: "pending" | "parsed" | "failed";
+  parse_error: string;
+  block_count: number;
+  created_at: number;
+}
+
+export interface AssetReviewSourceBlock {
+  text: string;
+  locator: Record<string, unknown>;
+  block_type: string;
+}
+
+
+export interface AssetReviewStandardPackage {
+  package_id: string;
+  owner_user_id: number;
+  name: string;
+  source_filename: string;
+  source_sha256: string;
+  source_storage_key: string;
+  status: "draft" | "active" | "archived";
+  summary: Record<string, unknown>;
+  item_count: number;
+  confirmed_count: number;
+  confirmed_dictionary_count: number;
+  pending_count: number;
+  created_at: number;
+  activated_at?: number | null;
+}
+
+export interface AssetReviewStandardPackageEvent {
+  event_id: string;
+  package_id: string;
+  event_type: "imported" | "activated" | "archived";
+  from_status: string;
+  to_status: string;
+  payload: Record<string, unknown>;
+  actor_user_id: number;
+  created_at: number;
+}
+
+export interface AssetReviewStandardItemEvent {
+  event_id: string;
+  item_id: string;
+  from_state: string;
+  to_state: string;
+  comment: string;
+  actor_user_id: number;
+  created_at: number;
+}
+
+export interface AssetReviewStandardItem {
+  item_id: string;
+  package_id: string;
+  sheet_name: string;
+  row_number: number;
+  item_key: string;
+  payload: Record<string, unknown>;
+  responsibility: string[];
+  source_status: string;
+  review_state: "pending" | "confirmed" | "rejected";
+  review_comment: string;
+}
+
+
+export interface AssetReviewChapterProvenance {
+  draft_id: string;
+  report_id: string;
+  section_code: string;
+  version: number;
+  model_ref: string;
+  prompt_version: string;
+  evidence_manifest_sha256?: string | null;
+  evidence_count: number;
+  traceable_citation_count: number;
+  unresolved_citations: Array<Record<string, unknown>>;
+  citations: Array<{
+    citation: Record<string, unknown>;
+    evidence: Record<string, unknown>;
+  }>;
+  prompt_sha256?: string | null;
+  prompt_profile_sha256?: string | null;
+}
+
+export interface AssetReviewChapterDraft {
+  draft_id: string;
+  report_id: string;
+  section_code: string;
+  version: number;
+  status: "draft" | "accepted" | "rejected";
+  content_markdown: string;
+  citations: Array<{ fact_version_id: string; field_code: string }>;
+  missing_data: string[];
+  warnings: string[];
+  model_ref: string;
+  prompt_version: string;
+  created_at: number;
+}
+
+export interface AssetReviewReportSection {
+  section_id: string;
+  section_code: string;
+  section_name: string;
+  ordinal: number;
+  generation_mode: string;
+  required_field_codes: string[];
+  available_field_codes: string[];
+  missing_field_codes: string[];
+  status: "pending_content" | "drafted" | "reviewed";
+}
+
+export interface AssetReviewReportWorkflowEvent {
+  event_id: string;
+  report_id: string;
+  event_type: string;
+  from_status: string;
+  to_status: string;
+  comment: string;
+  actor_user_id: number;
+  reviewer_user_id?: number | null;
+  payload: Record<string, unknown>;
+  created_at: number;
+}
+
+export interface AssetReviewReportIssue {
+  issue_id: string;
+  report_id: string;
+  section_code?: string | null;
+  title: string;
+  description: string;
+  severity: "low" | "major" | "critical";
+  status: "open" | "responded" | "resolved" | "closed";
+  response_text: string;
+  created_by: number;
+  assigned_to?: number | null;
+  resolved_by?: number | null;
+  created_at: number;
+  updated_at: number;
+  resolved_at?: number | null;
+}
+
+export interface AssetReviewReport {
+  report_id: string;
+  project_id: string;
+  project_name?: string;
+  project_type?: string;
+  template_id: string;
+  template_name: string;
+  template_code: string;
+  template_version: number;
+  standard_package_id?: string | null;
+  version: number;
+  status: "draft" | "finalized" | "archived";
+  workflow_status: "drafting" | "submitted" | "in_review" | "rectification" | "approved" | "finalized";
+  reviewer_user_id?: number | null;
+  submitted_by?: number | null;
+  submitted_at?: number | null;
+  finalized_by?: number | null;
+  finalized_at?: number | null;
+  subject_key?: string | null;
+  period_key?: string | null;
+  file_sha256: string;
+  byte_size: number;
+  generation_summary: {
+    variable_count: number;
+    resolved_variable_count: number;
+    unresolved_variables: string[];
+    ambiguous_fields: Array<Record<string, unknown>>;
+    section_count: number;
+    sections_pending_content: number;
+    confirmed_fact_count: number;
+    excluded_unconfirmed_fact_count: number;
+    professional_narrative_generated: boolean;
+    report_state: string;
+  };
+  sections?: AssetReviewReportSection[];
+  created_at: number;
+};
