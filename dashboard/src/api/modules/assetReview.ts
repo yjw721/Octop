@@ -53,6 +53,24 @@ export interface AssetReviewWorkflowRunSummary {
   latest_event_at?: number | null;
 }
 
+export interface AssetReviewWorkflowRecoveryAnalysis {
+  run_id: string;
+  run_status: string;
+  failed_node_ids: string[];
+  affected_node_ids: string[];
+  candidate_pending_node_ids: string[];
+  blocked_downstream_nodes: Array<{
+    node_id: string;
+    status: string;
+    reason: string;
+  }>;
+  unaffected_node_ids: string[];
+  requires_operator_review: boolean;
+  requires_operator_approval: true;
+  automatic_replay_permitted: false;
+  automatic_replay_reason: string;
+}
+
 export interface AssetReviewWorkflowRun {
   run_id: string;
   workflow_id: string;
@@ -324,6 +342,10 @@ export const assetReviewApi = {
   getWorkflowRun: (runId: string) =>
     request<{ run: AssetReviewWorkflowRun }>(
       `/asset-review/workflow-runs/${encodeURIComponent(runId)}`,
+    ),
+  analyzeWorkflowRunRecovery: (runId: string) =>
+    request<{ analysis: AssetReviewWorkflowRecoveryAnalysis }>(
+      `/asset-review/workflow-runs/${encodeURIComponent(runId)}/recovery-analysis`,
     ),
   retryWorkflowRun: (runId: string) =>
     request<{ run: AssetReviewWorkflowRun }>(
