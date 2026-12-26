@@ -1331,3 +1331,9 @@ permissions. SQLite and PostgreSQL use the same bounded
 `OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS` setting. This coordinates
 OCTOP migration processes that use the same database file; it does not
 coordinate external tools that ignore the lock file.
+
+## Latest development increment — database migration CLI cleanup-error redaction
+- Hardened database-pool cleanup so exceptions raised by `db.close()` are converted to a sanitized CLI error containing only the exception class; driver messages and embedded connection credentials are not printed.
+- Added a regression test using a synthetic pool-close exception containing a secret value and asserting the secret is absent from terminal output.
+- Existing migration execution and logging semantics are unchanged. The test is committed but has not been executed in this session; no test-pass claim is made.
+- Latest change is on the `asset-review/v1.0.3` branch. PR #1 remains Draft, Open and unmerged.
