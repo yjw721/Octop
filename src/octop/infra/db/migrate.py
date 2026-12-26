@@ -62,16 +62,29 @@ def _discover(dialect: str = "sqlite") -> list[tuple[int, Path]]:
     return out
 
 
+def _is_missing_schema_version_table(exc: Exception, dialect: str) -> bool:
+    """Return true only for the database-specific missing-table condition."""
+    if dialect == "postgresql":
+        return getattr(exc, "sqlstate", None) == "42P01"
+    message = str(exc).lower()
+    return "no such table: _schema_version" in message
+
+
 def _current_version(db: DatabasePool) -> int:
     with db.connect() as conn:
         try:
             row = conn.execute("SELECT version FROM _schema_version").fetchone()
-            if row is None:
+        except Exception as exc:
+            if _is_missing_schema_version_table(exc, db.dialect):
                 return 0
-            version = row["version"] if isinstance(row, Mapping) else row[0]
-            return int(version)
-        except Exception:
+            raise
+        if row is None:
             return 0
+        version = row["version"] if isinstance(row, Mapping) else row[0]
+        parsed = int(version)
+        if parsed < 0:
+            raise RuntimeError(f"Invalid negative database schema version: {parsed}")
+        return parsed
 
 
 def _table_columns(db: DatabasePool, table: str) -> set[str]:
