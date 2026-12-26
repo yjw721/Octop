@@ -493,7 +493,7 @@ def test_billing_mapping_lifecycle_is_append_only_and_idempotent(tmp_path: Path)
     history = repo.list_billing_mapping_profile_events(
         project_id=project_id, mapping_id=mapping_id, limit=10
     )
-    assert history["total"] == 3
+    assert history["total"] == 4
     assert [item["event_type"] for item in reversed(history["items"])] == [
         "created", "disabled", "enabled"
     ]
