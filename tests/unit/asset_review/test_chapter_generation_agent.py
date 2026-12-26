@@ -36,7 +36,10 @@ async def test_chapter_handler_resolves_active_user_at_execution_and_reuses_gene
     observed = {}
 
     async def generate_report_section(**kwargs):
+        from octop.infra.asset_review.workflow_context import workflow_audit_fields
+
         observed.update(kwargs)
+        observed["audit_context"] = workflow_audit_fields()
         return {"draft": {"draft_id": "draft-123"}}
 
     monkeypatch.setattr(api, "generate_report_section", generate_report_section)
@@ -62,6 +65,10 @@ async def test_chapter_handler_resolves_active_user_at_execution_and_reuses_gene
     assert observed["user"] is user
     assert observed["body"].model_ref == "local/model-a"
     assert observed["body"].allow_remote_model is False
+    assert observed["audit_context"] == {
+        "workflow_run_id": "run-1",
+        "node_execution_id": "node-1",
+    }
     assert result == {
         "report_id": "report-1",
         "section_code": "valuation_conclusion",
@@ -158,3 +165,38 @@ async def test_chapter_handler_rejects_non_boolean_remote_model_flag():
                 }
             }
         )
+
+
+@pytest.mark.asyncio
+async def test_workflow_execution_context_is_reset_after_handler_returns():
+    from octop.infra.asset_review.workflow_context import workflow_audit_fields
+
+    server = SimpleNamespace(
+        app_runtime=SimpleNamespace(
+            user_manager=UserManagerStub(object(), SimpleNamespace(disabled=False))
+        )
+    )
+    handler = build_chapter_generation_handler(server)
+
+    async def generate_report_section(**_kwargs):
+        return {"draft": {"draft_id": "draft-context"}}
+
+    import octop.api.routers.asset_review as api
+
+    original = api.generate_report_section
+    api.generate_report_section = generate_report_section
+    try:
+        await handler(
+            {
+                "workflow_run_id": "run-context",
+                "node_execution_id": "node-context",
+                "input": {
+                    "report_id": "report-1",
+                    "section_code": "section-a",
+                    "actor_user_id": 17,
+                },
+            }
+        )
+        assert workflow_audit_fields() == {}
+    finally:
+        api.generate_report_section = original
