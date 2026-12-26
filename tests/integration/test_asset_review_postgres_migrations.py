@@ -11,7 +11,7 @@ import pytest
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
 
 
-def test_asset_review_postgres_migrations_033_through_063() -> None:
+def test_asset_review_postgres_migrations_033_through_064() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -27,9 +27,9 @@ def test_asset_review_postgres_migrations_033_through_063() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 63
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 64
             ]
-            assert [version for version, _ in migrations] == list(range(33, 64))
+            assert [version for version, _ in migrations] == list(range(33, 65))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -58,7 +58,27 @@ def test_asset_review_postgres_migrations_033_through_063() -> None:
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 63
+            assert version == 64
+
+
+            policy_revision_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s AND table_name = 'asset_review_billing_sla_policy_revisions'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {
+                "revision_id", "project_id", "policy_id", "task_type",
+                "duration_seconds", "enabled", "action", "actor_user_id", "created_at",
+            }.issubset(policy_revision_columns)
+            policy_revision_trigger = conn.execute(
+                "SELECT COUNT(*) FROM pg_trigger "
+                "WHERE tgrelid = 'asset_review_billing_sla_policy_revisions'::regclass "
+                "AND tgname = 'trg_asset_review_billing_sla_policy_revisions_no_update'"
+            ).fetchone()[0]
+            assert policy_revision_trigger == 1
 
             evidence_columns = {
                 row[0]
