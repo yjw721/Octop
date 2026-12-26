@@ -3722,6 +3722,72 @@ class AssetReviewRepo:
             ).fetchone()
         return self._dict(row)
 
+    def get_billing_review_task_detail(
+        self, *, project_id: str, task_id: str,
+    ) -> dict[str, Any] | None:
+        """Return a project-scoped task with its source line and candidate evidence."""
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT t.task_id, t.project_id, t.import_id, t.line_id, t.status, "
+                "t.assigned_to, t.created_by, t.created_at, t.updated_at, t.completed_at, "
+                "u.username AS assignee_username, l.record_index, l.external_record_key, "
+                "l.provider_request_id, l.model_ref, l.operation, l.occurred_at, l.currency, "
+                "l.amount, l.input_tokens, l.output_tokens, l.match_status, l.discrepancy_json, "
+                "l.raw_record_json, l.normalized_record_json, l.validation_errors_json, "
+                "l.matched_invocation_id, i.provider_key, i.source_filename "
+                "FROM asset_review_billing_review_tasks t "
+                "JOIN asset_review_billing_import_lines l ON l.project_id = t.project_id "
+                "AND l.import_id = t.import_id AND l.line_id = t.line_id "
+                "JOIN asset_review_billing_imports i ON i.project_id = t.project_id "
+                "AND i.import_id = t.import_id "
+                "LEFT JOIN users u ON u.id = t.assigned_to "
+                "WHERE t.project_id = ? AND t.task_id = ?",
+                (project_id, task_id),
+            ).fetchone()
+            if row is None:
+                return None
+            item = dict(row)
+            line = {
+                "line_id": item.pop("line_id"),
+                "record_index": item.pop("record_index"),
+                "external_record_key": item.pop("external_record_key"),
+                "provider_request_id": item.pop("provider_request_id"),
+                "model_ref": item.pop("model_ref"),
+                "operation": item.pop("operation"),
+                "occurred_at": item.pop("occurred_at"),
+                "currency": item.pop("currency"),
+                "amount": item.pop("amount"),
+                "input_tokens": item.pop("input_tokens"),
+                "output_tokens": item.pop("output_tokens"),
+                "match_status": item.pop("match_status"),
+                "matched_invocation_id": item.pop("matched_invocation_id"),
+                "raw_record": json.loads(item.pop("raw_record_json") or "{}"),
+                "normalized_record": json.loads(item.pop("normalized_record_json") or "{}"),
+                "validation_errors": json.loads(item.pop("validation_errors_json") or "[]"),
+                "discrepancy": json.loads(item.pop("discrepancy_json") or "{}"),
+            }
+        candidate_ids = line["discrepancy"].get("candidate_invocation_ids", [])
+        line["candidate_invocations"] = []
+        if isinstance(candidate_ids, list):
+            normalized_ids = list(dict.fromkeys(str(value) for value in candidate_ids[:50] if value))
+            if normalized_ids:
+                placeholders = ", ".join("?" for _ in normalized_ids)
+                with self._db.connect() as conn:
+                    candidates = conn.execute(
+                        "SELECT invocation_id, provider_request_id, model_ref, operation, status, "
+                        "created_at, finished_at, input_tokens, output_tokens, total_tokens, "
+                        "pricing_status, pricing_currency, total_cost "
+                        "FROM asset_review_model_invocations WHERE project_id = ? "
+                        f"AND invocation_id IN ({placeholders}) ORDER BY created_at, invocation_id",
+                        (project_id, *normalized_ids),
+                    ).fetchall()
+                by_id = {str(candidate["invocation_id"]): dict(candidate) for candidate in candidates}
+                line["candidate_invocations"] = [
+                    by_id[invocation_id] for invocation_id in normalized_ids if invocation_id in by_id
+                ]
+        item["billing_line"] = line
+        return item
+
     def update_billing_review_task(
         self, *, project_id: str, task_id: str, actor_user_id: int,
         assigned_to: int | None = None, update_assignee: bool = False,
