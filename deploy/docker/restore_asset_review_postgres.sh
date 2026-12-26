@@ -30,6 +30,9 @@ fi
 
 BACKUP_DIR="$(cd "$(dirname "$BACKUP_PATH")" && pwd)"
 BACKUP_NAME="$(basename "$BACKUP_PATH")"
+case "$BACKUP_NAME" in
+    ""|.*|*[!A-Za-z0-9._-]*) echo "Invalid backup filename: $BACKUP_NAME" >&2; exit 2 ;;
+esac
 BACKUP_PATH="$BACKUP_DIR/$BACKUP_NAME"
 CHECKSUM_PATH="$BACKUP_PATH.sha256"
 
@@ -55,7 +58,9 @@ ACTUAL_DIGEST="${ACTUAL_DIGEST:0:64}"
 
 # Serialize restore attempts for the same Compose project/database on this host.
 LOCK_ROOT="${TMPDIR:-/tmp}"
-LOCK_DIR="$LOCK_ROOT/octop-restore-${PROJECT_NAME}-${PG_DB}.lock"
+LOCK_KEY="$(printf %s "$PROJECT_NAME-$PG_DB" | sha256sum)"
+LOCK_KEY="${LOCK_KEY:0:24}"
+LOCK_DIR="$LOCK_ROOT/octop-restore-${LOCK_KEY}.lock"
 mkdir "$LOCK_DIR" 2>/dev/null || { echo "Another restore may already be running (lock: $LOCK_DIR)." >&2; exit 1; }
 cleanup_restore_lock() { rmdir "$LOCK_DIR" 2>/dev/null || true; }
 trap cleanup_restore_lock EXIT
