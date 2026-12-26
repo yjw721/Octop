@@ -2454,12 +2454,7 @@ async def update_project_billing_review_task(
             if body.assigned_to not in members or members[body.assigned_to].get("disabled"):
                 raise HTTPException(status_code=422, detail="assignee must be an active project member")
     try:
-        current = next(
-            (item for item in repo.list_billing_review_tasks(
-                project_id=project_id, limit=200, offset=0
-            )["items"] if str(item["task_id"]) == task_id),
-            None,
-        )
+        current = repo.get_billing_review_task(project_id=project_id, task_id=task_id)
         if current is None:
             raise HTTPException(status_code=404, detail="billing review task not found")
         if not user.is_admin and not update_assignee and current.get("assigned_to") != user.id:
@@ -2485,12 +2480,7 @@ async def list_project_billing_review_task_events(
 ) -> dict[str, Any]:
     repo = _repo(server)
     _project_or_404(repo, project_id, user)
-    task = next(
-        (item for item in repo.list_billing_review_tasks(
-            project_id=project_id, limit=200, offset=0
-        )["items"] if str(item["task_id"]) == task_id),
-        None,
-    )
+    task = repo.get_billing_review_task(project_id=project_id, task_id=task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="billing review task not found")
     return repo.list_billing_review_task_events(
