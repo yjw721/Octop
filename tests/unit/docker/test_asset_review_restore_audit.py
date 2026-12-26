@@ -49,8 +49,14 @@ def test_restore_audit_writes_correlated_start_and_finish_events(tmp_path: Path)
     )
     assert finished.returncode == 0, finished.stderr
 
-    events = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
-    assert [event["event"] for event in events] == ["restore_started", "restore_finished"]
+    events = [
+        json.loads(line)
+        for line in log_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [event["event"] for event in events] == [
+        "restore_started",
+        "restore_finished",
+    ]
     assert {event["operation_id"] for event in events} == {operation_id}
     assert all(event["backup_sha256"] == digest for event in events)
     assert events[1]["outcome"] == "failed"
@@ -83,7 +89,9 @@ def test_restore_audit_rejects_hard_linked_log_file(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("digest", ["", "A" * 64, "g" * 64, "a" * 63])
 def test_restore_audit_rejects_invalid_backup_digest(tmp_path: Path, digest: str) -> None:
-    result = _run_audit(tmp_path / "restore.jsonl", "start", "--backup-sha256", digest)
+    result = _run_audit(
+        tmp_path / "restore.jsonl", "start", "--backup-sha256", digest
+    )
     assert result.returncode != 0
 
 
@@ -113,11 +121,26 @@ def test_restore_script_requires_start_audit_before_database_mutation() -> None:
     )
     assert 'OCTOP_RESTORE_AUDIT_LOG' not in script
     assert 'RESTORE_AUDIT_SCRIPT="$REPO_ROOT/deploy/docker/restore_audit.py"' in script
-    assert 'RESTORE_AUDIT_OPERATION_ID="$(python3 "$RESTORE_AUDIT_SCRIPT" start' in script
+    assert (
+        'RESTORE_AUDIT_OPERATION_ID="$(python3 "$RESTORE_AUDIT_SCRIPT" start'
+        in script
+    )
     assert 'refusing destructive database recovery' in script.lower()
-    assert script.index('python3 "$RESTORE_AUDIT_SCRIPT" start') < script.index("dropdb --if-exists")
+    assert script.index('python3 "$RESTORE_AUDIT_SCRIPT" start') < script.index(
+        "dropdb --if-exists"
+    )
     assert 'trap finish_restore EXIT' in script
     assert 'python3 "$RESTORE_AUDIT_SCRIPT" finish' in script
     assert 'RESTORE_STAGE="schema_compatibility"' in script
     assert 'RESTORE_STAGE="completed"' in script
     assert 'command -v python3' in script
+
+
+def test_offline_export_copies_restore_audit_helper() -> None:
+    script = (REPO_ROOT / "deploy" / "docker" / "export_asset_review_offline.sh").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        'cp deploy/docker/restore_audit.py "$PACKAGE_DIR/deploy/docker/restore_audit.py"'
+        in script
+    )
