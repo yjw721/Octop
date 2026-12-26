@@ -60,7 +60,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_workflow_recovery_approvals",
         "asset_review_workflow_recovery_approval_events",
     }.issubset(tables)
-    assert version == 47
+    assert version == 48
     with db.connect() as conn:
         workflow_node_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(asset_review_workflow_nodes)")
@@ -69,14 +69,18 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
             row["name"] for row in conn.execute("PRAGMA table_info(asset_review_standard_items)")
         }
     assert {"sheet_role", "canonical_field_code"}.issubset(item_columns)
-    assert {"lease_token", "lease_expires_at", "heartbeat_at", "retry_delay_seconds"}.issubset(
-        workflow_node_columns
-    )
+    assert {
+        "lease_token",
+        "lease_expires_at",
+        "heartbeat_at",
+        "retry_delay_seconds",
+        "recovery_policy_json",
+    }.issubset(workflow_node_columns)
 
     # Re-running startup migrations must be idempotent.
     run_migrations(db)
     with db.connect() as conn:
-        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 47
+        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 48
 
     # Simulate a database restored at v39 and verify both later upgrades.
     with db.connect() as conn:
@@ -92,7 +96,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
             "SELECT 1 FROM sqlite_master WHERE type = 'table' "
             "AND name = 'asset_review_standard_package_events'"
         ).fetchone()
-    assert upgraded_version == 47
+    assert upgraded_version == 48
     assert upgraded_table is not None
 
 
@@ -113,7 +117,7 @@ def test_asset_review_migrations_replay_when_watermark_lags_physical_schema(
             row["name"]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert version == 47
+    assert version == 48
     assert {
         "workflow_status",
         "reviewer_user_id",
@@ -737,7 +741,7 @@ def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
         ).fetchone()
         version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
 
-    assert version == 47
+    assert version == 48
     assert row["sheet_role"] == "dictionary"
     assert row["canonical_field_code"] == "LEGACY_FIELD"
 
@@ -1181,3 +1185,41 @@ def test_manual_single_node_retry_allows_only_one_concurrent_request(db, owner_i
         }
     ]
     assert len(retry_events) == 2
+
+
+def test_workflow_node_recovery_policy_is_persisted_and_round_tripped(
+    db: SqlitePool,
+    owner_id: int,
+) -> None:
+    repo = AssetReviewRepo(db)
+    run = repo.create_workflow_run(
+        workflow_config={
+            "workflow_id": "policy-persistence",
+            "nodes": [
+                {
+                    "node_id": "write-chapter",
+                    "agent_type": "chapter-writer",
+                    "recovery_policy": {
+                        "side_effect_class": "idempotent_write",
+                        "idempotency_strategy": "node-execution-id",
+                        "idempotency_scope": "report-section",
+                    },
+                }
+            ],
+        },
+        input_data={},
+        created_by=owner_id,
+    )
+
+    assert run["nodes"][0]["recovery_policy"] == {
+        "side_effect_class": "idempotent_write",
+        "idempotency_strategy": "node-execution-id",
+        "idempotency_scope": "report-section",
+    }
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT recovery_policy_json FROM asset_review_workflow_nodes WHERE run_id = ?",
+            (run["run_id"],),
+        ).fetchone()
+    assert row is not None
+    assert json.loads(row["recovery_policy_json"]) == run["nodes"][0]["recovery_policy"]
