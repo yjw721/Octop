@@ -5,6 +5,9 @@ import { RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
 import type {
   AssetReviewBillingAnalytics,
+  AssetReviewBillingReviewTask,
+  AssetReviewBillingReviewTaskEvent,
+  AssetReviewProjectMember,
   AssetReviewBillingImport,
   AssetReviewBillingImportBatch,
   AssetReviewBillingImportLine,
@@ -81,6 +84,17 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [unbilledTotal, setUnbilledTotal] = useState(0);
   const [unbilledPage, setUnbilledPage] = useState(1);
   const unbilledPageSize = 50;
+  const [reviewTasks, setReviewTasks] = useState<AssetReviewBillingReviewTask[]>([]);
+  const [reviewTaskMembers, setReviewTaskMembers] = useState<AssetReviewProjectMember[]>([]);
+  const [reviewTaskStatus, setReviewTaskStatus] = useState<string>();
+  const [reviewTaskLoading, setReviewTaskLoading] = useState(false);
+  const [reviewTaskGenerating, setReviewTaskGenerating] = useState(false);
+  const [reviewTaskTotal, setReviewTaskTotal] = useState(0);
+  const [reviewTaskPage, setReviewTaskPage] = useState(1);
+  const reviewTaskPageSize = 20;
+  const [reviewTaskHistoryOpen, setReviewTaskHistoryOpen] = useState(false);
+  const [reviewTaskHistory, setReviewTaskHistory] = useState<AssetReviewBillingReviewTaskEvent[]>([]);
+  const [reviewTaskHistoryLoading, setReviewTaskHistoryLoading] = useState(false);
 
 
 
@@ -123,6 +137,65 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       .finally(() => { if (active) setAnalyticsLoading(false); });
     return () => { active = false; };
   }, [projectId]);
+
+  const loadReviewTasks = async (page = 1, status = reviewTaskStatus) => {
+    setReviewTaskLoading(true);
+    try {
+      const [taskResult, memberResult] = await Promise.all([
+        assetReviewApi.listBillingReviewTasks(projectId, {
+          status, limit: reviewTaskPageSize, offset: (page - 1) * reviewTaskPageSize,
+        }),
+        assetReviewApi.listProjectMembers(projectId),
+      ]);
+      setReviewTasks(taskResult.items);
+      setReviewTaskTotal(taskResult.total);
+      setReviewTaskPage(page);
+      setReviewTaskMembers(memberResult.items.filter((member) => !member.disabled));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "账单复核任务加载失败");
+    } finally {
+      setReviewTaskLoading(false);
+    }
+  };
+
+  const generateReviewTasks = async () => {
+    setReviewTaskGenerating(true);
+    try {
+      const result = await assetReviewApi.generateBillingReviewTasks(projectId);
+      message.success(`复核任务生成完成：新增 ${result.created} 项，当前共 ${result.total} 项`);
+      await loadReviewTasks(1);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "生成复核任务失败");
+    } finally {
+      setReviewTaskGenerating(false);
+    }
+  };
+
+  const updateReviewTask = async (
+    task: AssetReviewBillingReviewTask,
+    body: { assigned_to?: number | null; status?: AssetReviewBillingReviewTask["status"]; comment?: string },
+  ) => {
+    try {
+      await assetReviewApi.updateBillingReviewTask(projectId, task.task_id, body);
+      message.success("复核任务已更新");
+      await loadReviewTasks(reviewTaskPage);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "更新复核任务失败");
+    }
+  };
+
+  const openReviewTaskHistory = async (task: AssetReviewBillingReviewTask) => {
+    setReviewTaskHistoryLoading(true);
+    try {
+      const result = await assetReviewApi.listBillingReviewTaskEvents(projectId, task.task_id);
+      setReviewTaskHistory(result.items);
+      setReviewTaskHistoryOpen(true);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "任务历史加载失败");
+    } finally {
+      setReviewTaskHistoryLoading(false);
+    }
+  };
 
   const loadUnbilledInvocations = async (page = 1) => {
     setUnbilledLoading(true);
@@ -184,6 +257,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   }, [projectId, selectedMapping]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void loadReviewTasks(1, undefined); }, [projectId]);
 
   const saveMapping = async () => {
     try {
@@ -689,6 +763,105 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
         </Row>
       </Card>
       <Card
+        title="账单人工复核任务中心"
+        style={{ marginBottom: 16 }}
+        extra={
+          <Space>
+            <Select
+              allowClear
+              placeholder="全部任务状态"
+              style={{ width: 150 }}
+              value={reviewTaskStatus}
+              onChange={(value) => {
+                setReviewTaskStatus(value);
+                void loadReviewTasks(1, value);
+              }}
+              options={[
+                { value: "open", label: "待分配" },
+                { value: "assigned", label: "已分配" },
+                { value: "in_progress", label: "处理中" },
+                { value: "completed", label: "已完成" },
+                { value: "cancelled", label: "已取消" },
+              ]}
+            />
+            <Button onClick={() => void loadReviewTasks(reviewTaskPage)} loading={reviewTaskLoading}>刷新</Button>
+            <Button type="primary" onClick={() => void generateReviewTasks()} loading={reviewTaskGenerating}>
+              生成/补充复核任务
+            </Button>
+          </Space>
+        }
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="任务按项目内多候选、未匹配和存在差异的账单行幂等生成。完成任务前，必须先在账单明细中完成确认匹配或驳回操作；任务状态历史独立追加保存。"
+        />
+        <Table<AssetReviewBillingReviewTask>
+          rowKey="task_id"
+          size="small"
+          loading={reviewTaskLoading}
+          dataSource={reviewTasks}
+          pagination={{
+            current: reviewTaskPage, pageSize: reviewTaskPageSize, total: reviewTaskTotal,
+            showSizeChanger: false,
+            onChange: (page) => void loadReviewTasks(page),
+          }}
+          scroll={{ x: 1250 }}
+          columns={[
+            { title: "账单来源", dataIndex: "source_filename", key: "source_filename", ellipsis: true },
+            { title: "记录标识", dataIndex: "external_record_key", key: "external_record_key", ellipsis: true },
+            { title: "模型", dataIndex: "model_ref", key: "model_ref", ellipsis: true },
+            { title: "差异状态", dataIndex: "match_status", key: "match_status", render: (value: string) => <Tag color={value === "matched" || value === "ignored" ? "success" : "warning"}>{value}</Tag> },
+            { title: "任务状态", dataIndex: "status", key: "status", render: (value: string) => <Tag>{value}</Tag> },
+            {
+              title: "负责人", key: "assignee",
+              render: (_, task) => (
+                <Select
+                  allowClear
+                  showSearch
+                  optionFilterProp="label"
+                  style={{ minWidth: 160 }}
+                  placeholder="分配项目成员"
+                  value={task.assigned_to ?? undefined}
+                  options={reviewTaskMembers.map((member) => ({
+                    value: member.user_id,
+                    label: member.display_name || member.username || String(member.user_id),
+                  }))}
+                  onChange={(value) => void updateReviewTask(task, { assigned_to: value ?? null })}
+                  disabled={task.status === "completed" || task.status === "cancelled"}
+                />
+              ),
+            },
+            {
+              title: "操作", key: "actions",
+              render: (_, task) => (
+                <Space wrap>
+                  {task.match_status !== "matched" && task.match_status !== "ignored" && (
+                    <Button size="small" onClick={async () => {
+                      setActiveImportId(task.import_id);
+                      setLineMatchStatus(undefined);
+                      await loadLines(task.import_id, 1, undefined);
+                      setLinesOpen(true);
+                    }}>打开账单明细</Button>
+                  )}
+                  {task.match_status === "matched" || task.match_status === "ignored" ? (
+                    task.status !== "completed" && task.status !== "cancelled" ? (
+                      <Button size="small" type="primary" onClick={() => void updateReviewTask(task, { status: "completed", comment: "账单行人工复核已完成" })}>完成任务</Button>
+                    ) : null
+                  ) : null}
+                  {task.status === "assigned" && (
+                    <Button size="small" onClick={() => void updateReviewTask(task, { status: "in_progress" })}>开始处理</Button>
+                  )}
+                  <Button size="small" onClick={() => void openReviewTaskHistory(task)}>历史</Button>
+                </Space>
+              ),
+            },
+          ]}
+          locale={{ emptyText: <Empty description="暂无复核任务，可生成/补充任务" /> }}
+        />
+      </Card>
+      <Card
         title="供应商账单导入与字段映射"
         style={{ marginBottom: 16 }}
         extra={<Button icon={<RefreshCw size={14} />} onClick={() => void load()} loading={mappingLoading}>刷新</Button>}
@@ -1071,6 +1244,28 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             ),
           }}
           locale={{ emptyText: <Empty description="当前批次没有账单明细" /> }}
+        />
+      </Modal>
+      <Modal
+        title="复核任务操作历史"
+        open={reviewTaskHistoryOpen}
+        onCancel={() => setReviewTaskHistoryOpen(false)}
+        footer={<Button onClick={() => setReviewTaskHistoryOpen(false)}>关闭</Button>}
+      >
+        <Table<AssetReviewBillingReviewTaskEvent>
+          rowKey="event_id"
+          size="small"
+          loading={reviewTaskHistoryLoading}
+          dataSource={reviewTaskHistory}
+          pagination={false}
+          columns={[
+            { title: "操作", dataIndex: "event_type", key: "event_type" },
+            { title: "原状态", dataIndex: "from_status", key: "from_status" },
+            { title: "新状态", dataIndex: "to_status", key: "to_status" },
+            { title: "操作人", dataIndex: "actor_user_id", key: "actor_user_id" },
+            { title: "时间", dataIndex: "created_at", key: "created_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+            { title: "说明", dataIndex: "comment", key: "comment" },
+          ]}
         />
       </Modal>
       <Modal
