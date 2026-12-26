@@ -2571,7 +2571,7 @@ async def upload_project_billing_review_task_evidence(
     filename = Path(unquote(filename_header).replace(chr(92), "/")).name
     if not filename or filename in {".", ".."} or len(filename) > 255:
         raise HTTPException(status_code=422, detail="invalid evidence filename")
-    description = description_header.strip()
+    description = unquote(description_header).strip()
     if len(description) > 2000:
         raise HTTPException(status_code=422, detail="evidence description cannot exceed 2000 characters")
     evidence_id = allocate_document_id()
