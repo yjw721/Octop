@@ -2744,9 +2744,10 @@ class AssetReviewRepo:
             if profile is None:
                 raise LookupError("billing mapping profile not found")
             if bool(profile["enabled"]):
-                return self.get_billing_mapping_profile(
-                    project_id=project_id, mapping_id=mapping_id
-                ) or {}
+                item = dict(profile)
+                item["enabled"] = True
+                item["mapping"] = json.loads(item.pop("mapping_json"))
+                return item
             validation = conn.execute(
                 "SELECT validation_status FROM asset_review_billing_mapping_validations "
                 "WHERE project_id = ? AND mapping_id = ? "
