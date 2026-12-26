@@ -85,6 +85,15 @@ from octop.infra.users.identity import User
 router = APIRouter(prefix="/asset-review")
 
 
+class ModelBudgetWrite(BaseModel):
+    currency: str = Field(min_length=3, max_length=3)
+    budget_amount: str = Field(min_length=1, max_length=64)
+    period_start: int = Field(ge=0)
+    period_end: int = Field(gt=0)
+    alert_thresholds: list[float] = Field(min_length=1, max_length=20)
+    enabled: bool = True
+
+
 class WorkflowRecoveryApprovalRequest(BaseModel):
     rationale: str = Field(min_length=1, max_length=4000)
 
@@ -1645,6 +1654,77 @@ async def list_project_model_invocation_summary(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"summary": summary}
+
+
+@router.get("/projects/{project_id}/model-budgets")
+async def list_project_model_budgets(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    items = repo.list_model_budgets(project_id=project_id)
+    return {
+        "items": [
+            {**item, "summary": repo.summarize_model_budget(budget=item)}
+            for item in items
+        ]
+    }
+
+
+@router.post("/projects/{project_id}/model-budgets", status_code=201)
+async def create_project_model_budget(
+    project_id: str,
+    body: ModelBudgetWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        budget = repo.save_model_budget(
+            project_id=project_id,
+            actor_user_id=user.id,
+            currency=body.currency,
+            budget_amount=body.budget_amount,
+            period_start=body.period_start,
+            period_end=body.period_end,
+            alert_thresholds=body.alert_thresholds,
+            enabled=body.enabled,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"budget": budget, "summary": repo.summarize_model_budget(budget=budget)}
+
+
+@router.put("/projects/{project_id}/model-budgets/{budget_id}")
+async def update_project_model_budget(
+    project_id: str,
+    budget_id: str,
+    body: ModelBudgetWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        budget = repo.save_model_budget(
+            project_id=project_id,
+            budget_id=budget_id,
+            actor_user_id=user.id,
+            currency=body.currency,
+            budget_amount=body.budget_amount,
+            period_start=body.period_start,
+            period_end=body.period_end,
+            alert_thresholds=body.alert_thresholds,
+            enabled=body.enabled,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="model budget not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"budget": budget, "summary": repo.summarize_model_budget(budget=budget)}
 
 
 @router.get("/projects/{project_id}/model-invocation-cost-summary")
