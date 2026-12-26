@@ -147,6 +147,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   }, [projectId]);
 
   const loadReviewTasks = useCallback(async (page = 1, status = reviewTaskStatus) => {
+    setSelectedReviewTaskIds([]);
     setReviewTaskLoading(true);
     try {
       const [taskResult, memberResult] = await Promise.all([
