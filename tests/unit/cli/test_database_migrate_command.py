@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from click.testing import CliRunner
+
+from octop.cli.commands.database_migrate import database_migrate
+
+
+class _FakeDatabase:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_database_migrate_defaults_to_read_only_status(monkeypatch: Any, tmp_path: Path) -> None:
+    db = _FakeDatabase()
+    monkeypatch.setattr("octop.cli.commands.database_migrate._open_runtime_database",
+                        lambda: (db, tmp_path))
+    monkeypatch.setattr("octop.infra.db.migrate.migration_status", lambda _db: {
+        "dialect": "sqlite", "current_version": 4, "latest_version": 6,
+        "pending_versions": [5, 6], "pending_count": 2, "up_to_date": False,
+    })
+    result = CliRunner().invoke(database_migrate, ["--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["pending_versions"] == [5, 6]
+    assert not (tmp_path / "database-migrations.jsonl").exists()
+    assert db.closed
+
+
+def test_database_migrate_apply_logs_success_and_closes_database(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    db = _FakeDatabase()
+    monkeypatch.setattr("octop.cli.commands.database_migrate._open_runtime_database",
+                        lambda: (db, tmp_path))
+    states = iter([
+        {"dialect": "postgresql", "current_version": 4, "latest_version": 6,
+         "pending_versions": [5, 6], "pending_count": 2, "up_to_date": False},
+        {"dialect": "postgresql", "current_version": 6, "latest_version": 6,
+         "pending_versions": [], "pending_count": 0, "up_to_date": True},
+    ])
+    monkeypatch.setattr("octop.infra.db.migrate.migration_status", lambda _db: next(states))
+    applied: list[object] = []
+    monkeypatch.setattr("octop.infra.db.migrate.run_migrations", lambda value: applied.append(value))
+    result = CliRunner().invoke(database_migrate, ["--apply", "--json"])
+    assert result.exit_code == 0, result.output
+    assert applied == [db]
+    events = [json.loads(line) for line in (
+        tmp_path / "database-migrations.jsonl"
+    ).read_text(encoding="utf-8").splitlines()]
+    assert [event["event"] for event in events] == ["started", "succeeded"]
+    assert events[-1]["after_version"] == 6
+    assert "password" not in json.dumps(events).lower()
+    assert db.closed
+
+
+def test_database_migrate_apply_logs_failure_without_exception_details(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    db = _FakeDatabase()
+    monkeypatch.setattr("octop.cli.commands.database_migrate._open_runtime_database",
+                        lambda: (db, tmp_path))
+    monkeypatch.setattr("octop.infra.db.migrate.migration_status", lambda _db: {
+        "dialect": "sqlite", "current_version": 1, "latest_version": 2,
+        "pending_versions": [2], "pending_count": 1, "up_to_date": False,
+    })
+    monkeypatch.setattr("octop.infra.db.migrate.run_migrations",
+                        lambda _db: (_ for _ in ()).throw(RuntimeError("sensitive connection detail")))
+    result = CliRunner().invoke(database_migrate, ["--apply"])
+    assert result.exit_code != 0
+    log = (tmp_path / "database-migrations.jsonl").read_text(encoding="utf-8")
+    assert '"event": "failed"' in log
+    assert "sensitive connection detail" not in log
+    assert '"error_type": "RuntimeError"' in log
+    assert db.closed
