@@ -226,7 +226,7 @@ export default function BillingSlaNotificationPanel({ projectId }: { projectId: 
         type="warning"
         showIcon
         style={{ marginBottom: 12 }}
-        message="当前阶段只生成持久化待发送通知，不会自动发送邮件、短信或企业消息。真实渠道适配与后台定时调度尚未启用；通知失败不得影响报告及复核流程。"
+        message="后台 Worker 默认关闭；只有显式启用 Worker 并注册对应渠道 Provider 后才会自动投递。未注册渠道会保留在待发送队列，通知失败不得影响报告及复核流程。"
       />
       <Typography.Text strong>通知投递运营指标</Typography.Text>
       <Row gutter={[12, 12]} style={{ margin: "8px 0 14px" }}>
