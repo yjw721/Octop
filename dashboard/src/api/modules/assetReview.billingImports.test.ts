@@ -202,4 +202,40 @@ describe("assetReviewApi billing import contracts", () => {
     );
     expect(result.mapping.enabled).toBe(false);
   });
+  it("creates a persistent batch and associates file imports with batch items", async () => {
+    const file = new File(["a,b"], "usage.csv", { type: "text/csv" });
+    vi.mocked(request)
+      .mockResolvedValueOnce({
+        batch: {
+          batch_id: "batch-one",
+          mapping_id: "mapping-one",
+          items: [{ batch_item_id: "item-one", source_filename: "usage.csv" }],
+        },
+      })
+      .mockResolvedValueOnce({ import: { import_id: "import-one" }, parsed_record_count: 1 })
+      .mockResolvedValueOnce({ batch: { batch_id: "batch-one", status: "completed", items: [] } });
+    const created = await assetReviewApi.createBillingImportBatch("project-one", "mapping-one", [
+      { source_filename: file.name, source_sheet_name: "Usage" },
+    ]);
+    const imported = await assetReviewApi.createBillingFileImport(
+      "project-one", "mapping-one", file, "Usage", created.batch.batch_id,
+      created.batch.items[0].batch_item_id,
+    );
+    await assetReviewApi.getBillingImportBatch("project-one", created.batch.batch_id);
+    expect(request).toHaveBeenNthCalledWith(
+      1,
+      "/asset-review/projects/project-one/billing-import-batches",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          mapping_id: "mapping-one",
+          items: [{ source_filename: "usage.csv", source_sheet_name: "Usage" }],
+        }),
+      },
+    );
+    expect(String(vi.mocked(request).mock.calls[1][0])).toContain("batch_id=batch-one");
+    expect(String(vi.mocked(request).mock.calls[1][0])).toContain("batch_item_id=item-one");
+    expect(imported.import.import_id).toBe("import-one");
+  });
+
 });
