@@ -3299,9 +3299,9 @@ def _migration_lock_timeout_seconds() -> float:
 def run_migrations(db: DatabasePool) -> None:
     """Run schema migrations with a database-wide PostgreSQL advisory lock.
 
-    PostgreSQL advisory locks are session-scoped, so the lock connection stays
-    open while the existing migration implementation uses its own connections.
-    SQLite keeps its existing migration path and database locking semantics.
+    PostgreSQL uses a session-scoped advisory lock held on a dedicated pooled
+    connection. SQLite uses an OS-managed lock file held across the complete
+    migration batch so separate OCTOP processes cannot race each other.
     """
     if db.dialect == "sqlite":
         with _sqlite_migration_file_lock(db):
@@ -3310,8 +3310,6 @@ def run_migrations(db: DatabasePool) -> None:
         return
     if db.dialect != "postgresql":
         raise ValueError(f"Unsupported database dialect for migrations: {db.dialect}")
-
-    import time
 
     timeout = _migration_lock_timeout_seconds()
     lock_key = 0x4F43544F504D4947  # Stable application-specific 64-bit key.
