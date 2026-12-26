@@ -767,3 +767,8 @@ a batch as an accounting result. The Dashboard currently provides a generic
 JSON-record entry surface; provider-specific file parsers and matching rules
 must be introduced as separately configured adapters rather than inferred from
 provider names.
+
+
+Billing-to-model-provider association
+
+Each billing mapping profile may specify `model_provider_name`, which must exactly identify the configured OCTOP model-provider name used in model references. This is deliberately separate from the billing `provider_key`: the former identifies the platform model integration, while the latter identifies the billing export source. The association is versioned with the mapping profile and is immutable within a mapping version. Leave it unset only for legacy staging workflows; reconciliation must not infer a provider association from an arbitrary billing key.
