@@ -5,6 +5,7 @@ import { Download, FileOutput, RefreshCw } from "lucide-react";
 import {
   assetReviewApi,
   type AssetReviewChapterDraft,
+  type AssetReviewChapterProvenance,
   type AssetReviewReport,
   type AssetReviewReportIssue,
   type AssetReviewReportWorkflowEvent,
@@ -46,6 +47,9 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
   const [savingEdit, setSavingEdit] = useState(false);
   const [reviewingDraft, setReviewingDraft] = useState<string>();
   const [reviewComments, setReviewComments] = useState<Record<string, string>>({});
+  const [provenanceDraft, setProvenanceDraft] = useState<AssetReviewChapterDraft>();
+  const [provenance, setProvenance] = useState<AssetReviewChapterProvenance>();
+  const [loadingProvenance, setLoadingProvenance] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -129,6 +133,25 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
     } finally {
       setGeneratingChapter(undefined);
     }
+  };
+
+  const openProvenance = async (draft: AssetReviewChapterDraft) => {
+    setProvenanceDraft(draft);
+    setProvenance(undefined);
+    setLoadingProvenance(true);
+    try {
+      const result = await assetReviewApi.getChapterDraftProvenance(draft.draft_id);
+      setProvenance(result.provenance);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "章节证据追溯加载失败");
+    } finally {
+      setLoadingProvenance(false);
+    }
+  };
+
+  const closeProvenance = () => {
+    setProvenanceDraft(undefined);
+    setProvenance(undefined);
   };
 
   const openEditor = (draft: AssetReviewChapterDraft) => {
@@ -686,10 +709,19 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                           )}
                         </Space>
                         {draft.citations.length ? (
-                          <Typography.Text type="secondary">
-                            事实引用：{draft.citations.map((item) => item.fact_version_id).join("、")}
-                          </Typography.Text>
-                        ) : null}
+                          <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                            <Typography.Text type="secondary">
+                              事实引用：{draft.citations.map((item) => item.fact_version_id).join("、")}
+                            </Typography.Text>
+                            <Button size="small" type="link" style={{ paddingInline: 0 }} onClick={() => void openProvenance(draft)}>
+                              查看证据来源与生成依据
+                            </Button>
+                          </Space>
+                        ) : (
+                          <Button size="small" type="link" style={{ paddingInline: 0 }} onClick={() => void openProvenance(draft)}>
+                            查看生成上下文
+                          </Button>
+                        )}
                         {draft.missing_data.length ? (
                           <Alert type="warning" showIcon message={`缺失资料：${draft.missing_data.join("、")}`} style={{ marginTop: 8 }} />
                         ) : null}
@@ -705,6 +737,66 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
           );
         }}
       />
+      <Modal
+        title={provenanceDraft ? `章节证据追溯 · ${provenanceDraft.section_code} · v${provenanceDraft.version}` : "章节证据追溯"}
+        open={Boolean(provenanceDraft)}
+        onCancel={closeProvenance}
+        footer={<Button onClick={closeProvenance}>关闭</Button>}
+        width={900}
+        destroyOnClose
+      >
+        {loadingProvenance ? <Alert type="info" message="正在读取生成时保存的证据快照……" /> : null}
+        {!loadingProvenance && provenance ? (
+          <Space direction="vertical" size={12} style={{ width: "100%" }}>
+            <Card size="small" title="生成上下文摘要">
+              <Space wrap>
+                <Tag color="blue">模型：{provenance.model_ref || "未记录"}</Tag>
+                <Tag>提示词版本：{provenance.prompt_version || "未记录"}</Tag>
+                <Tag color="success">可追溯引用：{provenance.traceable_citation_count}</Tag>
+                <Tag color={provenance.unresolved_citations.length ? "warning" : "success"}>
+                  无法解析：{provenance.unresolved_citations.length}
+                </Tag>
+                <Tag>证据数：{provenance.evidence_count}</Tag>
+              </Space>
+              <Typography.Paragraph copyable style={{ marginTop: 8, marginBottom: 4 }}>
+                Evidence SHA-256：{provenance.evidence_manifest_sha256 || "未记录"}
+              </Typography.Paragraph>
+              <Typography.Paragraph copyable style={{ marginBottom: 4 }}>
+                Prompt SHA-256：{provenance.prompt_sha256 || "未记录"}
+              </Typography.Paragraph>
+              <Typography.Paragraph copyable style={{ marginBottom: 0 }}>
+                Prompt Profile SHA-256：{provenance.prompt_profile_sha256 || "未记录"}
+              </Typography.Paragraph>
+            </Card>
+            <Typography.Title level={5}>引用与原始事实</Typography.Title>
+            {provenance.citations.length ? provenance.citations.map((item, index) => (
+              <Card size="small" key={String(item.evidence.fact_version_id || index)} title={String(item.evidence.field_code || "未命名字段")}>
+                <Descriptions size="small" column={2}>
+                  <Descriptions.Item label="事实版本">{String(item.evidence.fact_version_id || "—")}</Descriptions.Item>
+                  <Descriptions.Item label="事实值">{String(item.evidence.value ?? "—")}</Descriptions.Item>
+                  <Descriptions.Item label="单位">{String(item.evidence.unit || "—")}</Descriptions.Item>
+                  <Descriptions.Item label="评估对象">{String(item.evidence.subject_key || "—")}</Descriptions.Item>
+                  <Descriptions.Item label="评估期间">{String(item.evidence.period_key || "—")}</Descriptions.Item>
+                  <Descriptions.Item label="来源文件">{String(item.evidence.source_document_id || "—")}</Descriptions.Item>
+                  <Descriptions.Item label="来源定位" span={2}>
+                    <Typography.Text code>{JSON.stringify(item.evidence.source_locator || {})}</Typography.Text>
+                  </Descriptions.Item>
+                </Descriptions>
+                <Typography.Text type="secondary">引用内容：{JSON.stringify(item.citation)}</Typography.Text>
+              </Card>
+            )) : <Alert type="info" message="该章节没有可解析的事实引用。" />}
+            {provenance.unresolved_citations.length ? (
+              <Alert
+                type="warning"
+                showIcon
+                message="存在无法追溯的引用"
+                description={<pre style={{ whiteSpace: "pre-wrap", marginBottom: 0 }}>{JSON.stringify(provenance.unresolved_citations, null, 2)}</pre>}
+              />
+            ) : null}
+          </Space>
+        ) : null}
+        {!loadingProvenance && !provenance ? <Empty description="暂无可用的证据快照" /> : null}
+      </Modal>
       <Modal
         title="登记报告审核问题"
         open={Boolean(issueModalReport)}
