@@ -20,6 +20,10 @@ from octop.infra.asset_review.billing_notification_providers import (
 logger = logging.getLogger(__name__)
 
 
+class BillingNotificationLeaseLost(RuntimeError):
+    """Raised when the outbox lease is no longer owned by this worker."""
+
+
 class BillingNotificationWorkerService:
     def __init__(
         self,
@@ -206,6 +210,8 @@ class BillingNotificationWorkerService:
             )
         except asyncio.CancelledError:
             raise
+        except BillingNotificationLeaseLost:
+            return
         except Exception as exc:
             structured = exc if isinstance(exc, BillingNotificationDeliveryError) else None
             category = (
@@ -261,7 +267,9 @@ class BillingNotificationWorkerService:
             lease_retained = await renewal_task
             if not lease_retained:
                 self._metrics["lease_lost"] += 1
-                raise RuntimeError("notification lease was lost during provider delivery")
+                raise BillingNotificationLeaseLost(
+                    "notification lease was lost during provider delivery"
+                )
             await send_task
         except BaseException:
             for task in (send_task, renewal_task):
