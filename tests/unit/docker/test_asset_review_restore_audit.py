@@ -24,7 +24,9 @@ def _run_audit(log_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_restore_audit_writes_correlated_start_and_finish_events(tmp_path: Path) -> None:
+def test_restore_audit_writes_correlated_start_and_finish_events(
+    tmp_path: Path,
+) -> None:
     log_path = tmp_path / "logs" / "restore.jsonl"
     digest = "a" * 64
     started = _run_audit(log_path, "start", "--backup-sha256", digest)
@@ -88,7 +90,9 @@ def test_restore_audit_rejects_hard_linked_log_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("digest", ["", "A" * 64, "g" * 64, "a" * 63])
-def test_restore_audit_rejects_invalid_backup_digest(tmp_path: Path, digest: str) -> None:
+def test_restore_audit_rejects_invalid_backup_digest(
+    tmp_path: Path, digest: str
+) -> None:
     result = _run_audit(
         tmp_path / "restore.jsonl", "start", "--backup-sha256", digest
     )
@@ -116,7 +120,9 @@ def test_restore_audit_rejects_invalid_stage(tmp_path: Path) -> None:
 
 
 def test_restore_script_requires_start_audit_before_database_mutation() -> None:
-    script = (REPO_ROOT / "deploy" / "docker" / "restore_asset_review_postgres.sh").read_text(
+    script = (
+        REPO_ROOT / "deploy" / "docker" / "restore_asset_review_postgres.sh"
+    ).read_text(
         encoding="utf-8"
     )
     assert 'OCTOP_RESTORE_AUDIT_LOG' not in script
@@ -139,10 +145,13 @@ def test_restore_script_requires_start_audit_before_database_mutation() -> None:
 
 
 def test_offline_export_copies_restore_audit_helper() -> None:
-    script = (REPO_ROOT / "deploy" / "docker" / "export_asset_review_offline.sh").read_text(
+    script = (
+        REPO_ROOT / "deploy" / "docker" / "export_asset_review_offline.sh"
+    ).read_text(
         encoding="utf-8"
     )
     assert (
-        'cp deploy/docker/restore_audit.py "$PACKAGE_DIR/deploy/docker/restore_audit.py"'
+        "cp deploy/docker/restore_audit.py "
+        '"$PACKAGE_DIR/deploy/docker/restore_audit.py"'
         in script
     )
