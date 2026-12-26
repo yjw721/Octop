@@ -143,6 +143,96 @@ class WorkflowSpec:
         return tuple(layers)
 
 
+def analyze_workflow_recovery(workflow_run: JsonMapping) -> dict[str, Any]:
+    """Return a read-only DAG recovery impact assessment.
+
+    The analysis never mutates persisted state and never authorizes replay by
+    itself. Any downstream node that has left its pristine pending state is
+    treated as a manual-review blocker because it may have produced effects.
+    """
+    run_id = str(workflow_run.get("run_id") or "")
+    config = workflow_run.get("config")
+    runtime_nodes = workflow_run.get("nodes")
+    if not isinstance(config, Mapping):
+        raise ValueError("workflow run config is missing or invalid")
+    if not isinstance(runtime_nodes, Sequence) or isinstance(runtime_nodes, (str, bytes)):
+        raise ValueError("workflow run nodes are missing or invalid")
+
+    spec = WorkflowSpec.from_mapping(config)
+    runtime_by_id: dict[str, Mapping[str, Any]] = {}
+    for item in runtime_nodes:
+        if not isinstance(item, Mapping):
+            raise ValueError("workflow runtime node entry must be an object")
+        node_id = str(item.get("node_id") or "")
+        if not node_id or node_id in runtime_by_id:
+            raise ValueError("workflow runtime node identifiers must be unique and non-empty")
+        runtime_by_id[node_id] = item
+
+    configured_ids = {node.node_id for node in spec.nodes}
+    if set(runtime_by_id) != configured_ids:
+        raise ValueError("workflow config and persisted runtime nodes do not match")
+
+    dependents: dict[str, set[str]] = {node_id: set() for node_id in configured_ids}
+    for node in spec.nodes:
+        for dependency in node.depends_on:
+            dependents[dependency].add(node.node_id)
+
+    failed_ids = sorted(
+        node_id for node_id, item in runtime_by_id.items()
+        if str(item.get("status") or "") == "failed"
+    )
+    affected: set[str] = set()
+    frontier = list(failed_ids)
+    while frontier:
+        current = frontier.pop()
+        if current in affected:
+            continue
+        affected.add(current)
+        frontier.extend(dependents[current] - affected)
+
+    ordered_affected = [
+        node_id
+        for layer in spec.topological_layers()
+        for node_id in layer
+        if node_id in affected
+    ]
+    blockers: list[dict[str, str]] = []
+    candidate_ids: list[str] = []
+    for node_id in ordered_affected:
+        if node_id in failed_ids:
+            continue
+        item = runtime_by_id[node_id]
+        status = str(item.get("status") or "unknown")
+        try:
+            attempts = int(item.get("attempts") or 0)
+        except (TypeError, ValueError):
+            attempts = -1
+        if status != "pending" or attempts != 0:
+            blockers.append({
+                "node_id": node_id,
+                "status": status,
+                "reason": "downstream_node_not_pristine_pending",
+            })
+        else:
+            candidate_ids.append(node_id)
+
+    return {
+        "run_id": run_id,
+        "run_status": str(workflow_run.get("status") or "unknown"),
+        "failed_node_ids": failed_ids,
+        "affected_node_ids": ordered_affected,
+        "candidate_pending_node_ids": candidate_ids,
+        "blocked_downstream_nodes": blockers,
+        "unaffected_node_ids": sorted(configured_ids - affected),
+        "requires_operator_review": bool(blockers) or not failed_ids,
+        "automatic_replay_permitted": False,
+        "automatic_replay_reason": (
+            "replay requires an explicit business side-effect policy and "
+            "operator approval; this endpoint is analysis-only"
+        ),
+    }
+
+
 @dataclass
 class NodeExecution:
     node_id: str
