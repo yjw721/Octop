@@ -17,6 +17,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [mappingLoading, setMappingLoading] = useState(false);
   const [importLoading, setImportLoading] = useState(false);
   const [providerKey, setProviderKey] = useState("");
+  const [modelProviderName, setModelProviderName] = useState("");
   const [mappingVersion, setMappingVersion] = useState("");
   const [fieldMapText, setFieldMapText] = useState("");
   const [selectedMapping, setSelectedMapping] = useState<string>();
@@ -58,6 +59,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       const fieldMap = JSON.parse(fieldMapText) as Record<string, string>;
       const result = await assetReviewApi.saveBillingMappingProfile(projectId, {
         provider_key: providerKey.trim(),
+        model_provider_name: modelProviderName.trim(),
         mapping_version: mappingVersion.trim(),
         field_map: fieldMap,
         enabled: true,
@@ -161,11 +163,12 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
-          message="当前阶段仅完成通用字段映射、账单暂存和格式校验。尚未执行模型调用自动匹配、差异判定或财务确认；原始账单记录按项目权限保存。"
+          message="当前阶段完成账单供应商与平台模型供应商的显式配置关联及账单暂存。尚未执行模型调用自动匹配、差异判定或财务确认；原始账单记录按项目权限保存。"
         />
         <Typography.Text strong>配置供应商字段映射</Typography.Text>
         <Space wrap style={{ display: "flex", margin: "8px 0 12px" }}>
-          <Input placeholder="供应商标识（自定义）" value={providerKey} onChange={(event) => setProviderKey(event.target.value)} style={{ width: 220 }} />
+          <Input placeholder="账单供应商标识（自定义）" value={providerKey} onChange={(event) => setProviderKey(event.target.value)} style={{ width: 220 }} />
+          <Input placeholder="模型供应商名称（需与平台模型供应商配置一致）" value={modelProviderName} onChange={(event) => setModelProviderName(event.target.value)} style={{ width: 300 }} />
           <Input placeholder="映射版本" value={mappingVersion} onChange={(event) => setMappingVersion(event.target.value)} style={{ width: 160 }} />
           <Button onClick={() => void saveMapping()} disabled={!providerKey.trim() || !mappingVersion.trim() || !fieldMapText.trim()}>保存映射版本</Button>
         </Space>
