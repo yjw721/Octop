@@ -2396,8 +2396,8 @@ class AssetReviewRepo:
 
     def save_billing_mapping_profile(
         self, *, project_id: str, actor_user_id: int, provider_key: str,
-        mapping_version: str, field_map: dict[str, str], enabled: bool = True,
-        mapping_id: str | None = None,
+        mapping_version: str, field_map: dict[str, str], model_provider_name: str = "",
+        enabled: bool = True, mapping_id: str | None = None,
     ) -> dict[str, Any]:
         import re
 
@@ -2407,6 +2407,9 @@ class AssetReviewRepo:
             raise ValueError("provider_key must be a stable non-empty identifier")
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}", version):
             raise ValueError("mapping_version must be a stable non-empty identifier")
+        model_provider = model_provider_name.strip()
+        if model_provider and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}", model_provider):
+            raise ValueError("model_provider_name must be a stable provider identifier")
         if not isinstance(field_map, dict) or not field_map:
             raise ValueError("field_map must be a non-empty object")
         allowed_fields = {
@@ -2445,7 +2448,8 @@ class AssetReviewRepo:
                     "WHERE mapping_id = ? AND project_id = ?",
                     (target_id, project_id),
                 ).fetchone()
-                if current is None or json.loads(current["mapping_json"]) != {"field_map": normalized_map}:
+                current_mapping = json.loads(current["mapping_json"]) if current is not None else {}
+                if current_mapping.get("field_map") != normalized_map or current_mapping.get("model_provider_name", "") != model_provider:
                     raise ValueError(
                         "mapping versions are immutable; create a new mapping_version for changes"
                     )
@@ -2460,7 +2464,7 @@ class AssetReviewRepo:
                     "(mapping_id, project_id, provider_key, mapping_version, mapping_json, "
                     "enabled, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (target_id, project_id, provider, version,
-                     json.dumps({"field_map": normalized_map}, ensure_ascii=False, separators=(",", ":")),
+                     json.dumps({"field_map": normalized_map, "model_provider_name": model_provider}, ensure_ascii=False, separators=(",", ":")),
                      bool(enabled), actor_user_id, now, now),
                 )
         item = self.get_billing_mapping_profile(project_id=project_id, mapping_id=target_id)
