@@ -251,6 +251,24 @@ def verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_schema_status(path: Path) -> dict[str, Any]:
+    descriptor, info = _open_regular(path)
+    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        os.close(descriptor)
+        raise ValueError(
+            "schema status file must be owned by the operator "
+            "and not group/world writable"
+        )
+    if info.st_size > 1024 * 1024:
+        os.close(descriptor)
+        raise ValueError("schema status file exceeds the 1 MiB validation limit")
+    with os.fdopen(descriptor, "r", encoding="utf-8") as stream:
+        status = json.load(stream, object_pairs_hook=_unique_object)
+    if not isinstance(status, dict):
+        raise ValueError("schema status must be a JSON object")
+    return status
+
+
 def seal_snapshot(args: argparse.Namespace) -> int:
     batch_dir = Path(args.batch_dir)
     if batch_dir.is_symlink() or not batch_dir.is_dir():
@@ -273,8 +291,8 @@ def seal_snapshot(args: argparse.Namespace) -> int:
     ):
         raise ValueError("document mount target must be an absolute bounded path")
 
-    status = json.loads(Path(args.schema_status_file).read_text(encoding="utf-8"))
-    if not isinstance(status, dict) or status.get("dialect") != "postgresql":
+    status = _read_schema_status(Path(args.schema_status_file))
+    if status.get("dialect") != "postgresql":
         raise ValueError("safety snapshot schema status is not PostgreSQL")
     if status.get("up_to_date") is not True:
         raise ValueError("refusing to seal a safety snapshot with a non-current database schema")
