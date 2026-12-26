@@ -37,7 +37,9 @@ services:
       - asset-review-workflow-worker
       - --worker-id
       - ${OCTOP_ASSET_REVIEW_WORKER_ID:-asset-review-workflow-01}
-    ports: []
+    ports: !reset []
+    healthcheck:
+      disable: true
     volumes:
       - asset-review-workflow-state:/data/.octop
       - asset-review-documents:/data/asset-review-documents
