@@ -52,7 +52,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_report_issues",
         "asset_review_report_issue_events",
     }.issubset(tables)
-    assert version == 43
+    assert version == 44
     with db.connect() as conn:
         item_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(asset_review_standard_items)")
@@ -62,7 +62,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     # Re-running startup migrations must be idempotent.
     run_migrations(db)
     with db.connect() as conn:
-        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 43
+        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 44
 
     # Simulate a database restored at v39 and verify both later upgrades.
     with db.connect() as conn:
@@ -78,7 +78,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
             "SELECT 1 FROM sqlite_master WHERE type = 'table' "
             "AND name = 'asset_review_standard_package_events'"
         ).fetchone()
-    assert upgraded_version == 43
+    assert upgraded_version == 44
     assert upgraded_table is not None
 
 
@@ -99,7 +99,7 @@ def test_asset_review_migrations_replay_when_watermark_lags_physical_schema(
             row["name"]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert version == 43
+    assert version == 44
     assert {
         "workflow_status",
         "reviewer_user_id",
@@ -701,7 +701,7 @@ def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
         ).fetchone()
         version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
 
-    assert version == 43
+    assert version == 44
     assert row["sheet_role"] == "dictionary"
     assert row["canonical_field_code"] == "LEGACY_FIELD"
 
@@ -930,4 +930,87 @@ def test_report_review_workflow_requires_distinct_reviewer_and_resolved_issues(
         "resolve",
         "respond",
         "created",
+    ]
+
+
+def test_project_membership_roles_are_audited_and_scoped(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    users = UserRepo(db)
+    preparer_id = users.create(
+        username="asset-review-project-preparer",
+        password_hash="hash",
+        role="user",
+    )
+    reviewer_id = users.create(
+        username="asset-review-project-reviewer",
+        password_hash="hash",
+        role="user",
+    )
+    outsider_id = users.create(
+        username="asset-review-project-outsider",
+        password_hash="hash",
+        role="user",
+    )
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Project member roles",
+        project_type="goodwill_impairment",
+    )
+    project_id = str(project["project_id"])
+
+    assert repo.get_project_member_role(project_id, owner_id) == "project_owner"
+    assert repo.get_project_member_role(project_id, outsider_id) is None
+    assert repo.list_projects(user_id=outsider_id) == []
+
+    preparer = repo.add_project_member(
+        project_id=project_id,
+        user_id=preparer_id,
+        role="preparer",
+        added_by=owner_id,
+    )
+    assert preparer["role"] == "preparer"
+    assert repo.get_project_member_role(project_id, preparer_id) == "preparer"
+    assert [item["project_id"] for item in repo.list_projects(user_id=preparer_id)] == [
+        project_id
+    ]
+
+    changed = repo.update_project_member_role(
+        project_id=project_id,
+        user_id=preparer_id,
+        role="professional_reviewer",
+        changed_by=owner_id,
+    )
+    assert changed is not None and changed["role"] == "professional_reviewer"
+
+    repo.add_project_member(
+        project_id=project_id,
+        user_id=reviewer_id,
+        role="independent_reviewer",
+        added_by=owner_id,
+    )
+    assert repo.get_project_member_role(project_id, reviewer_id) == "independent_reviewer"
+
+    with pytest.raises(ValueError, match="owner role cannot be changed"):
+        repo.update_project_member_role(
+            project_id=project_id,
+            user_id=owner_id,
+            role="viewer",
+            changed_by=owner_id,
+        )
+    with pytest.raises(ValueError, match="owner cannot be removed"):
+        repo.remove_project_member(
+            project_id=project_id, user_id=owner_id, removed_by=owner_id
+        )
+
+    assert repo.remove_project_member(
+        project_id=project_id, user_id=reviewer_id, removed_by=owner_id
+    )
+    assert repo.get_project_member_role(project_id, reviewer_id) is None
+    assert [item["action"] for item in repo.list_project_member_events(project_id)] == [
+        "removed",
+        "added",
+        "role_changed",
+        "added",
     ]
