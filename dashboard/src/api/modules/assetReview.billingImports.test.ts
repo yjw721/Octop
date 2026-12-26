@@ -262,4 +262,32 @@ describe("assetReviewApi billing import contracts", () => {
     expect(recovered.recovered_count).toBe(1);
   });
 
+
+  it("requests project billing analytics with encoded filters", async () => {
+    vi.mocked(request).mockResolvedValue({
+      project_id: "project-one",
+      total_lines: 2,
+      match_status_counts: { pending: 1, matched: 1 },
+      by_provider_model_currency: [],
+      by_currency: [{ currency: "USD", billed_amount: "10.00" }],
+      discrepancy_reason_counts: {},
+      billing_only_line_count: 0,
+      platform_only_invocation_count: 1,
+      comparison_policy: { currency_isolation: true, missing_cost_is_not_zero: true },
+    });
+    const result = await assetReviewApi.getBillingAnalytics("project one", {
+      providerKey: "provider.custom",
+      mappingId: "mapping/one",
+      modelRef: "local/model-a",
+      currency: "USD",
+      createdAfter: 100,
+      createdBefore: 200,
+    });
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project%20one/billing-analytics?provider_key=provider.custom&mapping_id=mapping%2Fone&model_ref=local%2Fmodel-a&currency=USD&created_after=100&created_before=200",
+    );
+    expect(result.by_currency[0].billed_amount).toBe("10.00");
+    expect(result.comparison_policy.missing_cost_is_not_zero).toBe(true);
+  });
+
 });
