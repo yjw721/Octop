@@ -430,3 +430,26 @@ deployments can tune provider latency without changing application code. Invalid
 non-finite or out-of-range values fail closed with a service-configuration error;
 they are not silently clamped. The timeout only bounds the local await and does
 not prove that a provider stopped processing a timed-out request.
+
+
+## Configuration-driven model provider registry
+
+Asset Review chapter generation resolves the selected `provider/model`
+reference through an in-process `ModelProviderRegistry` instead of constructing
+the chat model directly in the business route. The registry is populated from
+enabled provider/model configuration rows and delegates construction to OCTOP's
+existing model factory adapter. It contains no vendor-name conditionals.
+
+Optional per-model `capabilities` declarations support the boolean fields
+`chat`, `streaming`, `structured_output`, `tool_calling`,
+`provider_idempotency_keys`, and `lookup_by_idempotency_key`. Missing advanced
+capabilities default to false. Idempotency-key lookup cannot be declared unless
+provider idempotency-key support is also explicitly declared. No capability is
+inferred from a provider name, protocol, or successful model construction.
+
+Local/remote classification continues to use OCTOP's existing endpoint
+classification and existing project sensitivity / explicit remote opt-in checks.
+The registry is process-local and rebuilt from current provider configuration
+for each chapter model selection. Persistent capability administration,
+health-based routing, and cross-process registry synchronization remain future
+work.
