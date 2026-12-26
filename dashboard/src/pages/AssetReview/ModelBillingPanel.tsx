@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, Empty, Input, Modal, Select, Space, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Col, Empty, Input, Modal, Row, Select, Space, Statistic, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
 import type {
+  AssetReviewBillingAnalytics,
   AssetReviewBillingImport,
   AssetReviewBillingImportBatch,
   AssetReviewBillingImportLine,
@@ -64,7 +65,48 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyEvents, setHistoryEvents] = useState<Array<Record<string, unknown>>>([]);
+  const [billingAnalytics, setBillingAnalytics] = useState<AssetReviewBillingAnalytics>();
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsProvider, setAnalyticsProvider] = useState("");
+  const [analyticsModel, setAnalyticsModel] = useState("");
+  const [analyticsCurrency, setAnalyticsCurrency] = useState("");
+  const [analyticsStatus, setAnalyticsStatus] = useState<string>();
+  const [analyticsStartDate, setAnalyticsStartDate] = useState("");
+  const [analyticsEndDate, setAnalyticsEndDate] = useState("");
 
+
+
+
+  const loadBillingAnalytics = useCallback(async () => {
+    if (analyticsStartDate && analyticsEndDate && analyticsStartDate > analyticsEndDate) {
+      message.warning("开始日期不能晚于结束日期");
+      return;
+    }
+    setAnalyticsLoading(true);
+    try {
+      const createdAfter = analyticsStartDate
+        ? Math.floor(new Date(`${analyticsStartDate}T00:00:00`).getTime() / 1000)
+        : undefined;
+      const createdBefore = analyticsEndDate
+        ? Math.floor((new Date(`${analyticsEndDate}T00:00:00`).getTime() + 86400000) / 1000)
+        : undefined;
+      const result = await assetReviewApi.getBillingAnalytics(projectId, {
+        providerKey: analyticsProvider.trim() || undefined,
+        modelRef: analyticsModel.trim() || undefined,
+        currency: analyticsCurrency.trim().toUpperCase() || undefined,
+        matchStatus: analyticsStatus,
+        createdAfter,
+        createdBefore,
+      });
+      setBillingAnalytics(result);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "账单统计与差异分析加载失败");
+    } finally {
+      setAnalyticsLoading(false);
+    }
+  }, [analyticsCurrency, analyticsEndDate, analyticsModel, analyticsProvider, analyticsStartDate, analyticsStatus, projectId]);
+
+  useEffect(() => { void loadBillingAnalytics(); }, [loadBillingAnalytics]);
 
   const load = useCallback(async () => {
     setMappingLoading(true);
@@ -505,6 +547,69 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
 
   return (
     <>
+      <Card
+        title="账单统计与差异分析"
+        style={{ marginBottom: 16 }}
+        extra={<Button icon={<RefreshCw size={14} />} loading={analyticsLoading} onClick={() => void loadBillingAnalytics()}>刷新统计</Button>}
+      >
+        <Space wrap style={{ display: "flex", marginBottom: 12 }}>
+          <Input placeholder="供应商标识" value={analyticsProvider} onChange={(event) => setAnalyticsProvider(event.target.value)} style={{ width: 180 }} allowClear />
+          <Input placeholder="模型引用" value={analyticsModel} onChange={(event) => setAnalyticsModel(event.target.value)} style={{ width: 200 }} allowClear />
+          <Input placeholder="币种（如 USD）" value={analyticsCurrency} onChange={(event) => setAnalyticsCurrency(event.target.value)} style={{ width: 140 }} allowClear />
+          <Select allowClear placeholder="匹配状态" value={analyticsStatus} onChange={setAnalyticsStatus} style={{ width: 150 }} options={[
+            { value: "pending", label: "待匹配" }, { value: "matched", label: "已匹配" },
+            { value: "ambiguous", label: "多候选" }, { value: "unmatched", label: "未匹配" },
+            { value: "mismatch", label: "存在差异" }, { value: "ignored", label: "已忽略" },
+          ]} />
+          <Input type="date" aria-label="开始日期" value={analyticsStartDate} onChange={(event) => setAnalyticsStartDate(event.target.value)} style={{ width: 150 }} />
+          <Input type="date" aria-label="结束日期" value={analyticsEndDate} onChange={(event) => setAnalyticsEndDate(event.target.value)} style={{ width: 150 }} />
+          <Button type="primary" loading={analyticsLoading} onClick={() => void loadBillingAnalytics()}>应用筛选</Button>
+          <Button onClick={() => {
+            setAnalyticsProvider(""); setAnalyticsModel(""); setAnalyticsCurrency("");
+            setAnalyticsStatus(undefined); setAnalyticsStartDate(""); setAnalyticsEndDate("");
+          }}>清除筛选</Button>
+        </Space>
+        <Row gutter={[12, 12]}>
+          <Col xs={12} md={6}><Statistic title="账单记录" value={billingAnalytics?.total_lines ?? 0} /></Col>
+          <Col xs={12} md={6}><Statistic title="待处理 / 未匹配 / 多候选" value={billingAnalytics?.billing_only_line_count ?? 0} /></Col>
+          <Col xs={12} md={6}><Statistic title="平台侧未关联调用" value={billingAnalytics?.platform_only_invocation_count ?? 0} /></Col>
+          <Col xs={12} md={6}><Statistic title="存在差异" value={billingAnalytics?.match_status_counts.mismatch ?? 0} /></Col>
+        </Row>
+        <Alert type="info" showIcon style={{ margin: "12px 0" }} message="金额按币种独立统计；仅估算状态有效且币种一致的成本参与比较。缺失成本与缺失 Token 不按零处理。平台侧未关联调用数为项目级指标，不等同于当前供应商账单漏单数。" />
+        <Typography.Text strong>各币种金额汇总</Typography.Text>
+        <Table rowKey="currency" size="small" style={{ marginTop: 8 }} loading={analyticsLoading} pagination={false}
+          dataSource={billingAnalytics?.by_currency ?? []} columns={[
+            { title: "币种", dataIndex: "currency", key: "currency" },
+            { title: "账单金额", dataIndex: "billed_amount", key: "billed_amount", align: "right" },
+            { title: "账单记录数", dataIndex: "billed_line_count", key: "billed_line_count", align: "right" },
+            { title: "可比较估算成本", dataIndex: "comparable_estimated_cost", key: "comparable_estimated_cost", align: "right" },
+            { title: "金额差额（账单－估算）", dataIndex: "amount_delta", key: "amount_delta", align: "right" },
+            { title: "可比较记录数", dataIndex: "amount_comparison_count", key: "amount_comparison_count", align: "right" },
+          ]} locale={{ emptyText: <Empty description="暂无可统计的账单记录" /> }} />
+        <Typography.Text strong>供应商 / 模型 / 币种差异明细</Typography.Text>
+        <Table rowKey={(row) => `${row.provider_key}:${row.model_ref}:${row.currency}`} size="small" style={{ marginTop: 8 }}
+          loading={analyticsLoading} pagination={{ pageSize: 8 }} scroll={{ x: 1250 }}
+          dataSource={billingAnalytics?.by_provider_model_currency ?? []} columns={[
+            { title: "供应商", dataIndex: "provider_key", key: "provider_key", ellipsis: true },
+            { title: "模型", dataIndex: "model_ref", key: "model_ref", ellipsis: true },
+            { title: "币种", dataIndex: "currency", key: "currency" },
+            { title: "记录数", dataIndex: "line_count", key: "line_count", align: "right" },
+            { title: "账单金额", dataIndex: "billed_amount", key: "billed_amount", align: "right" },
+            { title: "估算成本", dataIndex: "comparable_estimated_cost", key: "comparable_estimated_cost", align: "right" },
+            { title: "金额差额", dataIndex: "amount_delta", key: "amount_delta", align: "right" },
+            { title: "差额比较数", dataIndex: "amount_comparison_count", key: "amount_comparison_count", align: "right" },
+            { title: "成本不可用", dataIndex: "cost_unavailable_count", key: "cost_unavailable_count", align: "right" },
+            { title: "币种不一致", dataIndex: "currency_mismatch_count", key: "currency_mismatch_count", align: "right" },
+            { title: "Input Token 差额", dataIndex: "input_token_delta", key: "input_token_delta", align: "right" },
+            { title: "Output Token 差额", dataIndex: "output_token_delta", key: "output_token_delta", align: "right" },
+            { title: "Token 不可比较", dataIndex: "token_unavailable_count", key: "token_unavailable_count", align: "right" },
+          ]} locale={{ emptyText: <Empty description="当前筛选条件下暂无差异明细" /> }} />
+        <Typography.Text strong>匹配状态与差异原因</Typography.Text>
+        <Row gutter={[8, 8]} style={{ marginTop: 8 }}>
+          {Object.entries(billingAnalytics?.match_status_counts ?? {}).map(([status, count]) => <Col key={status}><Tag>{status}：{count}</Tag></Col>)}
+          {Object.entries(billingAnalytics?.discrepancy_reason_counts ?? {}).map(([reason, count]) => <Col key={reason}><Tag color="warning">{reason}：{count}</Tag></Col>)}
+        </Row>
+      </Card>
       <Card
         title="供应商账单导入与字段映射"
         style={{ marginBottom: 16 }}
