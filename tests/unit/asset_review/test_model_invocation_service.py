@@ -158,3 +158,49 @@ def test_model_invocation_service_ignores_invalid_token_usage_values() -> None:
         assert (result.input_tokens, result.output_tokens, result.total_tokens) == (None, None, None)
 
     asyncio.run(run())
+
+
+def test_model_invocation_service_normalizes_cached_input_usage() -> None:
+    async def run() -> None:
+        response = type("Message", (), {
+            "content": "cached",
+            "usage_metadata": {
+                "input_tokens": 100, "output_tokens": 20,
+                "total_tokens": 120, "cached_input_tokens": 35,
+            },
+            "response_metadata": {},
+        })()
+        result = await ModelInvocationService().invoke(
+            _Model(response=response),
+            ModelInvocationRequest(
+                model_ref="provider/model", operation="unit_test",
+                messages=["prompt"], timeout_seconds=1,
+            ),
+        )
+        assert result.input_tokens == 100
+        assert result.output_tokens == 20
+        assert result.cached_input_tokens == 35
+
+    asyncio.run(run())
+
+
+def test_model_invocation_service_ignores_invalid_cached_input_usage() -> None:
+    async def run() -> None:
+        response = type("Message", (), {
+            "content": "cached",
+            "usage_metadata": {
+                "input_tokens": 100, "output_tokens": 20,
+                "cached_input_tokens": "invalid",
+            },
+            "response_metadata": {},
+        })()
+        result = await ModelInvocationService().invoke(
+            _Model(response=response),
+            ModelInvocationRequest(
+                model_ref="provider/model", operation="unit_test",
+                messages=["prompt"], timeout_seconds=1,
+            ),
+        )
+        assert result.cached_input_tokens is None
+
+    asyncio.run(run())
