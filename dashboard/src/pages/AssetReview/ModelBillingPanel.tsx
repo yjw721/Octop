@@ -231,7 +231,6 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     try {
       const detail = await assetReviewApi.getBillingReviewTaskDetail(projectId, task.task_id);
       setReviewTaskEvidenceLoading(true);
-      setReviewTaskEvidenceLoading(true);
       setReviewTaskNotesLoading(true);
       const [evidence, notes] = await Promise.all([
         assetReviewApi.listBillingReviewTaskEvidence(projectId, task.task_id),
@@ -248,6 +247,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       setReviewTaskDetailOpen(true);
     } catch (error) {
       setReviewTaskEvidenceLoading(false);
+      setReviewTaskNotesLoading(false);
       message.error(error instanceof Error ? error.message : "复核任务详情加载失败");
     } finally {
       setReviewTaskDetailLoading(false);
