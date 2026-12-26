@@ -1603,6 +1603,77 @@ class AssetReviewRepo:
             )
         return self.get_report(report_id)
 
+    def reassign_report_reviewer(
+        self,
+        *,
+        report_id: str,
+        reviewer_user_id: int,
+        reassigned_by: int,
+        comment: str,
+    ) -> dict[str, Any] | None:
+        """Reassign an in-flight independent review and retain the handover audit."""
+        if not comment.strip():
+            raise ValueError("a handover reason is required")
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            query = (
+                "SELECT r.*, p.owner_user_id FROM asset_review_reports r "
+                "JOIN asset_review_projects p ON p.project_id = r.project_id "
+                "WHERE r.report_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE OF r, p"
+            report = conn.execute(query, (report_id,)).fetchone()
+            if report is None:
+                return None
+            if reassigned_by != int(report["owner_user_id"]):
+                raise ValueError("only the project owner can reassign an independent reviewer")
+            if str(report["workflow_status"]) not in {"submitted", "in_review"}:
+                raise ValueError("reviewer can only be reassigned while review is in progress")
+            current_reviewer_id = int(report["reviewer_user_id"] or 0)
+            if reviewer_user_id == current_reviewer_id:
+                raise ValueError("new reviewer must differ from the currently assigned reviewer")
+            if reviewer_user_id in {int(report["created_by"]), int(report["owner_user_id"])}:
+                raise ValueError("report preparer and project owner cannot be the independent reviewer")
+            reviewer = conn.execute(
+                "SELECT id FROM users WHERE id = ?", (reviewer_user_id,)
+            ).fetchone()
+            if reviewer is None:
+                raise ValueError("assigned reviewer does not exist")
+            membership = conn.execute(
+                "SELECT role FROM asset_review_project_members "
+                "WHERE project_id = ? AND user_id = ?",
+                (str(report["project_id"]), reviewer_user_id),
+            ).fetchone()
+            if membership is None or str(membership["role"]) != "independent_reviewer":
+                raise ValueError("assigned reviewer must have the independent_reviewer project role")
+            conn.execute(
+                "UPDATE asset_review_reports SET reviewer_user_id = ? WHERE report_id = ?",
+                (reviewer_user_id, report_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_report_workflow_events "
+                "(event_id, report_id, event_type, from_status, to_status, comment, actor_user_id, "
+                "reviewer_user_id, payload_json, created_at) "
+                "VALUES (?, ?, 'reviewer_reassigned', ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    new_ulid(),
+                    report_id,
+                    str(report["workflow_status"]),
+                    str(report["workflow_status"]),
+                    comment.strip(),
+                    reassigned_by,
+                    reviewer_user_id,
+                    json.dumps(
+                        {"previous_reviewer_user_id": current_reviewer_id,
+                         "new_reviewer_user_id": reviewer_user_id},
+                        ensure_ascii=False,
+                    ),
+                    ts,
+                ),
+            )
+        return self.get_report(report_id)
+
     def review_report_submission(
         self,
         *,
