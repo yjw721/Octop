@@ -91,6 +91,10 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [reviewTaskLoading, setReviewTaskLoading] = useState(false);
   const [reviewTaskGenerating, setReviewTaskGenerating] = useState(false);
   const [reviewTaskTotal, setReviewTaskTotal] = useState(0);
+  const [selectedReviewTaskIds, setSelectedReviewTaskIds] = useState<string[]>([]);
+  const [bulkReviewAssignee, setBulkReviewAssignee] = useState<number>();
+  const [bulkReviewAssigning, setBulkReviewAssigning] = useState(false);
+
   const [reviewTaskPage, setReviewTaskPage] = useState(1);
   const reviewTaskPageSize = 20;
   const [reviewTaskDetailOpen, setReviewTaskDetailOpen] = useState(false);
@@ -172,6 +176,26 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       message.error(error instanceof Error ? error.message : "生成复核任务失败");
     } finally {
       setReviewTaskGenerating(false);
+    }
+  };
+
+  const bulkAssignReviewTasks = async () => {
+    if (!selectedReviewTaskIds.length || bulkReviewAssignee === undefined) {
+      message.warning("请选择复核任务和负责人");
+      return;
+    }
+    setBulkReviewAssigning(true);
+    try {
+      const result = await assetReviewApi.bulkAssignBillingReviewTasks(
+        projectId, selectedReviewTaskIds, bulkReviewAssignee, "任务中心批量分配",
+      );
+      message.success(`批量分配完成：更新 ${result.updated} 项，未变化 ${result.unchanged} 项`);
+      setSelectedReviewTaskIds([]);
+      await loadReviewTasks(reviewTaskPage);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "批量分配失败");
+    } finally {
+      setBulkReviewAssigning(false);
     }
   };
 
@@ -800,6 +824,26 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
                 { value: "cancelled", label: "已取消" },
               ]}
             />
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="批量分配负责人"
+              style={{ width: 180 }}
+              value={bulkReviewAssignee}
+              onChange={setBulkReviewAssignee}
+              options={reviewTaskMembers.map((member) => ({
+                value: member.user_id,
+                label: member.display_name || member.username || String(member.user_id),
+              }))}
+            />
+            <Button
+              onClick={() => void bulkAssignReviewTasks()}
+              disabled={!selectedReviewTaskIds.length || bulkReviewAssignee === undefined}
+              loading={bulkReviewAssigning}
+            >
+              批量分配（{selectedReviewTaskIds.length}）
+            </Button>
             <Button onClick={() => void loadReviewTasks(reviewTaskPage)} loading={reviewTaskLoading}>刷新</Button>
             <Button type="primary" onClick={() => void generateReviewTasks()} loading={reviewTaskGenerating}>
               生成/补充复核任务
@@ -818,6 +862,13 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           size="small"
           loading={reviewTaskLoading}
           dataSource={reviewTasks}
+          rowSelection={{
+            selectedRowKeys: selectedReviewTaskIds,
+            onChange: (keys) => setSelectedReviewTaskIds(keys.map(String)),
+            getCheckboxProps: (task) => ({
+              disabled: task.status === "completed" || task.status === "cancelled",
+            }),
+          }}
           pagination={{
             current: reviewTaskPage, pageSize: reviewTaskPageSize, total: reviewTaskTotal,
             showSizeChanger: false,
