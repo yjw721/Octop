@@ -207,6 +207,17 @@ export interface AssetReviewBillingMapping {
   updated_at: number;
 }
 
+export interface AssetReviewBillingMappingEvent {
+  event_id: string;
+  project_id: string;
+  mapping_id: string;
+  event_type: "created" | "enabled" | "disabled";
+  from_enabled?: boolean | null;
+  to_enabled: boolean;
+  actor_user_id: number;
+  created_at: number;
+}
+
 export interface AssetReviewBillingImport {
   import_id: string;
   project_id: string;
@@ -643,6 +654,20 @@ export const assetReviewApi = {
   listBillingMappingProfiles: (projectId: string, includeDisabled = false) =>
     request<{ items: AssetReviewBillingMapping[] }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles?include_disabled=${includeDisabled}`,
+    ),
+  listBillingMappingProfileEvents: (
+    projectId: string,
+    mappingId: string,
+    limit = 50,
+    offset = 0,
+  ) =>
+    request<{
+      items: AssetReviewBillingMappingEvent[];
+      total: number;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles/${encodeURIComponent(mappingId)}/events?limit=${limit}&offset=${offset}`,
     ),
   saveBillingMappingProfile: (
     projectId: string,
