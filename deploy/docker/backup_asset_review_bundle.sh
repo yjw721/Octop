@@ -63,7 +63,10 @@ PG_USER="${PG_USER:-octop}"
 PG_DB="${PG_DB:-octop}"
 DOCUMENTS_SERVICE="${DOCUMENTS_SERVICE:-octop}"
 DOCUMENTS_TARGET="${DOCUMENTS_TARGET:-/data/asset-review-documents}"
-WRITER_SERVICES_CONFIG="${WRITER_SERVICES_CONFIG:-octop \\\n    asset-review-workflow-worker \\\n    asset-review-notification-worker}"
+if [ -z "$WRITER_SERVICES_CONFIG" ]; then
+    WRITER_SERVICES_CONFIG="octop asset-review-workflow-worker"
+    WRITER_SERVICES_CONFIG="$WRITER_SERVICES_CONFIG asset-review-notification-worker"
+fi
 case "$BATCH_ID" in
     ""|.*|*[!A-Za-z0-9._-]*) echo "Invalid backup batch ID." >&2; exit 2 ;;
 esac
