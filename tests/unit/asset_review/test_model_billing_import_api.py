@@ -1355,4 +1355,5 @@ async def test_persisted_notification_worker_health_endpoint_is_admin_only(
     assert result["workers"][0]["worker_id"] == "notification-worker-a"
     assert result["workers"][0]["health_status"] == "stale"
     assert result["workers"][0]["metrics"]["sent"] == 7
+    assert "instance_token" not in result["workers"][0]
     pool.close()
