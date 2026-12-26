@@ -613,7 +613,7 @@ export interface AssetReviewBillingNotification {
   channel_key: string;
   dedupe_key: string;
   payload: Record<string, unknown>;
-  status: "pending" | "processing" | "sent" | "failed" | "dead";
+  status: "pending" | "processing" | "sent" | "failed" | "dead" | "cancelled";
   attempt_count: number;
   available_at: number;
   lease_owner?: string | null;
@@ -628,7 +628,7 @@ export interface AssetReviewBillingNotificationEvent {
   event_id: string;
   project_id: string;
   notification_id: string;
-  event_type: "queued" | "claimed" | "delivered" | "failed" | "retried" | "dead_lettered";
+  event_type: "queued" | "claimed" | "delivered" | "failed" | "retried" | "dead_lettered" | "cancelled";
   attempt_number: number;
   worker_id?: string | null;
   detail: Record<string, unknown>;
