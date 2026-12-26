@@ -10,6 +10,9 @@ from typing import Any
 from octop.infra.asset_review.billing_notification_errors import (
     BillingNotificationWorkerIdentityConflict,
 )
+from octop.infra.asset_review.configuration_snapshot import (
+    verify_configuration_snapshot,
+)
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import now_ts
 from octop.infra.utils.ulid import new_ulid
@@ -1128,14 +1131,35 @@ class AssetReviewRepo:
         ts = now_ts()
         with self._db.transaction() as conn:
             package_sql = (
-                "SELECT owner_user_id, status FROM asset_review_standard_packages "
-                "WHERE package_id = ?"
+                "SELECT owner_user_id, status, summary_json "
+                "FROM asset_review_standard_packages WHERE package_id = ?"
             )
             if self._db.dialect == "postgresql":
                 package_sql += " FOR UPDATE"
             package = conn.execute(package_sql, (package_id,)).fetchone()
             if package is None:
                 return None
+            try:
+                package_summary = json.loads(package["summary_json"] or "{}")
+            except (TypeError, ValueError) as exc:
+                raise ValueError("standard package configuration metadata is invalid") from exc
+            snapshot_keys = {
+                "profile_schema_version",
+                "profile_snapshot",
+                "profile_sha256",
+            }
+            present_snapshot_keys = snapshot_keys.intersection(package_summary)
+            if present_snapshot_keys and (
+                present_snapshot_keys != snapshot_keys
+                or not verify_configuration_snapshot(
+                    {
+                        "schema_version": package_summary.get("profile_schema_version"),
+                        "configuration": package_summary.get("profile_snapshot"),
+                        "sha256": package_summary.get("profile_sha256"),
+                    }
+                )
+            ):
+                raise ValueError("standard package import profile snapshot is invalid")
             if self._db.dialect == "postgresql":
                 # Serialize activations across different packages owned by the
                 # same institution; locking only the target package permits two
