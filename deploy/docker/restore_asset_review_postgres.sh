@@ -75,6 +75,24 @@ compose() {
 # Refuse destructive recovery while any configured application writer is running.
 # Service names are deployment configuration; keep defaults aligned with the Compose overlays.
 read -r -a RESTORE_WRITER_SERVICES <<< "${OCTOP_RESTORE_WRITER_SERVICES:-octop asset-review-workflow-worker asset-review-notification-worker}"
+[ "${#RESTORE_WRITER_SERVICES[@]}" -gt 0 ] || {
+    echo "OCTOP_RESTORE_WRITER_SERVICES must name at least one application writer service." >&2
+    exit 1
+}
+COMPOSE_SERVICES="$(compose config --services)"
+for writer_service in "${RESTORE_WRITER_SERVICES[@]}"; do
+    service_configured=false
+    for configured_service in $COMPOSE_SERVICES; do
+        if [ "$configured_service" = "$writer_service" ]; then
+            service_configured=true
+            break
+        fi
+    done
+    [ "$service_configured" = true ] || {
+        echo "Configured restore writer service '$writer_service' is not present in the Compose project." >&2
+        exit 1
+    }
+done
 RUNNING_SERVICES="$(compose ps --services --filter status=running)"
 for writer_service in "${RESTORE_WRITER_SERVICES[@]}"; do
     for running_service in $RUNNING_SERVICES; do
