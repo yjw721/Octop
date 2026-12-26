@@ -346,3 +346,49 @@ def test_worker_rejects_unknown_or_invalid_channel_policies() -> None:
             repository=FakeRepository([]), providers=registry, worker_id="policy-worker",
             channel_policies={"internal.test": {"min_interval_seconds": -0.1}},
         )
+
+
+@pytest.mark.asyncio
+async def test_worker_delivers_different_channels_concurrently() -> None:
+    first = TrackingProvider(delay=0.05)
+    second = TrackingProvider(delay=0.05)
+    registry = _multi_channel_registry(**{
+        "internal.first": first,
+        "internal.second": second,
+    })
+    repository = FakeRepository([
+        _notification("first-channel", "internal.first"),
+        _notification("second-channel", "internal.second"),
+    ])
+    worker = BillingNotificationWorkerService(
+        repository=repository, providers=registry, worker_id="multi-channel-worker",
+    )
+
+    processed = await worker.run_once()
+
+    assert processed == 2
+    assert first.max_active == 1
+    assert second.max_active == 1
+    assert abs(first.started_at[0] - second.started_at[0]) < 0.04
+    assert {call["channel_keys"] for call in repository.claim_calls} == {
+        ("internal.first",), ("internal.second",),
+    }
+
+
+@pytest.mark.asyncio
+async def test_worker_bounds_claim_count_when_rate_pacing_might_outlive_lease() -> None:
+    provider = TrackingProvider(delay=0)
+    registry = _multi_channel_registry(**{"internal.test": provider})
+    repository = FakeRepository([_notification(f"lease-safe-{index}") for index in range(3)])
+    worker = BillingNotificationWorkerService(
+        repository=repository, providers=registry, worker_id="lease-safe-worker",
+        batch_size=3, lease_seconds=60, send_timeout_seconds=30,
+        channel_policies={"internal.test": {
+            "max_concurrency": 3, "min_interval_seconds": 40,
+        }},
+    )
+
+    processed = await worker.run_once()
+
+    assert processed == 1
+    assert repository.claim_calls[0]["limit"] == 1
