@@ -1287,7 +1287,8 @@ from schema mutation:
   Octop home). Records contain versions, dialect, timestamps, duration and
   exception type only; database URLs, credentials and exception messages are
   excluded. On POSIX the log is opened without following symlinks, verified as
-  a regular file and restricted to owner-only permissions. A process crash leaves a `started` record for diagnosis.
+  a regular file and restricted to owner-only permissions. A process crash
+  leaves a `started` record for diagnosis.
 - The command closes its database pool and returns a non-zero exit on failure.
   It does not create a backup automatically; operators must take and verify a
   database backup before applying production upgrades.
@@ -1320,7 +1321,8 @@ SQL transaction. POSIX uses `flock`; Windows uses the CRT byte-range lock.
 The lock is automatically released by the operating system when the process
 exits or its file handle closes. The lock file is retained as a stable lock
 target and is not a migration artifact; on POSIX it is opened without following
-symlinks, verified to be a regular file, and restricted to owner-only permissions. SQLite and PostgreSQL use the same bounded
+symlinks, verified to be a regular file, and restricted to owner-only
+permissions. SQLite and PostgreSQL use the same bounded
 `OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS` setting. This coordinates
 OCTOP migration processes that use the same database file; it does not
 coordinate external tools that ignore the lock file.
