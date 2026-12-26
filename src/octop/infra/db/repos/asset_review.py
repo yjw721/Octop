@@ -2739,6 +2739,177 @@ class AssetReviewRepo:
         return {"items": items, "total": int(total["total"] if total is not None else 0),
                 "limit": limit, "offset": offset}
 
+    def reconcile_billing_import(
+        self, *, project_id: str, import_id: str, actor_user_id: int,
+    ) -> dict[str, Any]:
+        """Match staged billing rows only on an exact provider request identifier."""
+        from decimal import Decimal, InvalidOperation
+
+        ts = now_ts()
+        counts = {"matched": 0, "ambiguous": 0, "unmatched": 0, "mismatch": 0}
+        with self._db.transaction() as conn:
+            import_sql = "SELECT * FROM asset_review_billing_imports WHERE project_id = ? AND import_id = ?"
+            if self._db.dialect == "postgresql":
+                import_sql += " FOR UPDATE"
+            import_row = conn.execute(import_sql, (project_id, import_id)).fetchone()
+            if import_row is None:
+                raise LookupError("billing import not found")
+            mapping_row = conn.execute(
+                "SELECT mapping_json FROM asset_review_billing_mapping_profiles WHERE project_id = ? AND mapping_id = ?",
+                (project_id, str(import_row["mapping_id"])),
+            ).fetchone()
+            if mapping_row is None:
+                raise LookupError("billing mapping profile not found")
+            mapping = json.loads(mapping_row["mapping_json"] or "{}")
+            provider_name = str(mapping.get("model_provider_name") or "").strip()
+            pending = conn.execute(
+                "SELECT * FROM asset_review_billing_import_lines WHERE project_id = ? "
+                "AND import_id = ? AND match_status = 'pending' ORDER BY record_index",
+                (project_id, import_id),
+            ).fetchall()
+            for line in pending:
+                line_id = str(line["line_id"])
+                request_id = str(line["provider_request_id"] or "").strip()
+                status, invocation_id = "unmatched", None
+                details: dict[str, Any] = {
+                    "strategy": "exact_provider_request_id",
+                    "provider_key": str(import_row["provider_key"]),
+                    "model_provider_name": provider_name,
+                }
+                if not provider_name:
+                    details["reason"] = "model_provider_association_missing"
+                elif not request_id:
+                    details["reason"] = "provider_request_id_missing"
+                else:
+                    candidates = conn.execute(
+                        "SELECT * FROM asset_review_model_invocations "
+                        "WHERE project_id = ? AND provider_request_id = ? ORDER BY created_at, invocation_id",
+                        (project_id, request_id),
+                    ).fetchall()
+                    details["candidate_count"] = len(candidates)
+                    if len(candidates) > 1:
+                        status = "ambiguous"
+                        details["reason"] = "provider_request_id_not_unique"
+                        details["candidate_invocation_ids"] = [str(x["invocation_id"]) for x in candidates[:50]]
+                    elif not candidates:
+                        details["reason"] = "no_invocation_with_provider_request_id"
+                    else:
+                        candidate = candidates[0]
+                        invocation_id = str(candidate["invocation_id"])
+                        mismatches: list[str] = []
+                        if not str(candidate["model_ref"] or "").casefold().startswith(provider_name.casefold() + "/"):
+                            mismatches.append("model_provider_name")
+                        if str(candidate["model_ref"] or "") != str(line["model_ref"] or ""):
+                            mismatches.append("model_ref")
+                        if str(candidate["operation"] or "") != str(line["operation"] or ""):
+                            mismatches.append("operation")
+                        for token_name in ("input_tokens", "output_tokens"):
+                            left, right = line[token_name], candidate[token_name]
+                            if left is not None and right is not None and int(left) != int(right):
+                                mismatches.append(token_name)
+                        duplicate_link = conn.execute(
+                            "SELECT line_id FROM asset_review_billing_import_lines "
+                            "WHERE project_id = ? AND matched_invocation_id = ? "
+                            "AND line_id <> ? AND match_status IN ('matched', 'mismatch') LIMIT 1",
+                            (project_id, invocation_id, line_id),
+                        ).fetchone()
+                        if duplicate_link is not None:
+                            mismatches.append("invocation_already_linked")
+                        details["metadata_mismatches"] = mismatches
+                        if mismatches:
+                            status = "mismatch"
+                            details["reason"] = "invocation_metadata_mismatch"
+                        else:
+                            status = "matched"
+                            details["reason"] = "unique_exact_request_id_match"
+                            pricing_status = str(candidate["pricing_status"] or "")
+                            pricing_currency = str(candidate["pricing_currency"] or "").upper()
+                            billing_currency = str(line["currency"] or "").upper()
+                            estimated_cost = candidate["total_cost"]
+                            if pricing_status == "estimated" and estimated_cost is not None:
+                                if pricing_currency != billing_currency:
+                                    details["cost_comparison"] = {
+                                        "status": "currency_mismatch",
+                                        "billing_currency": billing_currency,
+                                        "estimated_currency": pricing_currency,
+                                    }
+                                else:
+                                    try:
+                                        variance = Decimal(str(line["amount"])) - Decimal(str(estimated_cost))
+                                        details["cost_comparison"] = {
+                                            "status": "compared", "currency": billing_currency,
+                                            "billing_amount": str(line["amount"]),
+                                            "estimated_amount": str(estimated_cost),
+                                            "variance": format(variance, "f"),
+                                        }
+                                    except (InvalidOperation, ValueError):
+                                        details["cost_comparison"] = {"status": "unavailable", "reason": "invalid_decimal_amount"}
+                            else:
+                                details["cost_comparison"] = {
+                                    "status": "unavailable", "reason": "invocation_cost_not_estimated",
+                                    "pricing_status": pricing_status,
+                                }
+                updated = conn.execute(
+                    "UPDATE asset_review_billing_import_lines SET match_status = ?, "
+                    "matched_invocation_id = ?, discrepancy_json = ? WHERE project_id = ? "
+                    "AND import_id = ? AND line_id = ? AND match_status = 'pending'",
+                    (status, invocation_id, json.dumps(details, ensure_ascii=False, sort_keys=True),
+                     project_id, import_id, line_id),
+                )
+                if updated.rowcount != 1:
+                    continue
+                counts[status] += 1
+                conn.execute(
+                    "INSERT INTO asset_review_billing_reconciliation_events "
+                    "(event_id, project_id, import_id, line_id, event_type, from_status, to_status, "
+                    "invocation_id, details_json, actor_user_id, created_at) "
+                    "VALUES (?, ?, ?, ?, 'automatic_match_evaluated', 'pending', ?, ?, ?, ?, ?)",
+                    (new_ulid(), project_id, import_id, line_id, status, invocation_id,
+                     json.dumps(details, ensure_ascii=False, sort_keys=True), actor_user_id, ts),
+                )
+            remaining = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_import_lines "
+                "WHERE project_id = ? AND import_id = ? AND match_status = 'pending'",
+                (project_id, import_id),
+            ).fetchone()
+            if int(remaining["total"] or 0) == 0:
+                conn.execute(
+                    "UPDATE asset_review_billing_imports SET status = 'reconciled', updated_at = ? "
+                    "WHERE project_id = ? AND import_id = ? AND status = 'staged'",
+                    (ts, project_id, import_id),
+                )
+        return {"import": self.get_billing_import(project_id=project_id, import_id=import_id), "counts": counts}
+
+    def list_billing_reconciliation_events(
+        self, *, project_id: str, import_id: str, line_id: str | None = None,
+        limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid reconciliation event pagination")
+        where = ["project_id = ?", "import_id = ?"]
+        params: list[Any] = [project_id, import_id]
+        if line_id is not None:
+            where.append("line_id = ?")
+            params.append(line_id)
+        predicate = " AND ".join(where)
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_reconciliation_events WHERE " + predicate +
+                " ORDER BY created_at DESC, event_id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_reconciliation_events WHERE " + predicate,
+                tuple(params),
+            ).fetchone()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["details"] = json.loads(item.pop("details_json") or "{}")
+            items.append(item)
+        return {"items": items, "total": int(total["total"] if total is not None else 0),
+                "limit": limit, "offset": offset}
+
     def list_model_budget_revisions(
         self, *, project_id: str, budget_id: str, limit: int = 50, offset: int = 0
     ) -> list[dict[str, Any]]:
