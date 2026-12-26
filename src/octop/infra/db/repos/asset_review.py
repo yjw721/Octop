@@ -2219,6 +2219,80 @@ class AssetReviewRepo:
             rows = conn.execute(query, tuple(params)).fetchall()
         return [dict(row) for row in rows]
 
+    def list_model_invocation_details(
+        self, *, project_id: str, report_id: str | None = None,
+        workflow_run_id: str | None = None, node_execution_id: str | None = None,
+        status: str | None = None, pricing_status: str | None = None,
+        model_ref: str | None = None, created_after: int | None = None,
+        created_before: int | None = None, limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        """Return paginated invocation metadata without prompt or response content."""
+        if not project_id.strip():
+            raise ValueError("project_id is required")
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid model invocation pagination")
+        if status is not None and status not in {"succeeded", "failed", "timed_out"}:
+            raise ValueError("unsupported model invocation status")
+        if pricing_status is not None and pricing_status not in {
+            "estimated", "usage_incomplete", "pricing_unavailable", "not_estimated"
+        }:
+            raise ValueError("unsupported pricing status")
+        if created_after is not None and created_after < 0:
+            raise ValueError("created_after cannot be negative")
+        if created_before is not None and created_before < 0:
+            raise ValueError("created_before cannot be negative")
+        if created_after is not None and created_before is not None and created_after >= created_before:
+            raise ValueError("created_after must be earlier than created_before")
+        where = ["i.project_id = ?"]
+        params: list[Any] = [project_id]
+        for column, value in (
+            ("i.report_id", report_id),
+            ("i.workflow_run_id", workflow_run_id),
+            ("i.node_execution_id", node_execution_id),
+            ("i.status", status),
+            ("i.pricing_status", pricing_status),
+            ("i.model_ref", model_ref),
+        ):
+            if value is not None:
+                where.append(f"{column} = ?")
+                params.append(value)
+        if created_after is not None:
+            where.append("i.created_at >= ?")
+            params.append(int(created_after))
+        if created_before is not None:
+            where.append("i.created_at < ?")
+            params.append(int(created_before))
+        predicate = " AND ".join(where)
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT i.* FROM asset_review_model_invocations i WHERE "
+                + predicate
+                + " ORDER BY i.created_at DESC, i.invocation_id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_model_invocations i WHERE "
+                + predicate,
+                tuple(params),
+            ).fetchone()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            raw_snapshot = item.pop("pricing_snapshot_json", "{}")
+            item["pricing_snapshot"] = (
+                json.loads(raw_snapshot)
+                if isinstance(raw_snapshot, str)
+                else raw_snapshot or {}
+            )
+            # Explicitly whitelist telemetry fields; prompt/response bodies are never returned.
+            items.append(item)
+        return {
+            "items": items,
+            "total": int(total["total"] if total is not None else 0),
+            "limit": limit,
+            "offset": offset,
+        }
+
     def summarize_model_invocations(
         self,
         *,
