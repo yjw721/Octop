@@ -66,7 +66,6 @@ async def test_billing_import_api_enforces_project_scope_and_manager_writes(
     body = BillingImportWrite(
         mapping_id=mapping["mapping_id"],
         source_filename="billing.json",
-        source_sha256="a" * 64,
         records=[{
             "id": "record-1",
             "model": "local/model",
