@@ -2322,7 +2322,7 @@ class AssetReviewRepo:
                 raise ValueError(
                     "workflow node must declare a complete idempotent_write recovery policy"
                 )
-            conn.execute(
+            inserted = conn.execute(
                 "INSERT INTO asset_review_workflow_side_effects "
                 "(effect_id, run_id, node_execution_id, effect_key, effect_type, "
                 "provider_ref, provider_idempotency_key, request_sha256, status, "
@@ -2353,7 +2353,7 @@ class AssetReviewRepo:
                 raise ValueError(
                     "side-effect key was already used with a different request contract"
                 )
-            if result["status"] == "prepared" and result["created_at"] == ts:
+            if inserted.rowcount == 1:
                 conn.execute(
                     "INSERT INTO asset_review_workflow_side_effect_events "
                     "(event_id, effect_id, run_id, node_execution_id, event_type, "
