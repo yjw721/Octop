@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+
+from octop.infra.asset_review.model_pricing import (
+    ModelPricing,
+    ModelPricingRegistry,
+    estimate_model_cost,
+)
+
+
+def _pricing(**overrides):
+    values = {
+        "model_ref": "configured-provider/configured-model",
+        "pricing_version": "contract-2026-01",
+        "currency": "USD",
+        "input_per_million": "2.5",
+        "output_per_million": "10",
+        "cached_input_per_million": "0.5",
+        "effective_from": 100,
+        "effective_until": 200,
+    }
+    values.update(overrides)
+    return ModelPricing.from_mapping(values)
+
+
+def test_registry_resolves_versioned_model_pricing() -> None:
+    old = _pricing(effective_from=100, effective_until=200)
+    new = _pricing(pricing_version="contract-2026-02", input_per_million="3", effective_from=200, effective_until=None)
+    registry = ModelPricingRegistry([old, new])
+    assert registry.resolve(old.model_ref, at=199).pricing_version == "contract-2026-01"
+    assert registry.resolve(old.model_ref, at=200).pricing_version == "contract-2026-02"
+
+
+def test_registry_rejects_overlapping_periods_and_duplicate_versions() -> None:
+    registry = ModelPricingRegistry([_pricing()])
+    with pytest.raises(ValueError, match="must not overlap"):
+        registry.register(_pricing(pricing_version="overlap", effective_from=150, effective_until=250))
+    with pytest.raises(ValueError, match="already registered"):
+        registry.register(_pricing())
+
+
+def test_cost_estimate_separates_standard_cached_and_output_tokens() -> None:
+    pricing = _pricing()
+    estimate = estimate_model_cost(
+        pricing,
+        input_tokens=1_000_000,
+        output_tokens=500_000,
+        cached_input_tokens=200_000,
+    )
+    assert estimate.usage_complete is True
+    assert estimate.currency == "USD"
+    assert estimate.input_cost == Decimal("2.00000000")
+    assert estimate.cached_input_cost == Decimal("0.10000000")
+    assert estimate.output_cost == Decimal("5.00000000")
+    assert estimate.total_cost == Decimal("7.10000000")
+
+
+def test_cost_is_not_estimated_when_usage_is_incomplete() -> None:
+    estimate = estimate_model_cost(
+        _pricing(), input_tokens=None, output_tokens=100
+    )
+    assert estimate.usage_complete is False
+    assert estimate.total_cost is None
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"input_tokens": -1, "output_tokens": 1},
+        {"input_tokens": 1, "output_tokens": True},
+        {"input_tokens": None, "output_tokens": 1, "cached_input_tokens": 0},
+        {"input_tokens": 1, "output_tokens": 1, "cached_input_tokens": 2},
+    ],
+)
+def test_cost_estimate_rejects_invalid_token_counts(kwargs) -> None:
+    with pytest.raises(ValueError):
+        estimate_model_cost(_pricing(), **kwargs)
+
+
+def test_cached_tokens_require_explicit_price() -> None:
+    pricing = _pricing(cached_input_per_million=None)
+    with pytest.raises(ValueError, match="explicit cached-token price"):
+        estimate_model_cost(
+            pricing, input_tokens=100, output_tokens=10, cached_input_tokens=10
+        )
+
+
+def test_pricing_config_rejects_invalid_rates_and_currency() -> None:
+    with pytest.raises(ValueError, match="finite non-negative decimal"):
+        _pricing(input_per_million="NaN")
+    with pytest.raises(ValueError, match="currency"):
+        _pricing(currency="usd")
+
+
+def test_pricing_registry_requires_an_effective_version() -> None:
+    registry = ModelPricingRegistry([_pricing()])
+    with pytest.raises(LookupError, match="no unique effective"):
+        registry.resolve("unknown/model", at=150)
+    with pytest.raises(LookupError, match="no unique effective"):
+        registry.resolve("configured-provider/configured-model", at=99)
