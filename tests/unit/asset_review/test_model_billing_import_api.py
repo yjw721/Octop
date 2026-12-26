@@ -1071,6 +1071,10 @@ async def test_billing_sla_api_enforces_manager_configuration_and_extension_appr
     )
     assert generated["sla_assigned"] == 1
     task = repo.list_billing_review_tasks(project_id=project_id, import_id=staged["import_id"])["items"][0]
+    repo.update_billing_review_task(
+        project_id=project_id, task_id=task["task_id"], actor_user_id=owner_id,
+        assigned_to=assignee_id, update_assignee=True,
+    )
     overdue = await list_project_overdue_billing_review_tasks(
         project_id=project_id, as_of=int(task["due_at"]) + 1,
         server=server, user=_user(assignee_id),
