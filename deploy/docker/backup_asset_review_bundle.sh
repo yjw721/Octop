@@ -13,7 +13,7 @@ DOCUMENTS_SERVICE="${OCTOP_DOCUMENTS_SERVICE:-}"
 DOCUMENTS_TARGET="${OCTOP_DOCUMENTS_MOUNT_TARGET:-}"
 WRITER_SERVICES_CONFIG="${OCTOP_BACKUP_WRITER_SERVICES:-}"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-BATCH_ID="${OCTOP_BACKUP_BATCH_ID:-asset-review-$TIMESTAMP-$(python3 -c 'import secrets; print(secrets.token_hex(6))')}"
+BATCH_ID=""
 
 for command_name in docker sha256sum python3 tar; do
     command -v "$command_name" >/dev/null 2>&1 || {
@@ -22,6 +22,7 @@ for command_name in docker sha256sum python3 tar; do
     }
 done
 [ -f "$ENV_FILE" ] || { echo "Compose env file not found: $ENV_FILE" >&2; exit 1; }
+BATCH_ID="${OCTOP_BACKUP_BATCH_ID:-asset-review-$TIMESTAMP-$(python3 -c 'import secrets; print(secrets.token_hex(6))')}"
 
 # Read only the operator-owned, non-secret backup settings from the Compose
 # env file. Never source the file as shell code.
