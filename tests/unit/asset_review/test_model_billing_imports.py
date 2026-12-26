@@ -441,3 +441,63 @@ def test_human_billing_review_rejects_line_without_invocation_link(tmp_path: Pat
     assert reviewed["match_status"] == "ignored"
     assert reviewed["matched_invocation_id"] is None
     pool.close()
+
+
+def test_billing_mapping_lifecycle_is_append_only_and_idempotent(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    field_map = {
+        "external_record_key": "id",
+        "model_ref": "model",
+        "operation": "operation",
+        "occurred_at": "timestamp",
+        "currency": "currency",
+        "amount": "amount",
+    }
+    created = repo.save_billing_mapping_profile(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        provider_key="provider.lifecycle",
+        mapping_version="v1",
+        field_map=field_map,
+    )
+    mapping_id = created["mapping_id"]
+    repo.save_billing_mapping_profile(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        provider_key="provider.lifecycle",
+        mapping_version="v1",
+        field_map=field_map,
+        enabled=False,
+    )
+    repo.save_billing_mapping_profile(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        provider_key="provider.lifecycle",
+        mapping_version="v1",
+        field_map=field_map,
+        enabled=False,
+    )
+    repo.save_billing_mapping_profile(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        provider_key="provider.lifecycle",
+        mapping_version="v1",
+        field_map=field_map,
+        enabled=True,
+    )
+
+    history = repo.list_billing_mapping_profile_events(
+        project_id=project_id, mapping_id=mapping_id, limit=10
+    )
+    assert history["total"] == 3
+    assert [item["event_type"] for item in reversed(history["items"])] == [
+        "created", "disabled", "enabled"
+    ]
+    assert [item["to_enabled"] for item in reversed(history["items"])] == [
+        True, False, True
+    ]
+    assert history["items"][1]["from_enabled"] is False
+    assert repo.get_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping_id
+    )["enabled"] is True
+    pool.close()
