@@ -118,6 +118,9 @@ export interface AssetReviewModelInvocation {
   invocation_id: string;
   project_id?: string | null;
   report_id?: string | null;
+  workflow_run_id?: string | null;
+  node_execution_id?: string | null;
+  actor_user_id?: number | null;
   model_ref: string;
   operation: string;
   prompt_version: string;
@@ -128,8 +131,17 @@ export interface AssetReviewModelInvocation {
   input_tokens?: number | null;
   output_tokens?: number | null;
   total_tokens?: number | null;
+  cached_input_tokens?: number | null;
+  pricing_version: string;
+  pricing_currency: string;
+  pricing_snapshot: Record<string, unknown>;
+  pricing_effective_at?: number | null;
+  input_cost?: string | null;
+  output_cost?: string | null;
+  cached_input_cost?: string | null;
+  total_cost?: string | null;
+  pricing_status: "estimated" | "usage_incomplete" | "pricing_unavailable" | "not_estimated";
   error_category: string;
-  actor_user_id?: number | null;
   created_at: number;
   finished_at: number;
 }
@@ -608,10 +620,41 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/model-invocation-cost-summary${query ? `?${query}` : ""}`,
     );
   },
-  listModelInvocations: (projectId: string, reportId?: string) =>
-    request<{ items: AssetReviewModelInvocation[] }>(
-      `/asset-review/projects/${encodeURIComponent(projectId)}/model-invocations${reportId ? `?report_id=${encodeURIComponent(reportId)}` : ""}`,
-    ),
+  listModelInvocations: (
+    projectId: string,
+    filters?: {
+      reportId?: string;
+      workflowRunId?: string;
+      nodeExecutionId?: string;
+      status?: AssetReviewModelInvocation["status"];
+      pricingStatus?: AssetReviewModelInvocation["pricing_status"];
+      modelRef?: string;
+      createdAfter?: number;
+      createdBefore?: number;
+      limit?: number;
+      offset?: number;
+    },
+  ) => {
+    const params = new URLSearchParams();
+    if (filters?.reportId) params.set("report_id", filters.reportId);
+    if (filters?.workflowRunId) params.set("workflow_run_id", filters.workflowRunId);
+    if (filters?.nodeExecutionId) params.set("node_execution_id", filters.nodeExecutionId);
+    if (filters?.status) params.set("status", filters.status);
+    if (filters?.pricingStatus) params.set("pricing_status", filters.pricingStatus);
+    if (filters?.modelRef) params.set("model_ref", filters.modelRef);
+    if (filters?.createdAfter !== undefined) params.set("created_after", String(filters.createdAfter));
+    if (filters?.createdBefore !== undefined) params.set("created_before", String(filters.createdBefore));
+    params.set("limit", String(filters?.limit ?? 50));
+    params.set("offset", String(filters?.offset ?? 0));
+    return request<{
+      items: AssetReviewModelInvocation[];
+      total: number;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-invocations?${params.toString()}`,
+    );
+  },
   listReports: (projectId: string) =>
     request<{ items: AssetReviewReport[] }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/reports`,
