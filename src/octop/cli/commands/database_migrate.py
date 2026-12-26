@@ -30,18 +30,30 @@ def _append_migration_log(log_dir: Path, record: dict[str, Any]) -> None:
     path = log_dir / "database-migrations.jsonl"
     payload = (json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
     flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY
+    directory_descriptor: int | None = None
     if os.name == "posix":
         nofollow_flag = getattr(os, "O_NOFOLLOW", None)
-        if nofollow_flag is None:
+        directory_flag = getattr(os, "O_DIRECTORY", None)
+        if nofollow_flag is None or directory_flag is None or os.open not in os.supports_dir_fd:
             raise OSError(
                 errno.ENOTSUP,
-                "Migration log cannot be opened safely without symlink protection.",
+                "Migration log cannot be opened safely without directory and symlink protection.",
                 str(path),
             )
+        directory_flags = directory_flag | nofollow_flag | getattr(os, "O_CLOEXEC", 0)
+        directory_descriptor = os.open(log_dir, directory_flags)
         flags |= nofollow_flag
     flags |= getattr(os, "O_CLOEXEC", 0)
     flags |= getattr(os, "O_NONBLOCK", 0)
-    descriptor = os.open(path, flags, 0o600)
+    try:
+        if directory_descriptor is None:
+            descriptor = os.open(path, flags, 0o600)
+        else:
+            descriptor = os.open(path.name, flags, 0o600, dir_fd=directory_descriptor)
+    finally:
+        if directory_descriptor is not None:
+            os.close(directory_descriptor)
+
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise OSError(errno.EINVAL, "Migration log must be a regular file", str(path))
