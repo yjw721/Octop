@@ -952,7 +952,10 @@ async def map_report_template_variable(
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
-    _report_template_or_404(repo, template_id, user)
+    template = _report_template_or_404(repo, template_id, user)
+    _require_project_roles(
+        repo, str(template["project_id"]), user, {"project_owner", "preparer"}
+    )
     if body.mapping_status == "ignored" and not body.comment.strip():
         raise HTTPException(
             status_code=422, detail="ignoring a template variable requires a reason"
