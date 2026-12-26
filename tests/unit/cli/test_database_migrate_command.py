@@ -180,3 +180,32 @@ def test_migration_log_rejects_symlink_targets_on_posix(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         _append_migration_log(tmp_path, {"event": "started"})
     assert target.read_text(encoding="utf-8") == "do not alter"
+
+def test_database_migrate_redacts_database_close_errors(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    class _CloseFailureDatabase(_FakeDatabase):
+        def close(self) -> None:
+            raise RuntimeError("password=super-secret")
+
+    db = _CloseFailureDatabase()
+    monkeypatch.setattr(
+        "octop.cli.commands.database_migrate._open_runtime_database",
+        lambda: (db, tmp_path),
+    )
+    monkeypatch.setattr(
+        "octop.infra.db.migrate.migration_status",
+        lambda _db: {
+            "dialect": "sqlite",
+            "current_version": 2,
+            "latest_version": 2,
+            "pending_versions": [],
+            "pending_count": 0,
+            "up_to_date": True,
+        },
+    )
+    result = CliRunner().invoke(database_migrate, [])
+    assert result.exit_code != 0
+    assert "could not close its connection (RuntimeError)" in result.output
+    assert "super-secret" not in result.output
+
