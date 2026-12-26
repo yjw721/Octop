@@ -496,3 +496,25 @@ amount is estimated because model prices, currency, cached-token treatment,
 discounts and provider billing adjustments are deployment-specific and are not
 yet represented by a versioned pricing configuration. Raw prompts and model
 responses are never included in the summary.
+
+
+## Versioned model pricing configuration and cost estimation
+
+The optional pricing module `octop.infra.asset_review.model_pricing` provides a
+provider-neutral `ModelPricingRegistry`. Deployments supply explicit entries
+for `provider/model`, pricing version, uppercase ISO-style currency code,
+input/output price per million tokens, optional cached-input price, and
+effective Unix-second interval. The code contains no vendor/model price defaults.
+Overlapping effective intervals and duplicate versions for the same model
+reference are rejected.
+
+`estimate_model_cost` uses decimal arithmetic and returns the applied pricing
+version and currency. It estimates only when both input and output token counts
+are known. Missing usage produces a non-estimated result rather than a zero-cost
+claim. Cached input tokens require a configured cached-token rate and must not
+exceed total input tokens. The estimator does not account for provider-specific
+discounts, taxes, currency conversion, batch pricing, image/audio units, or
+billing adjustments; these require explicit future pricing dimensions and
+provider billing reconciliation before the result can be treated as an invoice.
+This increment is a configuration/estimation foundation and is not yet wired
+into the model invocation write path or dashboard.
