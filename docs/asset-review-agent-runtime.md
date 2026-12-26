@@ -16,7 +16,7 @@ SQLite and PostgreSQL schemas are maintained separately. The schema version adva
 
 1. `create_workflow_run` validates the DAG before writing any rows and creates the run and all pending nodes in one transaction.
 2. An optional `idempotency_key` is scoped to the creator. Reuse with the same workflow/input/scope returns the original run; reuse with a different payload is rejected.
-3. `claim_workflow_node` atomically leases one ready node. A node is ready only after every declared dependency succeeded. PostgreSQL uses row locking with `SKIP LOCKED`; SQLite relies on its transaction serialization.
+3. `claim_workflow_node` atomically leases one ready node. A node is ready only after every declared dependency succeeded. PostgreSQL locks both the workflow run and selected node with `FOR UPDATE ... SKIP LOCKED`; locking the run row serializes competing claims so the configured per-run `max_concurrency` cannot be exceeded. SQLite relies on transaction serialization and a conditional row update. The cap is read from the persisted workflow configuration, not a business-specific constant.
 4. Claim increments the attempt counter and records worker ID, lease token, expiry and heartbeat time.
 5. Heartbeats and completion/failure require the current unexpired lease token. A stale worker cannot overwrite the result after another worker has reclaimed the node.
 6. An expired lease is reclaimable while attempts remain. Once attempts are exhausted, the node becomes failed; descendants become skipped. Independent branches remain eligible to run.
@@ -30,7 +30,7 @@ SQLite and PostgreSQL schemas are maintained separately. The schema version adva
 
 Handlers must be idempotent. A process can lose its lease after performing an external side effect but before persisting completion; the runtime prevents stale completion but cannot roll back arbitrary external effects. Side-effecting handlers should use the node execution ID or a domain-specific idempotency key with the downstream service.
 
-The project workspace now includes an Agent task center for run status, node progress, attempt counts, errors, event history and authorized cancellation. The worker is an execution primitive and is not yet a supervised long-running process. Deployment wiring, worker process lifecycle, graceful shutdown, metrics, dead-letter handling and backpressure remain separate rollout tasks.
+The project workspace now includes an Agent task center for run status, node progress, attempt counts, errors, event history and authorized cancellation. `WorkflowWorker.run_forever` provides a polling loop with an `asyncio.Event` graceful-stop signal. Each process handles one node at a time; horizontal scale comes from multiple processes with distinct worker IDs, while the repository enforces each workflow's concurrency cap. The host service manager/container orchestrator must supervise and restart worker processes. Metrics, dead-letter handling and backpressure remain separate rollout tasks.
 
 ## APIs
 
@@ -48,7 +48,8 @@ Workflow input/output snapshots can contain confidential appraisal data. Apply p
 ## Test coverage added
 
 - SQLite migration creates the three runtime tables and upgrades/replays schema version 45.
-- Repository tests cover idempotency, node dependency gating, lease claim/heartbeat, retry, lease reclaim, stale worker rejection, cancellation and independent branch continuation.
+- Repository tests cover idempotency, node dependency gating, configured per-workflow concurrency, lease claim/heartbeat, retry, lease reclaim, stale worker rejection, cancellation and independent branch continuation.
+- Worker tests cover graceful stop of the polling service loop.
 - Worker tests cover dependency output handoff and configured timeout/retry.
 - API tests cover project membership visibility, creator/owner cancellation and cross-project 404 behavior.
 
