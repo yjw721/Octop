@@ -6675,6 +6675,71 @@ class AssetReviewRepo:
                         )
             return {"created": created, "skipped_unassigned": skipped, "evaluated_at": evaluated_at}
 
+    def record_billing_notification_worker_state(
+        self, *, worker_id: str, status: str, metrics: Mapping[str, Any],
+        host_name: str | None = None, process_id: int | None = None,
+        error_category: str | None = None, now: int | None = None,
+    ) -> dict[str, Any]:
+        """Persist a worker heartbeat and a bounded operational metrics snapshot."""
+        normalized_id = worker_id.strip()
+        recorded_at = now_ts() if now is None else int(now)
+        if not normalized_id or status not in {"running", "stopped", "failed"}:
+            raise ValueError("invalid notification worker identity or status")
+        if recorded_at < 0 or (process_id is not None and process_id <= 0):
+            raise ValueError("invalid notification worker timestamp or process id")
+        if error_category is not None and not error_category.strip():
+            raise ValueError("error_category must be non-empty when supplied")
+        metrics_json = json.dumps(dict(metrics), ensure_ascii=False, sort_keys=True, default=str)
+        stopped_at = recorded_at if status in {"stopped", "failed"} else None
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO asset_review_billing_notification_workers "
+                "(worker_id, status, host_name, process_id, started_at, heartbeat_at, "
+                "stopped_at, metrics_json, error_category, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(worker_id) DO UPDATE SET "
+                "started_at = CASE WHEN excluded.status = 'running' "
+                "AND asset_review_billing_notification_workers.status IN ('stopped', 'failed') "
+                "THEN excluded.heartbeat_at ELSE asset_review_billing_notification_workers.started_at END, "
+                "status = excluded.status, host_name = excluded.host_name, "
+                "process_id = excluded.process_id, heartbeat_at = excluded.heartbeat_at, "
+                "stopped_at = excluded.stopped_at, metrics_json = excluded.metrics_json, "
+                "error_category = excluded.error_category, updated_at = excluded.updated_at",
+                (normalized_id, status, host_name, process_id, recorded_at, recorded_at,
+                 stopped_at, metrics_json, error_category, recorded_at),
+            )
+            row = conn.execute(
+                "SELECT * FROM asset_review_billing_notification_workers WHERE worker_id = ?",
+                (normalized_id,),
+            ).fetchone()
+        result = dict(row)
+        result["metrics"] = json.loads(result.pop("metrics_json"))
+        return result
+
+    def list_billing_notification_workers(
+        self, *, stale_after_seconds: int, now: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """List worker snapshots and classify running workers with stale heartbeats."""
+        checked_at = now_ts() if now is None else int(now)
+        if stale_after_seconds < 1 or checked_at < 0:
+            raise ValueError("stale_after_seconds must be positive and now non-negative")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_notification_workers "
+                "ORDER BY heartbeat_at DESC, worker_id"
+            ).fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["metrics"] = json.loads(item.pop("metrics_json"))
+            item["health_status"] = (
+                "stale" if item["status"] == "running"
+                and checked_at - int(item["heartbeat_at"]) > stale_after_seconds
+                else item["status"]
+            )
+            result.append(item)
+        return result
+
     def claim_billing_notifications(
         self, *, worker_id: str, now: int | None = None,
         lease_seconds: int = 60, limit: int = 20,
