@@ -175,7 +175,17 @@ class BillingNotificationWorkerService:
             )
             items.extend(claimed)
         self._metrics["claimed"] += len(items)
-        await asyncio.gather(*(self._deliver_notification(item) for item in items))
+        delivery_tasks = [
+            asyncio.create_task(self._deliver_notification(item)) for item in items
+        ]
+        try:
+            await asyncio.gather(*delivery_tasks)
+        except BillingNotificationWorkerIdentityConflict:
+            for task in delivery_tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*delivery_tasks, return_exceptions=True)
+            raise
         return len(items)
 
 
@@ -219,6 +229,8 @@ class BillingNotificationWorkerService:
             raise
         except BillingNotificationLeaseLost:
             return
+        except BillingNotificationWorkerIdentityConflict:
+            raise
         except Exception as exc:
             structured = exc if isinstance(exc, BillingNotificationDeliveryError) else None
             category = (
