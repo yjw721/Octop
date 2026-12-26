@@ -786,3 +786,75 @@ Every evaluated line receives an append-only reconciliation event with the strat
 Human billing-line review
 
 Project owners and authorized project administrators can submit a manual decision for a reconciled billing line. A confirmation must identify one model invocation in the same project; the selected invocation cannot already be confirmed against another billing line. A rejection moves the line to ignored and clears its invocation link. Both decisions require a non-empty rationale and append a manual decision event containing the previous status, prior discrepancy evidence, selected invocation (when confirming), actor and timestamp. Pending lines must first pass through reconciliation. The review operation does not accept or post a billing batch to an accounting ledger.
+
+
+## SLA billing notification delivery worker
+
+The billing notification outbox has a separate lifecycle-managed worker. It is
+independent of the report-generation workflow worker and claims only channel
+keys registered in the process-local
+`BillingNotificationProviderRegistry`. A channel with no registered provider
+remains pending; it is never claimed and converted into a delivery failure.
+
+External delivery is disabled by default. The worker starts only when
+`OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED=1` is explicitly configured
+and at least one provider has been registered by application startup
+composition (for example, an approved extension startup hook). If the flag is
+enabled without a provider, startup fails fast rather than silently consuming
+outbox rows.
+
+### Runtime configuration
+
+| Environment variable | Default | Allowed range / purpose |
+|---|---:|---|
+| `OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED` | `0` | Explicit opt-in; web-only instances leave disabled |
+| `OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID` | Instance-derived | Stable operator-supplied worker identity is recommended |
+| `OCTOP_ASSET_REVIEW_NOTIFICATION_LEASE_SECONDS` | `60` | 5–3600 seconds |
+| `OCTOP_ASSET_REVIEW_NOTIFICATION_POLL_SECONDS` | `2.0` | 0.05–60 seconds |
+| `OCTOP_ASSET_REVIEW_NOTIFICATION_BATCH_SIZE` | `20` | 1–200 records |
+| `OCTOP_ASSET_REVIEW_NOTIFICATION_SEND_TIMEOUT_SECONDS` | `30.0` | 0.1–3600 seconds and strictly shorter than the lease |
+| `OCTOP_ASSET_REVIEW_NOTIFICATION_RETRY_BASE_SECONDS` | `60` | Exponential retry base |
+| `OCTOP_ASSET_REVIEW_NOTIFICATION_RETRY_MAX_SECONDS` | `3600` | Retry delay ceiling; must be no less than the base |
+| `OCTOP_ASSET_REVIEW_NOTIFICATION_MAX_ATTEMPTS` | `5` | 1–100 attempts before dead-letter state |
+
+All settings are environment-driven and validated at startup. No channel name,
+credential, recipient, template, reminder count or organization-specific rule
+is embedded in the worker.
+
+### Provider contract and registration
+
+A provider implements an asynchronous `send(notification)` method and is
+registered against an explicit channel key through
+`OctopServer.register_asset_review_notification_provider(channel_key, provider)`.
+Startup composition must register the provider before the notification worker
+is started. No email, SMS, enterprise-chat or other external provider ships
+enabled by default.
+
+The notification passed to a provider contains a stable `notification_id`
+and `dedupe_key`. Provider implementations must use one of these as their
+remote idempotency key where the destination supports it. Delivery is
+**at-least-once**, not exactly-once: if a remote system accepts a message but
+the process exits before the database records success, a later lease recovery
+may retry it.
+
+The worker filters claims to registered channel keys, uses database leases and
+PostgreSQL `SKIP LOCKED` claims for competing workers, and writes every claim,
+failure, retry, delivery and dead-letter transition to the append-only event
+history. Provider exceptions and timeouts are retried with bounded exponential
+backoff. The send timeout must remain shorter than the lease to reduce duplicate
+concurrent sends. A provider should still enforce idempotency because remote
+acceptance cannot be made atomic with the local database transaction.
+
+### Deployment topology and safety
+
+The worker is hosted by `OctopServer` and is stopped before shared database
+teardown. A deployment may run a dedicated background-enabled OCTOP instance
+or enable the worker on selected application replicas; web-only replicas should
+set the flag to `0`. Multiple enabled replicas can compete safely through
+database leases, but they must share the same database and register compatible
+provider implementations and credentials.
+
+The default remains disabled. Do not enable the flag until a real provider,
+secret management, consent/recipient policy, network egress policy and
+operational monitoring have been reviewed. Notification delivery is best-effort
+and must never block report writing, review decisions or report issuance.
