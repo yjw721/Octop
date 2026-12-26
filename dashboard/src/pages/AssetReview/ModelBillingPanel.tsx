@@ -225,6 +225,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       setReviewTaskEvidenceLoading(true);
       const evidence = await assetReviewApi.listBillingReviewTaskEvidence(projectId, task.task_id);
       setReviewTaskEvidence(evidence.items);
+      setReviewTaskEvidenceLoading(false);
       setReviewTaskDetail(detail);
       setReviewTaskDetailOpen(true);
     } catch (error) {
