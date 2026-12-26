@@ -1489,3 +1489,60 @@ def test_workflow_side_effect_provider_confirmation_resolves_unknown(
         "unknown",
         "succeeded",
     ]
+
+
+def test_model_invocation_summary_aggregates_status_usage_and_filters(db, owner_id) -> None:
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Invocation summary project",
+        project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    common = {
+        "project_id": project_id,
+        "report_id": None,
+        "actor_user_id": owner_id,
+        "model_ref": "local-provider/model-a",
+        "operation": "chapter_generation",
+    }
+    repo.record_model_invocation(
+        **common, status="succeeded", latency_ms=100,
+        input_tokens=10, output_tokens=20, total_tokens=30,
+        created_at=100, finished_at=101,
+    )
+    repo.record_model_invocation(
+        **{**common, "model_ref": "remote-provider/model-b"},
+        status="failed", latency_ms=300, created_at=200, finished_at=201,
+        error_category="provider_error",
+    )
+    repo.record_model_invocation(
+        **common, status="timed_out", latency_ms=500,
+        created_at=300, finished_at=301,
+        error_category="timeout_outcome_unknown",
+    )
+    summary = repo.summarize_model_invocations(project_id=project_id)
+    assert summary["invocation_count"] == 3
+    assert summary["succeeded_count"] == 1
+    assert summary["failed_count"] == 1
+    assert summary["timed_out_count"] == 1
+    assert summary["input_tokens"] == 10
+    assert summary["output_tokens"] == 20
+    assert summary["total_tokens"] == 30
+    assert summary["usage_reported_count"] == 1
+    assert summary["average_latency_ms"] == 300
+    assert len(summary["by_model"]) == 2
+    assert summary["by_operation"][0]["operation"] == "chapter_generation"
+    bounded = repo.summarize_model_invocations(
+        project_id=project_id, created_after=200, created_before=301
+    )
+    assert bounded["invocation_count"] == 2
+    assert bounded["total_tokens"] == 0
+
+
+def test_model_invocation_summary_rejects_invalid_time_window(db, owner_id) -> None:
+    repo = AssetReviewRepo(db)
+    with pytest.raises(ValueError, match="created_after must be earlier"):
+        repo.summarize_model_invocations(
+            project_id="project", created_after=100, created_before=100
+        )
