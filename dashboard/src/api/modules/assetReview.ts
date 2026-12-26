@@ -853,6 +853,24 @@ export const assetReviewApi = {
     request<{ batch: AssetReviewBillingImportBatch }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-import-batches/${encodeURIComponent(batchId)}`,
     ),
+  retryBillingImportBatchItem: (projectId: string, batchId: string, batchItemId: string) =>
+    request<{ batch: AssetReviewBillingImportBatch }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-import-batches/${encodeURIComponent(batchId)}/items/${encodeURIComponent(batchItemId)}/retry`,
+      { method: "POST" },
+    ),
+  recoverStaleBillingImportBatchItems: (
+    projectId: string,
+    options: { staleAfterSeconds?: number; batchId?: string } = {},
+  ) => {
+    const params = new URLSearchParams({
+      stale_after_seconds: String(options.staleAfterSeconds ?? 900),
+    });
+    if (options.batchId) params.set("batch_id", options.batchId);
+    return request<{ recovered_count: number; items: Array<{ batch_id: string; batch_item_id: string }> }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-import-batches/recover-stale?${params.toString()}`,
+      { method: "POST" },
+    );
+  },
   createBillingFileImport: (
     projectId: string,
     mappingId: string,
