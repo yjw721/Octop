@@ -57,6 +57,7 @@ def test_offline_environment_template_contains_no_real_credentials() -> None:
     assert "REPLACE_WITH_A_LONG_RANDOM_PASSWORD" in env_template
     assert "OCTOP_IMAGE_REF=" in env_template
     assert "OCTOP_POSTGRES_IMAGE_REF=" in env_template
+    assert "OCTOP_DATABASE_URL=" in env_template
     assert "approved secret" in env_template
     assert "OPENAI_API_KEY=" not in env_template
 
@@ -80,6 +81,7 @@ def test_offline_compose_overlays_resolve_when_compose_is_available(tmp_path: Pa
                 "OCTOP_PG_USER=octop",
                 "OCTOP_PG_PASSWORD=0123456789abcdef0123456789abcdef",
                 "OCTOP_PG_DB=octop",
+                "OCTOP_DATABASE_URL=",
                 "OCTOP_PORT=8088",
                 "OCTOP_DATA=../../data/octop",
             )
