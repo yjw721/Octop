@@ -174,6 +174,17 @@ class AssetReviewRepo:
             if current is None:
                 return None
             previous_role = str(current["role"])
+            if previous_role == "independent_reviewer" and role != "independent_reviewer":
+                pending_assignments = conn.execute(
+                    "SELECT COUNT(*) AS total FROM asset_review_reports "
+                    "WHERE project_id = ? AND reviewer_user_id = ? "
+                    "AND workflow_status IN ('submitted', 'in_review', 'rectification')",
+                    (project_id, user_id),
+                ).fetchone()
+                if int(pending_assignments["total"] or 0):
+                    raise ValueError(
+                        "independent reviewer has active report assignments; reassign or complete them first"
+                    )
             if previous_role != role:
                 conn.execute(
                     "UPDATE asset_review_project_members SET role = ? "
@@ -207,6 +218,17 @@ class AssetReviewRepo:
             ).fetchone()
             if current is None:
                 return False
+            if str(current["role"]) == "independent_reviewer":
+                pending_assignments = conn.execute(
+                    "SELECT COUNT(*) AS total FROM asset_review_reports "
+                    "WHERE project_id = ? AND reviewer_user_id = ? "
+                    "AND workflow_status IN ('submitted', 'in_review', 'rectification')",
+                    (project_id, user_id),
+                ).fetchone()
+                if int(pending_assignments["total"] or 0):
+                    raise ValueError(
+                        "independent reviewer has active report assignments; reassign or complete them first"
+                    )
             conn.execute(
                 "DELETE FROM asset_review_project_members WHERE project_id = ? AND user_id = ?",
                 (project_id, user_id),
