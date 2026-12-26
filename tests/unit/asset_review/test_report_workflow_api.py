@@ -14,11 +14,13 @@ from octop.api.routers.asset_review import (
     ReportIssueUpdate,
     ReportReview,
     ReportSubmit,
+    ReportReviewerReassignment,
     create_report_issue,
     finalize_project_report,
     get_project_report,
     list_assigned_report_review_inbox,
     review_report_submission,
+    reassign_report_independent_reviewer,
     submit_report_for_review,
     update_report_issue,
 )
@@ -137,7 +139,55 @@ async def test_report_workflow_api_enforces_reviewer_and_owner_boundaries(
             user=_user(owner_id),
         )
         assert submitted["report"]["workflow_status"] == "submitted"
-        inbox = await list_assigned_report_review_inbox(server=server, user=_user(reviewer_id))
+        replacement_reviewer_id = UserRepo(pool).create(
+            username="report-workflow-replacement-reviewer",
+            password_hash="hash",
+            role="user",
+        )
+        repo.add_project_member(
+            project_id=str(report["project_id"]),
+            user_id=replacement_reviewer_id,
+            role="independent_reviewer",
+            added_by=owner_id,
+        )
+        with pytest.raises(HTTPException) as outsider_handover:
+            await reassign_report_independent_reviewer(
+                report_id,
+                ReportReviewerReassignment(
+                    reviewer_user_id=replacement_reviewer_id, comment="转交测试"
+                ),
+                server=server,
+                user=_user(outsider_id),
+            )
+        assert outsider_handover.value.status_code == 404
+        handover = await reassign_report_independent_reviewer(
+            report_id,
+            ReportReviewerReassignment(
+                reviewer_user_id=replacement_reviewer_id,
+                comment="原审核人休假，转交其他独立审核人。",
+            ),
+            server=server,
+            user=_user(owner_id),
+        )
+        assert handover["report"]["reviewer_user_id"] == replacement_reviewer_id
+        assert any(event["event_type"] == "reviewer_reassigned" for event in handover["events"])
+        with pytest.raises(HTTPException) as same_reviewer:
+            await reassign_report_independent_reviewer(
+                report_id,
+                ReportReviewerReassignment(
+                    reviewer_user_id=replacement_reviewer_id, comment="重复转交"
+                ),
+                server=server,
+                user=_user(owner_id),
+            )
+        assert same_reviewer.value.status_code == 409
+        old_inbox = await list_assigned_report_review_inbox(
+            server=server, user=_user(reviewer_id)
+        )
+        assert old_inbox["items"] == []
+        inbox = await list_assigned_report_review_inbox(
+            server=server, user=_user(replacement_reviewer_id)
+        )
         assert [item["report_id"] for item in inbox["items"]] == [report_id]
 
         reviewer_view = await get_project_report(
@@ -164,11 +214,11 @@ async def test_report_workflow_api_enforces_reviewer_and_owner_boundaries(
             report_id,
             ReportReview(decision="approve", comment="独立审核通过"),
             server=server,
-            user=_user(reviewer_id),
+            user=_user(replacement_reviewer_id),
         )
         assert approved["report"]["workflow_status"] == "approved"
         empty_inbox = await list_assigned_report_review_inbox(
-            server=server, user=_user(reviewer_id)
+            server=server, user=_user(replacement_reviewer_id)
         )
         assert empty_inbox["items"] == []
 
