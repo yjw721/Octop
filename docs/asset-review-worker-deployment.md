@@ -348,3 +348,21 @@ Migration 048 将策略快照持久化到每个节点的 `recovery_policy_json`�
 当前章节生成 Agent 被保守标记为 `non_idempotent_write`：虽然章节草稿写入使用 node execution ID 做业务幂等保护，但模型供应商调用可能在业务写入前失败后再次发生，不能据此声称模型调用 exactly-once。
 
 这些字段目前是审计与风险评估元数据，不会自动证明外部系统具备幂等能力，也不代表审批通过后可以重放。当前所有策略均不启用自动重放；后续必须增加可验证的幂等执行契约、外部副作用核对及恢复执行专用授权，才可考虑开放人工触发的恢复执行。
+
+
+## 工作流外部副作用账本（migration 049）
+
+Migration 049 新增持久化副作用账本与事件表：
+
+- `asset_review_workflow_side_effects`：记录 run/node、业务 effect key、effect type、provider 配置引用、provider idempotency key、请求摘要、状态和外部结果引用。
+- `asset_review_workflow_side_effect_events`：追加记录 prepared、submitted、succeeded、failed、unknown 生命周期事件。
+- 数据库唯一约束同时保证同一节点的 effect key 不重复、同一 provider 配置下的 provider idempotency key 不被不同副作用复用。
+- `prepare_workflow_side_effect` 仅接受声明完整 `idempotent_write` 策略的节点；同一 effect key 的请求摘要或 provider 契约发生变化时拒绝复用。
+- `mark_workflow_side_effect_submitted` 使用状态 compare-and-set 消费一次性提交权；并发调用仅有一个调用方能取得 `dispatch_permitted=true`。
+- `finish_workflow_side_effect` 记录成功、明确失败或结果不确定。超时等无法判断 provider 是否已执行的情况必须记录为 `unknown`。
+- 已提交、已完成或 unknown 的副作用不会由账本自动重新提交；必须先通过 provider 查询接口或人工核对外部结果。
+- 账本仅保存请求/响应 SHA-256 摘要、外部引用和错误分类，不保存原始请求、响应、提示词或业务敏感内容。
+
+**调用方约束：** 必须先调用 prepare，再通过 submitted 的原子状态转换取得一次性 dispatch 权限，然后才允许向 provider 发请求；provider 调用必须传递同一稳定 idempotency key。若进程在 submitted 后崩溃，账本状态不能证明请求是否到达 provider，应进入人工/对账流程，不可自动重发。
+
+本轮仅完成通用账本和 Repository 状态机，尚未把所有模型网关、文件存储或外部业务 API 适配器接入该账本，也未实现自动副作用对账。不得据此宣称端到端 exactly-once。
