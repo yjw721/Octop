@@ -8,9 +8,10 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Awaitable, Callable
 
-from octop.infra.asset_review.workflow_orchestrator import NodeHandler
+
+NodeHandler = Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
 
 
 _AGENT_TYPE_PATTERN = re.compile(r"^[a-z][a-z0-9_.-]{1,127}$")
