@@ -1512,7 +1512,7 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
     )
     assert cancelled_events["items"][-1]["event_type"] == "cancelled"
     assert cancelled_events["items"][-1]["detail"]["reason"] == (
-        "task_state_or_deadline_changed_before_delivery"
+        "task_state_or_deadline_changed_during_delivery"
     )
     summary = repo.summarize_billing_notification_delivery(
         project_id=project_id, channel_key="test.inbox", task_type="custom_review",
