@@ -50,6 +50,9 @@ export default function BillingSlaNotificationPanel({ projectId }: { projectId: 
   const [events, setEvents] = useState<AssetReviewBillingNotificationEvent[]>([]);
   const [eventsOpen, setEventsOpen] = useState(false);
   const [eventsLoading, setEventsLoading] = useState(false);
+  const [replayNotification, setReplayNotification] = useState<AssetReviewBillingNotification | null>(null);
+  const [replayRationale, setReplayRationale] = useState("");
+  const [replaying, setReplaying] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -174,6 +177,27 @@ export default function BillingSlaNotificationPanel({ projectId }: { projectId: 
       message.error(error instanceof Error ? error.message : "SLA 通知扫描失败");
     } finally {
       setEvaluating(false);
+    }
+  };
+
+  const replayDeadNotification = async () => {
+    if (!replayNotification || !replayRationale.trim()) {
+      message.warning("请填写死信恢复理由");
+      return;
+    }
+    setReplaying(true);
+    try {
+      await assetReviewApi.replayDeadBillingNotification(
+        projectId, replayNotification.notification_id, replayRationale.trim(),
+      );
+      message.success("死信通知已重新加入待发送队列");
+      setReplayNotification(null);
+      setReplayRationale("");
+      await load();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "死信通知恢复失败");
+    } finally {
+      setReplaying(false);
     }
   };
 
@@ -423,17 +447,54 @@ export default function BillingSlaNotificationPanel({ projectId }: { projectId: 
           },
           { title: "最近错误", dataIndex: "last_error", key: "last_error", ellipsis: true },
           {
-            title: "历史",
-            key: "events",
+            title: "操作",
+            key: "actions",
             render: (_, row) => (
-              <Button size="small" onClick={() => void openEvents(row.notification_id)}>
-                查看事件
-              </Button>
+              <Space>
+                {row.status === "dead" && (
+                  <Button size="small" onClick={() => {
+                    setReplayNotification(row);
+                    setReplayRationale("");
+                  }}>
+                    人工重放
+                  </Button>
+                )}
+                <Button size="small" onClick={() => void openEvents(row.notification_id)}>
+                  查看事件
+                </Button>
+              </Space>
             ),
           },
         ]}
         locale={{ emptyText: "暂无待发送通知" }}
       />
+      <Modal
+        title={`人工恢复死信通知 · ${replayNotification?.notification_id ?? ""}`}
+        open={replayNotification !== null}
+        confirmLoading={replaying}
+        okText="确认重新入队"
+        cancelText="取消"
+        onOk={() => void replayDeadNotification()}
+        onCancel={() => {
+          setReplayNotification(null);
+          setReplayRationale("");
+        }}
+      >
+        <Alert
+          type="warning"
+          showIcon
+          message="重新入队会重置本轮自动重试计数，但不会删除历史尝试事件。请先确认渠道配置和失败原因已处理。"
+          style={{ marginBottom: 12 }}
+        />
+        <Input.TextArea
+          value={replayRationale}
+          onChange={(event) => setReplayRationale(event.target.value)}
+          rows={4}
+          maxLength={4000}
+          showCount
+          placeholder="填写人工恢复原因及已完成的处理措施"
+        />
+      </Modal>
       <Modal
         title={`通知执行历史 · ${selectedNotification ?? ""}`}
         open={eventsOpen}
