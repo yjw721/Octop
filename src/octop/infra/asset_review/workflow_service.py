@@ -29,6 +29,7 @@ class WorkflowWorkerService:
     ) -> None:
         if not worker_id.strip():
             raise ValueError("worker_id is required")
+        self._handlers = handlers
         self._worker = WorkflowWorker(
             repository=repository,
             handlers=handlers,
@@ -52,6 +53,10 @@ class WorkflowWorkerService:
         """Start polling once; repeated calls while running are harmless."""
         if self.running:
             return
+        if not self._handlers:
+            raise RuntimeError(
+                "workflow worker cannot start without at least one registered agent handler"
+            )
         if self._task is not None and not self._task.done():
             return
         self._stop_event = asyncio.Event()
