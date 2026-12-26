@@ -1239,6 +1239,28 @@ async def cancel_workflow_run(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/model-invocations")
+async def list_project_model_invocations(
+    project_id: str,
+    report_id: str | None = None,
+    limit: int = 100,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """List privacy-preserving model usage metadata for project members."""
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if report_id:
+        report = repo.get_report(report_id)
+        if report is None or str(report.get("project_id")) != project_id:
+            raise HTTPException(status_code=404, detail="report not found")
+    return {
+        "items": repo.list_model_invocations(
+            project_id=project_id, report_id=report_id, limit=limit
+        )
+    }
+
+
 @router.get("/projects/{project_id}/reports")
 async def list_project_reports(
     project_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)
