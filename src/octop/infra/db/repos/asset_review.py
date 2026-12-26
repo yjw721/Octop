@@ -2287,8 +2287,9 @@ class AssetReviewRepo:
 
     def list_workflow_runs(
         self, *, project_id: str | None = None, created_by: int | None = None,
-        status: str | None = None, limit: int = 50,
+        status: str | None = None, limit: int = 50, offset: int = 0,
     ) -> list[dict[str, Any]]:
+        """List workflow runs in stable newest-first pages."""
         clauses: list[str] = []
         params: list[Any] = []
         if project_id is not None:
@@ -2301,11 +2302,13 @@ class AssetReviewRepo:
             clauses.append("status = ?")
             params.append(status)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        bounded_limit = max(1, min(int(limit), 200))
+        bounded_offset = max(0, int(offset))
         with self._db.connect() as conn:
             rows = conn.execute(
                 "SELECT run_id FROM asset_review_workflow_runs" + where
-                + " ORDER BY created_at DESC LIMIT ?",
-                (*params, max(1, min(int(limit), 200))),
+                + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+                (*params, bounded_limit, bounded_offset),
             ).fetchall()
         return [
             item for row in rows
