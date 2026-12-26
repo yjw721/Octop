@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import math
 from dataclasses import dataclass
 from typing import Any, Sequence
@@ -30,6 +31,47 @@ class ModelInvocationRequest:
 class ModelInvocationResult:
     response: Any
     latency_ms: int
+    response_content: str
+    response_sha256: str
+    input_tokens: int | None
+    output_tokens: int | None
+    total_tokens: int | None
+
+
+def _non_negative_int(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if parsed >= 0 else None
+
+
+def _usage_value(
+    usage: dict[str, Any], token_usage: dict[str, Any], primary: str, fallback: str
+) -> int | None:
+    value = usage.get(primary)
+    if value is None:
+        value = token_usage.get(fallback)
+    return _non_negative_int(value)
+
+
+def _response_usage(response: Any) -> tuple[int | None, int | None, int | None]:
+    usage = getattr(response, "usage_metadata", None)
+    if not isinstance(usage, dict):
+        usage = {}
+    metadata = getattr(response, "response_metadata", None)
+    if not isinstance(metadata, dict):
+        metadata = {}
+    token_usage = metadata.get("token_usage")
+    if not isinstance(token_usage, dict):
+        token_usage = {}
+    return (
+        _usage_value(usage, token_usage, "input_tokens", "prompt_tokens"),
+        _usage_value(usage, token_usage, "output_tokens", "completion_tokens"),
+        _usage_value(usage, token_usage, "total_tokens", "total_tokens"),
+    )
 
 
 class ModelInvocationService:
@@ -42,4 +84,14 @@ class ModelInvocationService:
             timeout=request.timeout_seconds,
         )
         elapsed_ms = max(0, int((asyncio.get_running_loop().time() - started) * 1000))
-        return ModelInvocationResult(response=response, latency_ms=elapsed_ms)
+        response_content = str(getattr(response, "content", "") or "")
+        input_tokens, output_tokens, total_tokens = _response_usage(response)
+        return ModelInvocationResult(
+            response=response,
+            latency_ms=elapsed_ms,
+            response_content=response_content,
+            response_sha256=hashlib.sha256(response_content.encode("utf-8")).hexdigest(),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=total_tokens,
+        )
