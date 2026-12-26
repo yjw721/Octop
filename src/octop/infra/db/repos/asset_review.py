@@ -6559,9 +6559,16 @@ class AssetReviewRepo:
         evaluated_at = now_ts() if as_of is None else int(as_of)
         if evaluated_at < 0 or not 1 <= limit <= 5000:
             raise ValueError("invalid notification evaluation time or limit")
-        where = ["r.enabled = ?", "t.due_at IS NOT NULL",
-                 "t.status IN ('open', 'assigned', 'in_progress')"]
-        params: list[Any] = [True if self._db.dialect == "postgresql" else 1]
+        where = [
+            "r.enabled = ?", "t.due_at IS NOT NULL",
+            "t.status IN ('open', 'assigned', 'in_progress')",
+            "((r.trigger_type = 'before_due' AND t.due_at - r.threshold_seconds <= ? AND t.due_at > ?) "
+            "OR (r.trigger_type = 'after_due' AND t.due_at + r.threshold_seconds <= ?))",
+        ]
+        params: list[Any] = [
+            True if self._db.dialect == "postgresql" else 1,
+            evaluated_at, evaluated_at, evaluated_at,
+        ]
         if project_id is not None:
             where.append("t.project_id = ?")
             params.append(project_id)
@@ -6583,13 +6590,6 @@ class AssetReviewRepo:
             for rule in candidates:
                 due_at = int(rule["due_at"])
                 threshold = int(rule["threshold_seconds"])
-                eligible = (
-                    due_at - threshold <= evaluated_at < due_at
-                    if rule["trigger_type"] == "before_due"
-                    else evaluated_at >= due_at + threshold
-                )
-                if not eligible:
-                    continue
                 if rule["recipient_strategy"] == "assignee":
                     recipients = [int(rule["assigned_to"])] if rule["assigned_to"] is not None else []
                 elif rule["recipient_strategy"] == "project_owner":
@@ -6684,12 +6684,13 @@ class AssetReviewRepo:
                 )
                 if not updated.rowcount:
                     continue
+                claim_event = "retried" if int(row["attempt_count"]) > 0 else "claimed"
                 conn.execute(
                     "INSERT INTO asset_review_billing_notification_events "
                     "(event_id, project_id, notification_id, event_type, attempt_number, "
-                    "worker_id, detail_json, created_at) VALUES (?, ?, ?, 'claimed', ?, ?, '{}', ?)",
+                    "worker_id, detail_json, created_at) VALUES (?, ?, ?, ?, ?, ?, '{}', ?)",
                     (new_ulid(), row["project_id"], row["notification_id"],
-                     attempt, worker_id, claimed_at),
+                     claim_event, attempt, worker_id, claimed_at),
                 )
                 item = dict(row)
                 item.update({"status": "processing", "attempt_count": attempt,
@@ -6721,7 +6722,11 @@ class AssetReviewRepo:
             row = conn.execute(query, (notification_id,)).fetchone()
             if row is None:
                 raise LookupError("billing notification not found")
-            if row["status"] != "processing" or row["lease_owner"] != worker_id:
+            if (
+                row["status"] != "processing"
+                or row["lease_owner"] != worker_id
+                or int(row["lease_expires_at"] or 0) <= completed_at
+            ):
                 raise ValueError("notification lease is not owned by this worker")
             if succeeded:
                 status = "sent"
