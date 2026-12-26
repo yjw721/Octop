@@ -3,6 +3,7 @@ import { request, requestBlob } from "../request";
 export interface AssetReviewProject {
   project_id: string;
   owner_user_id: number;
+  member_role?: AssetReviewProjectRole | "admin" | null;
   name: string;
   project_type: string;
   valuation_subject: string;
