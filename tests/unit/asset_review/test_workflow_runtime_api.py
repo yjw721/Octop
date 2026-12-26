@@ -104,6 +104,7 @@ async def test_workflow_run_api_enforces_project_membership_and_creator_cancel(
         assert summary["node_count"] == 1
         assert summary["pending_nodes"] == 1
         assert summary["succeeded_nodes"] == 0
+        assert summary["latest_event_at"] is not None
         assert "input" not in summary
         assert "config" not in summary
         assert "nodes" not in summary
