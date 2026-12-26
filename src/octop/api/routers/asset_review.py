@@ -2556,8 +2556,15 @@ async def upload_project_billing_review_task_evidence(
     if task is None:
         raise HTTPException(status_code=404, detail="billing review task not found")
     role = repo.get_project_member_role(project_id, user.id)
-    if not user.is_admin and role != "project_owner" and task.get("assigned_to") != user.id:
-        raise HTTPException(status_code=403, detail="only the task assignee or project owner can upload evidence")
+    if (
+        not user.is_admin
+        and role != "project_owner"
+        and task.get("assigned_to") != user.id
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="only the task assignee or project owner can upload evidence",
+        )
     config = getattr(server.services, "config", None)
     configured_max = getattr(config, "max_upload_bytes", None)
     max_bytes = (
@@ -2573,7 +2580,10 @@ async def upload_project_billing_review_task_evidence(
         raise HTTPException(status_code=422, detail="invalid evidence filename")
     description = unquote(description_header).strip()
     if len(description) > 2000:
-        raise HTTPException(status_code=422, detail="evidence description cannot exceed 2000 characters")
+        raise HTTPException(
+            status_code=422,
+            detail="evidence description cannot exceed 2000 characters",
+        )
     evidence_id = allocate_document_id()
     storage_key = write_source(evidence_id, content)
     digest = hashlib.sha256(content).hexdigest()
@@ -2638,7 +2648,10 @@ async def download_project_billing_review_task_evidence(
     with path.open("rb") as source:
         actual_hash = hashlib.file_digest(source, "sha256").hexdigest()
     if actual_hash != evidence["sha256"]:
-        raise HTTPException(status_code=500, detail="billing review evidence integrity check failed")
+        raise HTTPException(
+            status_code=500,
+            detail="billing review evidence integrity check failed",
+        )
     return FileResponse(
         path,
         filename=evidence["filename"],
