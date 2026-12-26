@@ -117,7 +117,7 @@ def test_parser_skips_metadata_and_example_rows_and_keeps_source_status() -> Non
     assert result["summary"]["excluded_sheets"] == ["00_总览", "18_填写样例"]
     first = result["items"][0]
     assert first["row_number"] == 7
-    assert first["item_key"] == "标准字段编码（Field Code）=FIELD_A"
+    assert first["item_key"] == "字段编码=FIELD_A"
     assert first["source_status"] == "待机构确认"
     assert first["review_state"] == "pending"
     assert first["responsibility"][1] == "评估机构填写"
@@ -394,7 +394,7 @@ def test_profile_controls_minimum_header_columns_and_fallback_key_columns() -> N
 
     item = result["items"][0]
     assert item["canonical_field_code"] == "ASSET_001"
-    assert item["item_key"] == "Code=ASSET_001"
+    assert item["item_key"] == "字段编码=ASSET_001"
 
 
 def test_profile_rejects_ambiguous_sheet_role_aliases() -> None:
@@ -439,6 +439,7 @@ def test_explicit_role_map_does_not_inherit_legacy_sheet_aliases() -> None:
             "sheet_roles": {"dictionary": ["Institution Catalog"]},
             "required_sheet_roles": ["dictionary"],
             "metadata_sheet_tokens": [],
+            "minimum_header_columns": 2,
             "field_code_columns": ["Canonical Code"],
             "mapping_target_columns": ["Target Code"],
         },
