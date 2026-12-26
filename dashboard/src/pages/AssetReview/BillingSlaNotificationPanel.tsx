@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Col, Input, InputNumber, Modal, Row, Select, Space, Statistic, Table, Tag, Typography, message } from "antd";
 import { assetReviewApi } from "../../api/modules/assetReview";
 import type {
   AssetReviewBillingNotification,
   AssetReviewBillingNotificationEvent,
+  AssetReviewBillingNotificationDeliverySummary,
   AssetReviewBillingSlaNotificationRule,
 } from "../../api/modules/assetReview";
 
@@ -12,6 +13,8 @@ const { TextArea } = Input;
 export default function BillingSlaNotificationPanel({ projectId }: { projectId: string }) {
   const [rules, setRules] = useState<AssetReviewBillingSlaNotificationRule[]>([]);
   const [notifications, setNotifications] = useState<AssetReviewBillingNotification[]>([]);
+  const [deliverySummary, setDeliverySummary] =
+    useState<AssetReviewBillingNotificationDeliverySummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
@@ -35,12 +38,14 @@ export default function BillingSlaNotificationPanel({ projectId }: { projectId: 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [ruleResult, notificationResult] = await Promise.all([
+      const [ruleResult, notificationResult, summaryResult] = await Promise.all([
         assetReviewApi.listBillingSlaNotificationRules(projectId, { limit: 200 }),
         assetReviewApi.listBillingNotifications(projectId, { limit: 50 }),
+        assetReviewApi.getBillingNotificationDeliverySummary(projectId),
       ]);
       setRules(ruleResult.items);
       setNotifications(notificationResult.items);
+      setDeliverySummary(summaryResult);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "SLA 通知配置加载失败");
     } finally {
@@ -183,6 +188,75 @@ export default function BillingSlaNotificationPanel({ projectId }: { projectId: 
         style={{ marginBottom: 12 }}
         message="当前阶段只生成持久化待发送通知，不会自动发送邮件、短信或企业消息。真实渠道适配与后台定时调度尚未启用；通知失败不得影响报告及复核流程。"
       />
+      <Typography.Text strong>通知投递运营指标</Typography.Text>
+      <Row gutter={[12, 12]} style={{ margin: "8px 0 14px" }}>
+        <Col xs={12} sm={8} md={4}>
+          <Statistic title="累计通知" value={deliverySummary?.total_notifications ?? 0} />
+        </Col>
+        <Col xs={12} sm={8} md={4}>
+          <Statistic title="已送达" value={deliverySummary?.sent ?? 0} />
+        </Col>
+        <Col xs={12} sm={8} md={4}>
+          <Statistic title="待处理" value={(deliverySummary?.pending ?? 0) + (deliverySummary?.processing ?? 0)} />
+        </Col>
+        <Col xs={12} sm={8} md={4}>
+          <Statistic title="死信" value={deliverySummary?.dead ?? 0} />
+        </Col>
+        <Col xs={12} sm={8} md={4}>
+          <Statistic
+            title="终态送达成功率"
+            value={deliverySummary?.delivery_success_rate == null
+              ? "—"
+              : (deliverySummary.delivery_success_rate * 100).toFixed(1)}
+            suffix={deliverySummary?.delivery_success_rate == null ? undefined : "%"}
+          />
+        </Col>
+        <Col xs={12} sm={8} md={4}>
+          <Statistic
+            title="平均送达耗时"
+            value={deliverySummary?.average_delivery_seconds == null
+              ? "—"
+              : deliverySummary.average_delivery_seconds.toFixed(1)}
+            suffix={deliverySummary?.average_delivery_seconds == null ? undefined : "秒"}
+          />
+        </Col>
+      </Row>
+      <Row gutter={12}>
+        <Col xs={24} lg={12}>
+          <Typography.Text strong>按渠道统计</Typography.Text>
+          <Table
+            rowKey="channel_key"
+            size="small"
+            pagination={false}
+            dataSource={deliverySummary?.by_channel ?? []}
+            columns={[
+              { title: "渠道", dataIndex: "channel_key", key: "channel_key" },
+              { title: "总数", dataIndex: "total_notifications", key: "total_notifications" },
+              { title: "送达", dataIndex: "sent", key: "sent" },
+              { title: "失败", dataIndex: "failed", key: "failed" },
+              { title: "死信", dataIndex: "dead", key: "dead" },
+            ]}
+            locale={{ emptyText: "暂无渠道投递数据" }}
+          />
+        </Col>
+        <Col xs={24} lg={12}>
+          <Typography.Text strong>按任务类型统计</Typography.Text>
+          <Table
+            rowKey="task_type"
+            size="small"
+            pagination={false}
+            dataSource={deliverySummary?.by_task_type ?? []}
+            columns={[
+              { title: "任务类型", dataIndex: "task_type", key: "task_type" },
+              { title: "总数", dataIndex: "total_notifications", key: "total_notifications" },
+              { title: "送达", dataIndex: "sent", key: "sent" },
+              { title: "失败", dataIndex: "failed", key: "failed" },
+              { title: "死信", dataIndex: "dead", key: "dead" },
+            ]}
+            locale={{ emptyText: "暂无任务类型投递数据" }}
+          />
+        </Col>
+      </Row>
       <Typography.Text strong>{selectedRuleId ? "编辑通知规则" : "新增通知规则"}</Typography.Text>
       <Space wrap style={{ display: "flex", margin: "8px 0" }}>
         <Input
