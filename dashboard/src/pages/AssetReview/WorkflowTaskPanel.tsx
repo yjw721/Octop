@@ -258,7 +258,8 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
                       </Typography.Text>
                       <Typography.Text>
                         可供人工评估的待执行节点：
-                        {recoveryAnalyses[detail.run_id].candidate_pending_node_ids.join("、") || "无"}
+                        {recoveryAnalyses[detail.run_id].candidate_pending_node_ids.join("、")
+                          || "无"}
                       </Typography.Text>
                       <Typography.Text>
                         阻断节点：{recoveryAnalyses[detail.run_id].blocked_downstream_nodes
