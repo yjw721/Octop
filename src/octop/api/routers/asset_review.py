@@ -2613,6 +2613,27 @@ async def evaluate_project_billing_sla_notifications(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/billing-notification-delivery-summary")
+async def get_project_billing_notification_delivery_summary(
+    project_id: str,
+    channel_key: str | None = Query(default=None, min_length=1, max_length=128),
+    task_type: str | None = Query(default=None, min_length=1, max_length=128),
+    created_after: int | None = Query(default=None, ge=0),
+    created_before: int | None = Query(default=None, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    try:
+        return repo.summarize_billing_notification_delivery(
+            project_id=project_id, channel_key=channel_key, task_type=task_type,
+            created_after=created_after, created_before=created_before,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/billing-notifications")
 async def list_project_billing_notifications(
     project_id: str,
