@@ -280,6 +280,17 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
             user=_user(reviewer_id),
         )
         issue_id = created["issue"]["issue_id"]
+        preparer_id = UserRepo(pool).create(
+            username="report-workflow-preparer",
+            password_hash="hash",
+            role="user",
+        )
+        repo.add_project_member(
+            project_id=str(report["project_id"]),
+            user_id=preparer_id,
+            role="preparer",
+            added_by=owner_id,
+        )
 
         with pytest.raises(HTTPException) as reviewer_response_error:
             await update_report_issue(
@@ -302,14 +313,26 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
             )
         assert response_error.value.status_code == 409
 
+        with pytest.raises(HTTPException) as outsider_response_error:
+            await update_report_issue(
+                issue_id,
+                ReportIssueUpdate(
+                    decision="respond",
+                    response_text="无权限的答复。",
+                ),
+                server=server,
+                user=_user(outsider_id),
+            )
+        assert outsider_response_error.value.status_code == 409
+
         responded = await update_report_issue(
             issue_id,
             ReportIssueUpdate(
                 decision="respond",
-                response_text="已补充权属证明材料。",
+                response_text="项目编写人员已补充权属证明材料。",
             ),
             server=server,
-            user=_user(owner_id),
+            user=_user(preparer_id),
         )
         assert responded["issue"]["status"] == "responded"
 
