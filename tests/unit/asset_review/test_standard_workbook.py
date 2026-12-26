@@ -313,6 +313,7 @@ def test_parser_uses_institution_profile_for_sheet_roles_and_field_aliases() -> 
         "responsibility_header": "Owner",
         "field_code_columns": ["Canonical Code"],
         "mapping_target_columns": ["Target Code"],
+        "role_key_columns": {"field_mapping": ["Mapping Key"]},
         "status_column_priority": ["Professional State"],
         "key_column_tokens": ["code", "key"],
     }
