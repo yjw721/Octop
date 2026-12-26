@@ -2532,7 +2532,18 @@ class AssetReviewRepo:
     def fail_workflow_node(
         self, *, node_execution_id: str, lease_token: str,
         error: str, worker_id: str, retry_delay_seconds: int = 0,
+        error_category: str = "execution_error",
     ) -> dict[str, Any]:
+        allowed_error_categories = {
+            "execution_error",
+            "timeout",
+            "validation_error",
+            "handler_unavailable",
+            "provider_error",
+            "worker_error",
+        }
+        if error_category not in allowed_error_categories:
+            raise ValueError("unsupported workflow error category")
         ts = now_ts()
         with self._db.transaction() as conn:
             row = conn.execute(
@@ -2556,7 +2567,12 @@ class AssetReviewRepo:
             self._record_workflow_event(
                 conn, run_id=run_id, node_execution_id=node_execution_id,
                 event_type="node_retry_scheduled" if retry else "node_failed",
-                payload={"attempts": int(row["attempts"]), "error": error[:2000], "available_at": available_at},
+                payload={
+                    "attempts": int(row["attempts"]),
+                    "error": error[:2000],
+                    "error_category": error_category,
+                    "available_at": available_at,
+                },
                 actor=worker_id, created_at=ts,
             )
             self._refresh_workflow_run_status(conn, run_id, ts)
