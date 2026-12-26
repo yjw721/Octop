@@ -33,3 +33,25 @@ Migration 057 新增 `asset_review_billing_mapping_events`，记录映射版本�
 `GET /api/asset-review/projects/{project_id}/billing-mapping-profiles/{mapping_id}/events?limit=50&offset=0`
 
 返回事件类型、变更前后启用状态、操作人和时间，支持分页。Dashboard 在已启用映射版本列表中提供“查看历史”入口。
+
+
+## 全文件验证与发布
+
+Migration 058 新增不可变的 `asset_review_billing_mapping_validations` 验证记录表。映射版本创建时默认保持停用；API 不允许通过保存接口直接启用新版本。
+
+操作顺序：
+
+1. 创建映射版本（草稿/停用状态）。
+2. 上传 CSV/XLSX 样本文件，调用全文件验证接口。
+3. 验证器遍历文件全部记录，检查必需字段映射、字段路径取值、记录键重复、时间戳、币种、金额和可选 Token 数值。
+4. 验证结果以不可变记录保存，包含源文件 SHA-256、记录总数、有效/无效数量和受限数量的问题样本。
+5. 只有最新一次验证状态为 `passed` 的停用版本可以发布；发布与生命周期事件在同一事务中完成。
+6. 已发布映射版本不允许重新验证或修改。配置调整必须创建新的 `mapping_version`。
+
+接口：
+
+- `POST /api/asset-review/projects/{project_id}/billing-mapping-profiles/{mapping_id}/validate?filename=...`：请求体为 CSV/XLSX 二进制，验证所有行，不创建账单导入批次。
+- `GET /api/asset-review/projects/{project_id}/billing-mapping-profiles/{mapping_id}/validations`：分页查询验证历史。
+- `POST /api/asset-review/projects/{project_id}/billing-mapping-profiles/{mapping_id}/publish`：仅允许最新验证通过的版本发布。
+
+验证记录在 SQLite 与 PostgreSQL 中均通过数据库触发器禁止更新和删除。验证与发布对映射行加锁串行化，避免验证结果与发布状态并发竞争。验证通过仅表示映射规则与该次样本文件的数据质量检查通过，不代表供应商账单金额已与平台调用完成财务核对。
