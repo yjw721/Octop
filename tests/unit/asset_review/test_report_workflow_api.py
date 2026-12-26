@@ -370,3 +370,44 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
         assert len(repo.list_report_issue_events(issue_id)) == 3
     finally:
         pool.close()
+
+@pytest.mark.asyncio
+async def test_chapter_repository_enforces_preparer_and_professional_reviewer_roles(
+    tmp_path: Path,
+) -> None:
+    pool, _server, repo, report, owner_id, _reviewer_id, outsider_id = _report_context(tmp_path)
+    try:
+        draft = repo.create_chapter_draft(
+            report_id=str(report["report_id"]),
+            section_code="C1",
+            content_markdown="待审核章节内容。",
+            citations=[],
+            missing_data=[],
+            warnings=[],
+            model_ref="local/test",
+            prompt_version="test",
+            input_snapshot={},
+            created_by=owner_id,
+        )
+        with pytest.raises(ValueError, match="only project owners or preparers"):
+            repo.create_chapter_draft(
+                report_id=str(report["report_id"]),
+                section_code="C1",
+                content_markdown="越权写入。",
+                citations=[],
+                missing_data=[],
+                warnings=[],
+                model_ref="local/test",
+                prompt_version="test",
+                input_snapshot={},
+                created_by=outsider_id,
+            )
+        with pytest.raises(ValueError, match="only project owners or professional reviewers"):
+            repo.review_chapter_draft(
+                draft_id=str(draft["draft_id"]),
+                decision="accepted",
+                comment="越权审核。",
+                reviewed_by=outsider_id,
+            )
+    finally:
+        pool.close()
