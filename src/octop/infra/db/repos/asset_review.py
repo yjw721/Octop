@@ -3609,20 +3609,25 @@ class AssetReviewRepo:
 
     def generate_billing_review_tasks(
         self, *, project_id: str, actor_user_id: int, import_id: str | None = None,
+        task_type: str | None = None,
     ) -> dict[str, int]:
-        """Idempotently create review tasks for unresolved, actionable billing lines."""
-        where = [
-            "l.project_id = ?",
-            "l.match_status IN ('ambiguous', 'unmatched', 'mismatch')",
-        ]
-        params: list[Any] = [project_id]
-        if import_id is not None:
-            where.append("l.import_id = ?")
-            params.append(import_id)
-        predicate = " AND ".join(where)
+        """Idempotently create actionable tasks, applying an explicitly selected SLA."""
+        normalized_task_type = (task_type or "").strip() or None
+        if normalized_task_type is not None and len(normalized_task_type) > 128:
+            raise ValueError("task_type cannot exceed 128 characters")
         created_at = now_ts()
         created = 0
+        sla_assigned = 0
         with self._db.transaction() as conn:
+            policy = None
+            if normalized_task_type is not None:
+                policy = conn.execute(
+                    "SELECT policy_id, duration_seconds FROM asset_review_billing_sla_policies "
+                    "WHERE project_id = ? AND task_type = ? AND enabled = ?",
+                    (project_id, normalized_task_type, True if self._db.dialect == "postgresql" else 1),
+                ).fetchone()
+                if policy is None:
+                    raise ValueError("no enabled SLA policy exists for the selected task_type")
             if import_id is not None:
                 found = conn.execute(
                     "SELECT 1 FROM asset_review_billing_imports WHERE project_id = ? AND import_id = ?",
@@ -3630,22 +3635,33 @@ class AssetReviewRepo:
                 ).fetchone()
                 if found is None:
                     raise LookupError("billing import not found")
+            where = ["l.project_id = ?", "l.match_status IN ('ambiguous', 'unmatched', 'mismatch')"]
+            params: list[Any] = [project_id]
+            if import_id is not None:
+                where.append("l.import_id = ?")
+                params.append(import_id)
             rows = conn.execute(
                 "SELECT l.line_id, l.import_id FROM asset_review_billing_import_lines l "
-                f"WHERE {predicate} ORDER BY l.created_at, l.line_id",
+                f"WHERE {' AND '.join(where)} ORDER BY l.created_at, l.line_id",
                 tuple(params),
             ).fetchall()
             for row in rows:
                 task_id = new_ulid()
+                due_at = created_at + int(policy["duration_seconds"]) if policy is not None else None
                 result = conn.execute(
                     "INSERT INTO asset_review_billing_review_tasks "
-                    "(task_id, project_id, import_id, line_id, status, created_by, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, 'open', ?, ?, ?) ON CONFLICT(project_id, line_id) DO NOTHING",
-                    (task_id, project_id, row["import_id"], row["line_id"],
-                     actor_user_id, created_at, created_at),
+                    "(task_id, project_id, import_id, line_id, status, created_by, created_at, updated_at, "
+                    "task_type, sla_policy_id, due_at) "
+                    "VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(project_id, line_id) DO NOTHING",
+                    (task_id, project_id, row["import_id"], row["line_id"], actor_user_id,
+                     created_at, created_at, normalized_task_type,
+                     str(policy["policy_id"]) if policy is not None else None, due_at),
                 )
                 if result.rowcount:
                     created += 1
+                    if policy is not None:
+                        sla_assigned += 1
                     conn.execute(
                         "INSERT INTO asset_review_billing_review_task_events "
                         "(event_id, task_id, project_id, actor_user_id, event_type, to_status, comment, created_at) "
@@ -3657,7 +3673,8 @@ class AssetReviewRepo:
                 + ("AND import_id = ?" if import_id is not None else ""),
                 (project_id, import_id) if import_id is not None else (project_id,),
             ).fetchone()
-        return {"created": created, "total": int(total["total"] if total is not None else 0)}
+        return {"created": created, "total": int(total["total"] if total is not None else 0),
+                "sla_assigned": sla_assigned}
 
     def bulk_assign_billing_review_tasks(
         self, *, project_id: str, actor_user_id: int,
@@ -5912,3 +5929,298 @@ class AssetReviewRepo:
                 "platform_only_invocations_are_project_scoped": True,
             },
         }
+
+
+    def save_billing_sla_policy(
+        self, *, project_id: str, actor_user_id: int, task_type: str,
+        duration_seconds: int, enabled: bool = True, policy_id: str | None = None,
+    ) -> dict[str, Any]:
+        normalized_type = task_type.strip()
+        if not normalized_type or len(normalized_type) > 128:
+            raise ValueError("task_type must contain 1 to 128 characters")
+        if isinstance(duration_seconds, bool) or not isinstance(duration_seconds, int) or duration_seconds <= 0:
+            raise ValueError("duration_seconds must be a positive integer")
+        now = now_ts()
+        with self._db.transaction() as conn:
+            existing = conn.execute(
+                "SELECT * FROM asset_review_billing_sla_policies WHERE project_id = ? AND task_type = ?",
+                (project_id, normalized_type),
+            ).fetchone()
+            if existing is not None:
+                if policy_id is not None and str(existing["policy_id"]) != policy_id:
+                    raise ValueError("task_type already has a different SLA policy")
+                selected_id = str(existing["policy_id"])
+                old_enabled = bool(existing["enabled"])
+                old_duration = int(existing["duration_seconds"])
+                if old_enabled == bool(enabled) and old_duration == duration_seconds:
+                    return dict(existing)
+                action = "disabled" if old_enabled and not enabled else (
+                    "enabled" if not old_enabled and enabled else "updated"
+                )
+                conn.execute(
+                    "UPDATE asset_review_billing_sla_policies SET duration_seconds = ?, enabled = ?, "
+                    "updated_at = ? WHERE project_id = ? AND policy_id = ?",
+                    (duration_seconds, enabled if self._db.dialect == "postgresql" else int(enabled),
+                     now, project_id, selected_id),
+                )
+            else:
+                selected_id = policy_id or new_ulid()
+                action = "created" if enabled else "disabled"
+                try:
+                    conn.execute(
+                        "INSERT INTO asset_review_billing_sla_policies "
+                        "(policy_id, project_id, task_type, duration_seconds, enabled, created_by, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (selected_id, project_id, normalized_type, duration_seconds,
+                         enabled if self._db.dialect == "postgresql" else int(enabled),
+                         actor_user_id, now, now),
+                    )
+                except Exception as exc:
+                    if "UNIQUE" in str(exc).upper():
+                        raise ValueError("SLA policy identifier or task_type already exists") from exc
+                    raise
+            conn.execute(
+                "INSERT INTO asset_review_billing_sla_policy_revisions "
+                "(revision_id, project_id, policy_id, task_type, duration_seconds, enabled, action, actor_user_id, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (new_ulid(), project_id, selected_id, normalized_type, duration_seconds,
+                 enabled if self._db.dialect == "postgresql" else int(enabled),
+                 action, actor_user_id, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM asset_review_billing_sla_policies WHERE project_id = ? AND policy_id = ?",
+                (project_id, selected_id),
+            ).fetchone()
+        return dict(row)
+
+    def list_billing_sla_policies(
+        self, *, project_id: str, enabled: bool | None = None,
+    ) -> list[dict[str, Any]]:
+        query = "SELECT * FROM asset_review_billing_sla_policies WHERE project_id = ?"
+        params: list[Any] = [project_id]
+        if enabled is not None:
+            query += " AND enabled = ?"
+            params.append(enabled if self._db.dialect == "postgresql" else int(enabled))
+        query += " ORDER BY task_type, policy_id"
+        with self._db.connect() as conn:
+            rows = conn.execute(query, tuple(params)).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_billing_sla_policy_revisions(
+        self, *, project_id: str, policy_id: str, limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid SLA policy revision pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_sla_policy_revisions "
+                "WHERE project_id = ? AND policy_id = ? ORDER BY created_at DESC, revision_id DESC "
+                "LIMIT ? OFFSET ?",
+                (project_id, policy_id, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_sla_policy_revisions "
+                "WHERE project_id = ? AND policy_id = ?", (project_id, policy_id),
+            ).fetchone()
+        return {"items": [dict(row) for row in rows],
+                "total": int(total["total"] if total is not None else 0),
+                "limit": limit, "offset": offset}
+
+    def list_overdue_billing_review_tasks(
+        self, *, project_id: str, as_of: int | None = None,
+        assigned_to: int | None = None, limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid overdue task pagination")
+        evaluated_at = now_ts() if as_of is None else int(as_of)
+        where = [
+            "t.project_id = ?", "t.due_at IS NOT NULL", "t.due_at < ?",
+            "t.status IN ('open', 'assigned', 'in_progress')",
+        ]
+        params: list[Any] = [project_id, evaluated_at]
+        if assigned_to is not None:
+            where.append("t.assigned_to = ?")
+            params.append(assigned_to)
+        predicate = " AND ".join(where)
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT t.task_id, t.project_id, t.task_type, t.sla_policy_id, t.due_at, "
+                "t.status, t.assigned_to, t.created_at, t.updated_at, u.username AS assignee_username, "
+                "l.line_id, l.import_id, l.match_status "
+                "FROM asset_review_billing_review_tasks t "
+                "JOIN asset_review_billing_import_lines l ON l.project_id = t.project_id "
+                "AND l.import_id = t.import_id AND l.line_id = t.line_id "
+                "LEFT JOIN users u ON u.id = t.assigned_to "
+                f"WHERE {predicate} ORDER BY t.due_at, t.task_id LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_review_tasks t WHERE " + predicate,
+                tuple(params),
+            ).fetchone()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["overdue_seconds"] = max(0, evaluated_at - int(item["due_at"]))
+            item["sla_state"] = "overdue"
+            items.append(item)
+        return {"items": items, "total": int(total["total"] if total is not None else 0),
+                "as_of": evaluated_at, "limit": limit, "offset": offset}
+
+    def create_billing_task_extension_request(
+        self, *, project_id: str, task_id: str, requested_by: int,
+        requested_due_at: int, rationale: str,
+    ) -> dict[str, Any]:
+        rationale = rationale.strip()
+        if not rationale or len(rationale) > 4000:
+            raise ValueError("extension rationale must contain 1 to 4000 characters")
+        if isinstance(requested_due_at, bool) or int(requested_due_at) <= 0:
+            raise ValueError("requested_due_at must be a positive Unix timestamp")
+        now = now_ts()
+        request_id = new_ulid()
+        with self._db.transaction() as conn:
+            query = (
+                "SELECT due_at, status FROM asset_review_billing_review_tasks "
+                "WHERE project_id = ? AND task_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE"
+            task = conn.execute(query, (project_id, task_id)).fetchone()
+            if task is None:
+                raise LookupError("billing review task not found")
+            if task["status"] not in {"open", "assigned", "in_progress"}:
+                raise ValueError("only active billing review tasks can request a deadline extension")
+            current_due = int(task["due_at"]) if task["due_at"] is not None else None
+            if current_due is not None and int(requested_due_at) <= current_due:
+                raise ValueError("requested deadline must be later than the current deadline")
+            conn.execute(
+                "INSERT INTO asset_review_billing_task_extension_requests "
+                "(request_id, project_id, task_id, requested_by, current_due_at, requested_due_at, "
+                "rationale, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+                (request_id, project_id, task_id, requested_by, current_due,
+                 int(requested_due_at), rationale, now),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_billing_task_extension_events "
+                "(event_id, request_id, project_id, task_id, actor_user_id, event_type, "
+                "from_due_at, to_due_at, comment, created_at) "
+                "VALUES (?, ?, ?, ?, ?, 'requested', ?, ?, ?, ?)",
+                (new_ulid(), request_id, project_id, task_id, requested_by,
+                 current_due, int(requested_due_at), rationale, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM asset_review_billing_task_extension_requests WHERE request_id = ?",
+                (request_id,),
+            ).fetchone()
+        return dict(row)
+
+    def decide_billing_task_extension_request(
+        self, *, project_id: str, request_id: str, decided_by: int,
+        decision: str, comment: str = "",
+    ) -> dict[str, Any]:
+        if decision not in {"approved", "rejected"}:
+            raise ValueError("decision must be approved or rejected")
+        comment = comment.strip()
+        if len(comment) > 4000:
+            raise ValueError("decision comment cannot exceed 4000 characters")
+        now = now_ts()
+        with self._db.transaction() as conn:
+            query = (
+                "SELECT * FROM asset_review_billing_task_extension_requests "
+                "WHERE project_id = ? AND request_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE"
+            request = conn.execute(query, (project_id, request_id)).fetchone()
+            if request is None:
+                raise LookupError("billing task extension request not found")
+            if request["status"] != "pending":
+                raise ValueError("billing task extension request has already been decided")
+            task_query = (
+                "SELECT due_at, status FROM asset_review_billing_review_tasks "
+                "WHERE project_id = ? AND task_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                task_query += " FOR UPDATE"
+            task = conn.execute(task_query, (project_id, request["task_id"])).fetchone()
+            if task is None:
+                raise LookupError("billing review task not found")
+            if decision == "approved":
+                if task["status"] not in {"open", "assigned", "in_progress"}:
+                    raise ValueError("only active billing review tasks can receive an approved extension")
+                if task["due_at"] != request["current_due_at"]:
+                    raise ValueError("task deadline changed after this extension was requested")
+                conn.execute(
+                    "UPDATE asset_review_billing_review_tasks SET due_at = ?, updated_at = ? "
+                    "WHERE project_id = ? AND task_id = ?",
+                    (request["requested_due_at"], now, project_id, request["task_id"]),
+                )
+            conn.execute(
+                "UPDATE asset_review_billing_task_extension_requests SET status = ?, decided_by = ?, "
+                "decision_comment = ?, decided_at = ? WHERE project_id = ? AND request_id = ?",
+                (decision, decided_by, comment, now, project_id, request_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_billing_task_extension_events "
+                "(event_id, request_id, project_id, task_id, actor_user_id, event_type, "
+                "from_due_at, to_due_at, comment, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (new_ulid(), request_id, project_id, request["task_id"], decided_by,
+                 decision, request["current_due_at"], request["requested_due_at"], comment, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM asset_review_billing_task_extension_requests WHERE project_id = ? AND request_id = ?",
+                (project_id, request_id),
+            ).fetchone()
+        return dict(row)
+
+    def list_billing_task_extension_requests(
+        self, *, project_id: str, task_id: str | None = None,
+        status: str | None = None, limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid extension request pagination")
+        if status is not None and status not in {"pending", "approved", "rejected"}:
+            raise ValueError("unsupported extension request status")
+        where = ["project_id = ?"]
+        params: list[Any] = [project_id]
+        if task_id is not None:
+            where.append("task_id = ?")
+            params.append(task_id)
+        if status is not None:
+            where.append("status = ?")
+            params.append(status)
+        predicate = " AND ".join(where)
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_task_extension_requests WHERE "
+                + predicate + " ORDER BY created_at DESC, request_id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_task_extension_requests WHERE " + predicate,
+                tuple(params),
+            ).fetchone()
+        return {"items": [dict(row) for row in rows],
+                "total": int(total["total"] if total is not None else 0),
+                "limit": limit, "offset": offset}
+
+    def list_billing_task_extension_events(
+        self, *, project_id: str, task_id: str, limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid extension event pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_task_extension_events "
+                "WHERE project_id = ? AND task_id = ? ORDER BY created_at DESC, event_id DESC "
+                "LIMIT ? OFFSET ?",
+                (project_id, task_id, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_task_extension_events "
+                "WHERE project_id = ? AND task_id = ?", (project_id, task_id),
+            ).fetchone()
+        return {"items": [dict(row) for row in rows],
+                "total": int(total["total"] if total is not None else 0),
+                "limit": limit, "offset": offset}
