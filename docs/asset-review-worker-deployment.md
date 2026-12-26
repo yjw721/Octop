@@ -125,3 +125,19 @@ twice with deliberately different generated content, and the repository must
 return the original draft ID, version, content and persisted provenance key.
 The chapter Agent adapter test also verifies that the server-created node
 execution ID is forwarded as the generation idempotency key.
+
+
+## Workflow task-list pagination
+
+The project workflow-run list endpoint supports stable newest-first pagination
+through `limit` and `offset` query parameters. The API accepts page sizes from
+1 to 100 and non-negative offsets; invalid bounds return HTTP 422. Responses
+include `has_more`, `limit` and `offset` so the Dashboard can request the
+next page without loading the entire task history.
+
+The repository applies a deterministic secondary key when timestamps match
+and bounds direct repository reads independently. Each list entry currently
+retains the established run representation for backward compatibility; the
+detail endpoint remains the canonical way to refresh a single task's latest
+node and event state. Pagination limits result count, but it does not yet
+replace the per-run detail hydration with a dedicated summary projection.
