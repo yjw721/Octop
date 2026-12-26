@@ -140,3 +140,23 @@ describe("assetReviewApi workflow recovery approvals", () => {
     );
   });
 });
+
+
+describe("assetReviewApi.listWorkflowRecoveryApprovals", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("loads approval history and server-calculated action permissions", async () => {
+    vi.mocked(request).mockResolvedValue({
+      items: [{ approval_id: "approval-1", status: "pending", can_decide: true }],
+      can_request: false,
+    });
+
+    await assetReviewApi.listWorkflowRecoveryApprovals("run/one");
+
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/workflow-runs/run%2Fone/recovery-approvals",
+    );
+  });
+});
