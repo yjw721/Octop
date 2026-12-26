@@ -2073,6 +2073,340 @@ class AssetReviewRepo:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def create_workflow_run(
+        self,
+        *,
+        workflow_config: dict[str, Any],
+        input_data: dict[str, Any],
+        created_by: int,
+        project_id: str | None = None,
+        report_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Persist a validated workflow definition and its initial node executions."""
+        from octop.infra.asset_review.workflow_orchestrator import WorkflowSpec
+
+        spec = WorkflowSpec.from_mapping(workflow_config)
+        run_id = new_ulid()
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            if idempotency_key:
+                existing = conn.execute(
+                    "SELECT run_id FROM asset_review_workflow_runs "
+                    "WHERE created_by = ? AND idempotency_key = ?",
+                    (created_by, idempotency_key),
+                ).fetchone()
+                if existing is not None:
+                    return self.get_workflow_run(str(existing["run_id"])) or {}
+            conn.execute(
+                "INSERT INTO asset_review_workflow_runs "
+                "(run_id, workflow_id, project_id, report_id, created_by, idempotency_key, "
+                "config_json, input_json, status, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
+                (
+                    run_id, spec.workflow_id, project_id, report_id, created_by,
+                    idempotency_key, json.dumps(workflow_config, ensure_ascii=False),
+                    json.dumps(input_data, ensure_ascii=False), ts, ts,
+                ),
+            )
+            for node in spec.nodes:
+                conn.execute(
+                    "INSERT INTO asset_review_workflow_nodes "
+                    "(node_execution_id, run_id, node_id, agent_type, depends_on_json, "
+                    "input_mapping_json, status, attempts, max_attempts, timeout_seconds, "
+                    "available_at, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)",
+                    (
+                        new_ulid(), run_id, node.node_id, node.agent_type,
+                        json.dumps(list(node.depends_on), ensure_ascii=False),
+                        json.dumps(dict(node.input_mapping), ensure_ascii=False),
+                        node.retry.max_attempts, node.timeout_seconds, ts, ts, ts,
+                    ),
+                )
+            self._record_workflow_event(
+                conn, run_id=run_id, event_type="workflow_queued",
+                payload={"workflow_id": spec.workflow_id, "node_count": len(spec.nodes)},
+                actor=str(created_by), created_at=ts,
+            )
+        return self.get_workflow_run(run_id) or {}
+
+    @staticmethod
+    def _record_workflow_event(
+        conn: Any, *, run_id: str, event_type: str,
+        payload: dict[str, Any], actor: str, created_at: int,
+        node_execution_id: str | None = None,
+    ) -> None:
+        conn.execute(
+            "INSERT INTO asset_review_workflow_events "
+            "(event_id, run_id, node_execution_id, event_type, payload_json, actor, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                new_ulid(), run_id, node_execution_id, event_type,
+                json.dumps(payload, ensure_ascii=False), actor, created_at,
+            ),
+        )
+
+    def get_workflow_run(self, run_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_workflow_runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            result = dict(row)
+            nodes = conn.execute(
+                "SELECT * FROM asset_review_workflow_nodes WHERE run_id = ? ORDER BY id",
+                (run_id,),
+            ).fetchall()
+            events = conn.execute(
+                "SELECT * FROM asset_review_workflow_events WHERE run_id = ? ORDER BY id",
+                (run_id,),
+            ).fetchall()
+        for key in ("config_json", "input_json"):
+            result[key.removesuffix("_json")] = json.loads(result.pop(key) or "{}")
+        result["nodes"] = []
+        for node in nodes:
+            item = dict(node)
+            for key in ("depends_on_json", "input_mapping_json", "output_json"):
+                item[key.removesuffix("_json")] = json.loads(item.pop(key) or "{}")
+            result["nodes"].append(item)
+        result["events"] = []
+        for event in events:
+            item = dict(event)
+            item["payload"] = json.loads(item.pop("payload_json") or "{}")
+            result["events"].append(item)
+        return result
+
+    def list_workflow_runs(
+        self, *, project_id: str | None = None, created_by: int | None = None,
+        status: str | None = None, limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if project_id is not None:
+            clauses.append("project_id = ?")
+            params.append(project_id)
+        if created_by is not None:
+            clauses.append("created_by = ?")
+            params.append(created_by)
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT run_id FROM asset_review_workflow_runs" + where
+                + " ORDER BY created_at DESC LIMIT ?",
+                (*params, max(1, min(int(limit), 200))),
+            ).fetchall()
+        return [
+            item for row in rows
+            if (item := self.get_workflow_run(str(row["run_id"]))) is not None
+        ]
+
+    def claim_workflow_node(
+        self, *, worker_id: str, lease_seconds: int = 60,
+    ) -> dict[str, Any] | None:
+        """Atomically claim one ready node; expired leases are eligible for recovery."""
+        if not worker_id.strip():
+            raise ValueError("worker_id is required")
+        lease_seconds = max(5, min(int(lease_seconds), 3600))
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            # Exhausted leases are terminal; non-exhausted expired leases can be reclaimed.
+            conn.execute(
+                "UPDATE asset_review_workflow_nodes SET status = 'failed', "
+                "lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, "
+                "error_text = 'worker lease expired after maximum attempts', "
+                "finished_at = ?, updated_at = ? "
+                "WHERE status = 'running' AND lease_expires_at <= ? AND attempts >= max_attempts",
+                (ts, ts, ts),
+            )
+            query = (
+                "SELECT n.* FROM asset_review_workflow_nodes n "
+                "JOIN asset_review_workflow_runs r ON r.run_id = n.run_id "
+                "WHERE r.status IN ('queued', 'running') AND ("
+                "(n.status IN ('pending', 'retry_wait') AND n.available_at <= ? "
+                "AND NOT EXISTS ("
+                "SELECT 1 FROM json_each(n.depends_on_json) d "
+                "JOIN asset_review_workflow_nodes p ON p.run_id = n.run_id AND p.node_id = d.value "
+                "WHERE p.status <> 'succeeded')) "
+                "OR (n.status = 'running' AND n.lease_expires_at <= ? AND n.attempts < n.max_attempts)) "
+                "ORDER BY n.created_at, n.id LIMIT 1"
+            )
+            if self._db.dialect == "postgresql":
+                query = (
+                    "SELECT n.* FROM asset_review_workflow_nodes n "
+                    "JOIN asset_review_workflow_runs r ON r.run_id = n.run_id "
+                    "WHERE r.status IN ('queued', 'running') AND ("
+                    "(n.status IN ('pending', 'retry_wait') AND n.available_at <= ? "
+                    "AND NOT EXISTS ("
+                    "SELECT 1 FROM jsonb_array_elements_text(n.depends_on_json::jsonb) d(value) "
+                    "JOIN asset_review_workflow_nodes p ON p.run_id = n.run_id AND p.node_id = d.value "
+                    "WHERE p.status <> 'succeeded')) "
+                    "OR (n.status = 'running' AND n.lease_expires_at <= ? AND n.attempts < n.max_attempts)) "
+                    "ORDER BY n.created_at, n.id FOR UPDATE OF n SKIP LOCKED LIMIT 1"
+                )
+            row = conn.execute(query, (ts, ts)).fetchone()
+            if row is None:
+                return None
+            node = dict(row)
+            token = new_ulid()
+            attempt = int(node["attempts"]) + 1
+            conn.execute(
+                "UPDATE asset_review_workflow_nodes SET status = 'running', attempts = ?, "
+                "lease_owner = ?, lease_token = ?, lease_expires_at = ?, heartbeat_at = ?, "
+                "started_at = COALESCE(started_at, ?), updated_at = ? "
+                "WHERE node_execution_id = ?",
+                (
+                    attempt, worker_id, token, ts + lease_seconds, ts, ts, ts,
+                    str(node["node_execution_id"]),
+                ),
+            )
+            conn.execute(
+                "UPDATE asset_review_workflow_runs SET status = 'running', "
+                "started_at = COALESCE(started_at, ?), updated_at = ? WHERE run_id = ?",
+                (ts, ts, str(node["run_id"])),
+            )
+            self._record_workflow_event(
+                conn, run_id=str(node["run_id"]), node_execution_id=str(node["node_execution_id"]),
+                event_type="node_claimed",
+                payload={"worker_id": worker_id, "attempt": attempt, "lease_expires_at": ts + lease_seconds},
+                actor=worker_id, created_at=ts,
+            )
+            claimed = dict(node)
+            claimed.update({
+                "status": "running", "attempts": attempt, "lease_owner": worker_id,
+                "lease_token": token, "lease_expires_at": ts + lease_seconds,
+            })
+        for key in ("depends_on_json", "input_mapping_json", "output_json"):
+            claimed[key.removesuffix("_json")] = json.loads(claimed.pop(key) or "{}")
+        return claimed
+
+    def heartbeat_workflow_node(
+        self, *, node_execution_id: str, lease_token: str, lease_seconds: int = 60,
+    ) -> bool:
+        ts = now_ts()
+        lease_seconds = max(5, min(int(lease_seconds), 3600))
+        with self._db.transaction() as conn:
+            cursor = conn.execute(
+                "UPDATE asset_review_workflow_nodes SET heartbeat_at = ?, "
+                "lease_expires_at = ?, updated_at = ? "
+                "WHERE node_execution_id = ? AND status = 'running' AND lease_token = ?",
+                (ts, ts + lease_seconds, ts, node_execution_id, lease_token),
+            )
+            return cursor.rowcount == 1
+
+    def finish_workflow_node(
+        self, *, node_execution_id: str, lease_token: str,
+        output: dict[str, Any], worker_id: str,
+    ) -> dict[str, Any]:
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT run_id, status, lease_token FROM asset_review_workflow_nodes "
+                "WHERE node_execution_id = ?", (node_execution_id,),
+            ).fetchone()
+            if row is None or str(row["status"]) != "running" or row["lease_token"] != lease_token:
+                raise ValueError("workflow node lease is no longer owned by this worker")
+            conn.execute(
+                "UPDATE asset_review_workflow_nodes SET status = 'succeeded', output_json = ?, "
+                "error_text = '', lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, "
+                "finished_at = ?, updated_at = ? WHERE node_execution_id = ?",
+                (json.dumps(output, ensure_ascii=False), ts, ts, node_execution_id),
+            )
+            run_id = str(row["run_id"])
+            self._record_workflow_event(
+                conn, run_id=run_id, node_execution_id=node_execution_id,
+                event_type="node_succeeded", payload={"output_keys": sorted(output)},
+                actor=worker_id, created_at=ts,
+            )
+            self._refresh_workflow_run_status(conn, run_id, ts)
+        return self.get_workflow_run(str(row["run_id"])) or {}
+
+    def fail_workflow_node(
+        self, *, node_execution_id: str, lease_token: str,
+        error: str, worker_id: str, retry_delay_seconds: int = 0,
+    ) -> dict[str, Any]:
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT run_id, status, lease_token, attempts, max_attempts "
+                "FROM asset_review_workflow_nodes WHERE node_execution_id = ?",
+                (node_execution_id,),
+            ).fetchone()
+            if row is None or str(row["status"]) != "running" or row["lease_token"] != lease_token:
+                raise ValueError("workflow node lease is no longer owned by this worker")
+            retry = int(row["attempts"]) < int(row["max_attempts"])
+            status = "retry_wait" if retry else "failed"
+            available_at = ts + max(0, min(int(retry_delay_seconds), 86400))
+            conn.execute(
+                "UPDATE asset_review_workflow_nodes SET status = ?, available_at = ?, "
+                "error_text = ?, lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, "
+                "finished_at = ?, updated_at = ? WHERE node_execution_id = ?",
+                (status, available_at, error[:8000], None if retry else ts, ts, node_execution_id),
+            )
+            run_id = str(row["run_id"])
+            self._record_workflow_event(
+                conn, run_id=run_id, node_execution_id=node_execution_id,
+                event_type="node_retry_scheduled" if retry else "node_failed",
+                payload={"attempts": int(row["attempts"]), "error": error[:2000], "available_at": available_at},
+                actor=worker_id, created_at=ts,
+            )
+            self._refresh_workflow_run_status(conn, run_id, ts)
+        return self.get_workflow_run(str(row["run_id"])) or {}
+
+    @staticmethod
+    def _refresh_workflow_run_status(conn: Any, run_id: str, ts: int) -> None:
+        rows = conn.execute(
+            "SELECT status FROM asset_review_workflow_nodes WHERE run_id = ?", (run_id,)
+        ).fetchall()
+        statuses = {str(row["status"]) for row in rows}
+        if statuses and statuses <= {"succeeded"}:
+            status, finished = "succeeded", ts
+        elif "failed" in statuses or "skipped" in statuses or "cancelled" in statuses:
+            status, finished = "failed", ts
+        elif "running" in statuses or "retry_wait" in statuses:
+            status, finished = "running", None
+        else:
+            status, finished = "queued", None
+        conn.execute(
+            "UPDATE asset_review_workflow_runs SET status = ?, finished_at = ?, updated_at = ? "
+            "WHERE run_id = ? AND status <> 'cancelled'",
+            (status, finished, ts, run_id),
+        )
+
+    def cancel_workflow_run(
+        self, *, run_id: str, actor_user_id: int,
+    ) -> dict[str, Any]:
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT status FROM asset_review_workflow_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("workflow run not found")
+            if str(row["status"]) in {"succeeded", "failed", "cancelled"}:
+                raise ValueError("completed workflow run cannot be cancelled")
+            conn.execute(
+                "UPDATE asset_review_workflow_nodes SET status = 'cancelled', "
+                "lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, "
+                "finished_at = ?, updated_at = ? "
+                "WHERE run_id = ? AND status IN ('pending', 'retry_wait', 'running')",
+                (ts, ts, run_id),
+            )
+            conn.execute(
+                "UPDATE asset_review_workflow_runs SET status = 'cancelled', "
+                "finished_at = ?, updated_at = ? WHERE run_id = ?",
+                (ts, ts, run_id),
+            )
+            self._record_workflow_event(
+                conn, run_id=run_id, event_type="workflow_cancelled",
+                payload={}, actor=str(actor_user_id), created_at=ts,
+            )
+        return self.get_workflow_run(run_id) or {}
+
     def get_report(self, report_id: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:
             row = conn.execute(
