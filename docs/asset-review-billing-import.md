@@ -271,7 +271,7 @@ Migration 063 为账单复核任务增加可配置时限基础：
 - `GET /api/asset-review/projects/{project_id}/billing-review-tasks/sla-summary`
 - 可选筛选：`assigned_to`、`task_type`、`created_after`、`created_before`、`as_of`。
 - 返回整体指标，以及按任务类型、负责人分组的指标；全部统计均限定在当前项目内。
-- 任务总数和完成率覆盖筛选范围内的全部复核任务；SLA任务数仅统计设置了 `due_at` 的任务。
+- 任务总数覆盖筛选范围内的全部复核任务；完成率 = 已完成任务数 /（全部任务数 - 已取消任务数），取消任务不作为未完成任务拉低完成率。SLA任务数仅统计设置了 `due_at` 的任务。
 - 按时完成率 = 已配置 SLA 且按截止时间完成的任务数 / 已配置 SLA 且已完成的任务数。未配置 SLA 的任务不进入该比率分母；没有已完成 SLA 任务时返回 null，而不是 0%。
 - 当前逾期只统计截止时间已过且状态仍为 open、assigned 或 in_progress 的任务；已完成逾期任务单独计入 `completed_late`。
 - 平均处理时长按已完成任务的 `completed_at - created_at` 计算；平均已完成逾期时长按 `completed_at - due_at` 计算；当前逾期平均时长按统计时点 `as_of - due_at` 计算。
