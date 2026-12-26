@@ -27,6 +27,8 @@ def test_offline_export_script_saves_both_images_and_checksums() -> None:
     assert '"$APP_IMAGE_REF" "$POSTGRES_IMAGE_REF"' in script
     assert "sha256sum" in script
     assert "IMAGE-MANIFEST.txt" in script
+    assert "Image platform mismatch" in script
+    assert 'linux/*)' in script
     assert '"$ARCHIVE_PATH.sha256"' in script
     assert 'gzip -t "$ARCHIVE_PATH"' in script
     assert "docker pull" not in script
