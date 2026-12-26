@@ -2440,9 +2440,6 @@ class AssetReviewRepo:
                     "WHERE mapping_id = ? AND project_id = ?",
                     (target_id, project_id),
                 ).fetchone()
-                proposed_json = json.dumps(
-                    {"field_map": normalized_map}, ensure_ascii=False, separators=(",", ":")
-                )
                 if current is None or json.loads(current["mapping_json"]) != {"field_map": normalized_map}:
                     raise ValueError(
                         "mapping versions are immutable; create a new mapping_version for changes"
@@ -2603,8 +2600,9 @@ class AssetReviewRepo:
                 errors = json.loads(item["validation_errors_json"])
                 errors.append("external_record_key is duplicated within this import")
                 item["validation_errors_json"] = json.dumps(errors, ensure_ascii=False)
+                if item["match_status"] != "ignored":
+                    valid_count -= 1
                 item["match_status"] = "ignored"
-                valid_count -= 1
             seen_external_keys.add(key)
         with self._db.transaction() as conn:
             existing = conn.execute(
@@ -2616,15 +2614,15 @@ class AssetReviewRepo:
                 import_id = str(existing["import_id"])
             else:
                 conn.execute(
-                "INSERT INTO asset_review_billing_imports "
-                "(import_id, project_id, mapping_id, provider_key, mapping_version, "
-                "source_filename, source_sha256, status, record_count, valid_count, "
-                "invalid_count, imported_by, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, 'staged', ?, ?, ?, ?, ?, ?)",
-                (import_id, project_id, mapping_id, provider_key, mapping_version,
-                 source_filename, source_sha256.lower(), len(staged), valid_count,
-                 len(staged) - valid_count, imported_by, now, now),
-            )
+                    "INSERT INTO asset_review_billing_imports "
+                    "(import_id, project_id, mapping_id, provider_key, mapping_version, "
+                    "source_filename, source_sha256, status, record_count, valid_count, "
+                    "invalid_count, imported_by, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 'staged', ?, ?, ?, ?, ?, ?)",
+                    (import_id, project_id, mapping_id, provider_key, mapping_version,
+                     source_filename, source_sha256.lower(), len(staged), valid_count,
+                     len(staged) - valid_count, imported_by, now, now),
+                )
                 for item in staged:
                     conn.execute(
                         "INSERT INTO asset_review_billing_import_lines "
