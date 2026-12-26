@@ -5,6 +5,7 @@ import os
 from click.testing import CliRunner
 
 from octop.cli.commands import asset_review_notification_worker as command_module
+import octop.infra.server as server_module
 
 
 class FakeServer:
@@ -34,7 +35,7 @@ class FakeServer:
 
 def test_standalone_command_starts_runtime_and_restores_environment(monkeypatch) -> None:
     FakeServer.instances.clear()
-    monkeypatch.setattr(command_module, "OctopServer", FakeServer)
+    monkeypatch.setattr(server_module, "OctopServer", FakeServer)
     monkeypatch.setattr(command_module, "_wait_for_shutdown_signal", _return_immediately)
     monkeypatch.setenv("OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED", "0")
     monkeypatch.setenv("OCTOP_ASSET_REVIEW_WORKER_ENABLED", "1")
@@ -76,7 +77,7 @@ def test_standalone_command_stops_runtime_when_worker_does_not_start(monkeypatch
             return {"status": "disabled", "worker_id": None, "provider_channels": []}
 
     NotRunningServer.instances.clear()
-    monkeypatch.setattr(command_module, "OctopServer", NotRunningServer)
+    monkeypatch.setattr(server_module, "OctopServer", NotRunningServer)
     monkeypatch.setattr(command_module, "_wait_for_shutdown_signal", _return_immediately)
     result = CliRunner().invoke(command_module.asset_review_notification_worker, [])
     assert result.exit_code != 0
