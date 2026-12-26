@@ -920,3 +920,8 @@ timestamps, last error category and failure counts by category. These counters
 reset when the worker process restarts; they are operational health signals, not
 a durable financial or delivery audit ledger. Durable per-attempt outcomes
 remain in the notification event history.
+
+
+### Worker health endpoint
+
+OCTOP administrators can query the process-local notification worker snapshot through `GET /api/asset-review/notification-worker/health`. The response reports whether the worker is disabled, running or stopped; the worker identity; registered channel identifiers; and the worker's in-memory counters and recent error/success timestamps. The endpoint is administrator-only because it reports process-level operational information rather than project-scoped business data. It does not expose provider credentials, notification payloads or recipient addresses. A disabled worker is a valid state when the deployment has not explicitly enabled external delivery. Metrics reset when the process restarts; use the append-only notification event history for durable delivery evidence.
