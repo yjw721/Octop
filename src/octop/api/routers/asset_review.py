@@ -99,9 +99,10 @@ async def _read_billing_request_body(request: Request, *, max_bytes: int) -> byt
     if declared_length is not None:
         if not declared_length.isascii() or not declared_length.isdecimal():
             raise HTTPException(status_code=400, detail="invalid billing upload content length")
+        normalized_length = declared_length.lstrip("0") or "0"
         limit_text = str(max_bytes)
-        if len(declared_length) > len(limit_text) or (
-            len(declared_length) == len(limit_text) and int(declared_length) > max_bytes
+        if len(normalized_length) > len(limit_text) or (
+            len(normalized_length) == len(limit_text) and int(normalized_length) > max_bytes
         ):
             raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
     body = bytearray()
