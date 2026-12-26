@@ -1349,3 +1349,8 @@ coordinate external tools that ignore the lock file.
 - The implementation fails closed when the required POSIX directory/no-follow or directory-relative open capability is unavailable; the existing regular-file and owner-only permission checks remain in place.
 - Added a regression test proving a symlinked log directory is rejected without creating a file in its target directory.
 - Tests are committed but have not been executed in this session; no test-pass claim is made.
+
+## Latest development increment — migration log inode ownership and link-count checks
+- POSIX migration-log writes now verify the opened file is owned by the effective user running OCTOP and has exactly one hard link before changing permissions or appending data. This prevents the privileged migration process from appending to a different user's file or modifying an unrelated file through a hard-link alias.
+- Added regression coverage for hard-linked targets and mismatched file ownership. Existing symlink, regular-file, and owner-only mode protections remain in force.
+- Tests are committed but have not been executed in this session; no test-pass claim is made.
