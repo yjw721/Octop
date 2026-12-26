@@ -6821,6 +6821,49 @@ class AssetReviewRepo:
             )
             return False
 
+    def renew_billing_notification_lease(
+        self, *, notification_id: str, worker_id: str,
+        lease_seconds: int, now: int | None = None,
+    ) -> bool:
+        """Extend an active lease only while its task remains deliverable."""
+        renewed_at = now_ts() if now is None else int(now)
+        if not notification_id.strip() or not worker_id.strip():
+            raise ValueError("notification_id and worker_id are required")
+        if not 5 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be between 5 and 3600")
+        if renewed_at < 0:
+            raise ValueError("now must be non-negative")
+        with self._db.transaction() as conn:
+            query = (
+                "SELECT o.status, o.lease_owner, o.lease_expires_at, o.task_due_at, "
+                "t.status AS task_status, t.due_at AS current_due_at "
+                "FROM asset_review_billing_notification_outbox o "
+                "JOIN asset_review_billing_review_tasks t ON t.project_id = o.project_id "
+                "AND t.task_id = o.task_id WHERE o.notification_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE OF o, t"
+            row = conn.execute(query, (notification_id,)).fetchone()
+            if row is None:
+                raise LookupError("billing notification not found")
+            if (
+                row["status"] != "processing"
+                or row["lease_owner"] != worker_id
+                or int(row["lease_expires_at"] or 0) <= renewed_at
+                or row["task_status"] not in {"open", "assigned", "in_progress"}
+                or row["current_due_at"] is None
+                or int(row["current_due_at"]) != int(row["task_due_at"])
+            ):
+                return False
+            updated = conn.execute(
+                "UPDATE asset_review_billing_notification_outbox "
+                "SET lease_expires_at = ?, updated_at = ? "
+                "WHERE notification_id = ? AND status = 'processing' "
+                "AND lease_owner = ? AND lease_expires_at > ?",
+                (renewed_at + lease_seconds, renewed_at, notification_id, worker_id, renewed_at),
+            )
+            return bool(updated.rowcount)
+
     def finish_billing_notification(
         self, *, notification_id: str, worker_id: str, succeeded: bool,
         error: str = "", error_category: str = "provider_error",
