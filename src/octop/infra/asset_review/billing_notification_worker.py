@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import socket
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -297,11 +299,25 @@ class BillingNotificationWorkerService:
         delay = self._retry_base_seconds * (2**exponent)
         return min(delay, self._retry_max_seconds)
 
+    def _persist_worker_state(self, status: str, error_category: str | None = None) -> None:
+        recorder = getattr(self._repository, "record_billing_notification_worker_state", None)
+        if recorder is None:
+            return
+        recorder(
+            worker_id=self._worker_id,
+            status=status,
+            metrics=self.metrics,
+            host_name=socket.gethostname(),
+            process_id=os.getpid(),
+            error_category=error_category,
+        )
+
     async def start(self) -> None:
         if self.running:
             return
         if self._task is not None and not self._task.done():
             return
+        self._persist_worker_state("running")
         self._stop_event = asyncio.Event()
         self._task = asyncio.create_task(
             self._run_forever(self._stop_event),
@@ -312,6 +328,7 @@ class BillingNotificationWorkerService:
         while not stop_event.is_set():
             try:
                 processed = await self.run_once()
+                self._persist_worker_state("running")
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -320,6 +337,7 @@ class BillingNotificationWorkerService:
                 counts = self._metrics["provider_errors_by_category"]
                 counts["worker_iteration_error"] = counts.get("worker_iteration_error", 0) + 1
                 logger.exception("Billing notification worker iteration failed")
+                self._persist_worker_state("running", "worker_iteration_error")
                 processed = 0
             if processed == 0 and not stop_event.is_set():
                 try:
@@ -339,6 +357,7 @@ class BillingNotificationWorkerService:
         try:
             await task
         finally:
+            self._persist_worker_state("stopped")
             self._task = None
             self._stop_event = None
 
