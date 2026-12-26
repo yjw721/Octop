@@ -1743,6 +1743,24 @@ async def save_project_billing_mapping_profile(
     return {"mapping": profile}
 
 
+@router.get("/projects/{project_id}/billing-mapping-profiles/{mapping_id}/events")
+async def list_project_billing_mapping_profile_events(
+    project_id: str,
+    mapping_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if repo.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id) is None:
+        raise HTTPException(status_code=404, detail="billing mapping profile not found")
+    return repo.list_billing_mapping_profile_events(
+        project_id=project_id, mapping_id=mapping_id, limit=limit, offset=offset
+    )
+
+
 @router.get("/projects/{project_id}/billing-imports")
 async def list_project_billing_imports(
     project_id: str,
