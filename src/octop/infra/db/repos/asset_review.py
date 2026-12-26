@@ -2419,7 +2419,7 @@ class AssetReviewRepo:
         response_sha256: str = "",
         error_category: str = "",
     ) -> dict[str, Any]:
-        """Record a provider outcome; ambiguous outcomes must be marked unknown."""
+        """Record a provider outcome, including a confirmed resolution of unknown."""
         if status not in {"succeeded", "failed", "unknown"}:
             raise ValueError("unsupported workflow side-effect terminal status")
         if not isinstance(external_reference, str) or not isinstance(error_category, str):
@@ -2440,14 +2440,14 @@ class AssetReviewRepo:
             updated = conn.execute(
                 "UPDATE asset_review_workflow_side_effects SET status = ?, "
                 "external_reference = ?, response_sha256 = ?, error_category = ?, "
-                "updated_at = ? WHERE effect_id = ? AND status = 'submitted'",
+                "updated_at = ? WHERE effect_id = ? AND status IN ('submitted', 'unknown')",
                 (
                     status, external_reference, response_sha256, error_category,
                     ts, effect_id,
                 ),
             )
             if updated.rowcount != 1:
-                raise ValueError("workflow side effect is not in submitted state")
+                raise ValueError("workflow side effect is not awaiting provider reconciliation")
             conn.execute(
                 "INSERT INTO asset_review_workflow_side_effect_events "
                 "(event_id, effect_id, run_id, node_execution_id, event_type, "
