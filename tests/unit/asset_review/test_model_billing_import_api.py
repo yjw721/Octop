@@ -844,6 +844,11 @@ async def test_billing_review_task_api_enforces_project_membership_and_assignmen
         model_ref="provider/model-a", operation="generation",
         provider_request_id="task-api-request", status="succeeded", latency_ms=1,
     )
+    repo.record_model_invocation(
+        project_id=project_id, report_id=None, actor_user_id=owner_id,
+        model_ref="provider/model-a", operation="generation",
+        provider_request_id="task-api-request", status="succeeded", latency_ms=2,
+    )
     records = [{"id": "task-api-row", "request_id": "task-api-request",
                 "model": "provider/model-a", "operation": "generation",
                 "currency": "USD", "amount": "0.1"}]
