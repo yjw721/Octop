@@ -71,6 +71,26 @@ export interface AssetReviewWorkflowRecoveryAnalysis {
   automatic_replay_reason: string;
 }
 
+export interface AssetReviewWorkflowRecoveryApproval {
+  approval_id: string;
+  run_id: string;
+  requested_by: number;
+  requested_at: number;
+  rationale: string;
+  analysis: AssetReviewWorkflowRecoveryAnalysis;
+  status: "pending" | "approved" | "rejected";
+  decided_by?: number | null;
+  decided_at?: number | null;
+  decision_comment: string;
+  events: Array<{
+    event_id: string;
+    event_type: "requested" | "approved" | "rejected";
+    actor_user_id: number;
+    comment: string;
+    created_at: number;
+  }>;
+}
+
 export interface AssetReviewWorkflowRun {
   run_id: string;
   workflow_id: string;
@@ -346,6 +366,24 @@ export const assetReviewApi = {
   analyzeWorkflowRunRecovery: (runId: string) =>
     request<{ analysis: AssetReviewWorkflowRecoveryAnalysis }>(
       `/asset-review/workflow-runs/${encodeURIComponent(runId)}/recovery-analysis`,
+    ),
+  listWorkflowRecoveryApprovals: (runId: string) =>
+    request<{ items: AssetReviewWorkflowRecoveryApproval[] }>(
+      `/asset-review/workflow-runs/${encodeURIComponent(runId)}/recovery-approvals`,
+    ),
+  requestWorkflowRecoveryApproval: (runId: string, rationale: string) =>
+    request<{ approval: AssetReviewWorkflowRecoveryApproval; replay_enqueued: false }>(
+      `/asset-review/workflow-runs/${encodeURIComponent(runId)}/recovery-approvals`,
+      { method: "POST", body: JSON.stringify({ rationale }) },
+    ),
+  decideWorkflowRecoveryApproval: (
+    approvalId: string,
+    decision: "approved" | "rejected",
+    comment: string,
+  ) =>
+    request<{ approval: AssetReviewWorkflowRecoveryApproval; replay_enqueued: false }>(
+      `/asset-review/recovery-approvals/${encodeURIComponent(approvalId)}/decision`,
+      { method: "POST", body: JSON.stringify({ decision, comment }) },
     ),
   retryWorkflowRun: (runId: string) =>
     request<{ run: AssetReviewWorkflowRun }>(
