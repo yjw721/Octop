@@ -294,3 +294,15 @@ def test_coordinated_restore_preflights_archive_before_safety_snapshot_and_mutat
 def test_coordinated_restore_inherits_exported_backup_writer_configuration() -> None:
     script = (DOCKER_DIR / "restore_asset_review_bundle.sh").read_text(encoding="utf-8")
     assert "OCTOP_RESTORE_WRITER_SERVICES:-${OCTOP_BACKUP_WRITER_SERVICES:-$(read_env_setting OCTOP_BACKUP_WRITER_SERVICES)}" in script
+
+
+def test_coordinated_restore_seals_and_revalidates_reusable_safety_bundle_before_drop() -> None:
+    script = (DOCKER_DIR / "restore_asset_review_bundle.sh").read_text(encoding="utf-8")
+    assert 'database.dump"' in script
+    assert 'documents.tar.gz"' in script
+    assert '"seal-snapshot"' in script
+    assert '"--expected-batch-id" "$(basename "$SAFETY_DIR")"' in script
+    assert script.index('"seal-snapshot"') < script.index('"--expected-batch-id" "$(basename "$SAFETY_DIR")"')
+    assert script.index('"--expected-batch-id" "$(basename "$SAFETY_DIR")"') < script.index('dropdb --if-exists --force')
+    assert "database-before.dump" not in script
+    assert "documents-before.tar.gz" not in script
