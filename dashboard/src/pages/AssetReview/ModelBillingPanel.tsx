@@ -1378,7 +1378,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             });
             message.success(reviewDecision === "confirm" ? "已人工确认匹配" : "已驳回该账单匹配");
             setReviewLine(undefined);
-            await Promise.all([loadLines(activeImportId, linePage), load()]);
+            await Promise.all([loadLines(activeImportId, linePage), load(), loadReviewTasks(reviewTaskPage)]);
           } catch (error) {
             message.error(error instanceof Error ? error.message : "人工复核失败");
           } finally {
