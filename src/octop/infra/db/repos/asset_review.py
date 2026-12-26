@@ -78,6 +78,112 @@ class AssetReviewRepo:
             result["metadata"] = json.loads(result.pop("metadata_json") or "{}")
         return result
 
+    _PROJECT_MEMBER_ROLES = {
+        "preparer",
+        "professional_reviewer",
+        "independent_reviewer",
+        "viewer",
+    }
+
+    def list_project_members(self, project_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT m.project_id, m.user_id, m.role, m.added_by, m.created_at, "
+                "u.username, u.display_name, u.email, u.disabled "
+                "FROM asset_review_project_members m JOIN users u ON u.id = m.user_id "
+                "WHERE m.project_id = ? ORDER BY CASE m.role WHEN 'project_owner' THEN 0 "
+                "WHEN 'preparer' THEN 1 WHEN 'professional_reviewer' THEN 2 "
+                "WHEN 'independent_reviewer' THEN 3 ELSE 4 END, u.username",
+                (project_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_project_member(self, project_id: str, user_id: int) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT project_id, user_id, role, added_by, created_at "
+                "FROM asset_review_project_members WHERE project_id = ? AND user_id = ?",
+                (project_id, user_id),
+            ).fetchone()
+        return self._dict(row)
+
+    def add_project_member(
+        self, *, project_id: str, user_id: int, role: str, added_by: int
+    ) -> dict[str, Any]:
+        if role not in self._PROJECT_MEMBER_ROLES:
+            raise ValueError("unsupported project member role")
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            project_sql = "SELECT owner_user_id FROM asset_review_projects WHERE project_id = ?"
+            if self._db.dialect == "postgresql":
+                project_sql += " FOR UPDATE"
+            project = conn.execute(project_sql, (project_id,)).fetchone()
+            if project is None:
+                raise ValueError("project not found")
+            if int(project["owner_user_id"]) == user_id:
+                raise ValueError("project owner already has the owner role")
+            user = conn.execute(
+                "SELECT id, disabled FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            if user is None or bool(user["disabled"]):
+                raise ValueError("project member must be an active user")
+            conn.execute(
+                "INSERT INTO asset_review_project_members "
+                "(project_id, user_id, role, added_by, created_at) VALUES (?, ?, ?, ?, ?)",
+                (project_id, user_id, role, added_by, ts),
+            )
+        member = self.get_project_member(project_id, user_id)
+        if member is None:
+            raise RuntimeError("project member insert failed")
+        return member
+
+    def update_project_member_role(
+        self, *, project_id: str, user_id: int, role: str
+    ) -> dict[str, Any] | None:
+        if role not in self._PROJECT_MEMBER_ROLES:
+            raise ValueError("unsupported project member role")
+        with self._db.transaction() as conn:
+            project_sql = "SELECT owner_user_id FROM asset_review_projects WHERE project_id = ?"
+            if self._db.dialect == "postgresql":
+                project_sql += " FOR UPDATE"
+            project = conn.execute(project_sql, (project_id,)).fetchone()
+            if project is None:
+                return None
+            if int(project["owner_user_id"]) == user_id:
+                raise ValueError("project owner role cannot be changed")
+            cursor = conn.execute(
+                "UPDATE asset_review_project_members SET role = ? "
+                "WHERE project_id = ? AND user_id = ?",
+                (role, project_id, user_id),
+            )
+            if cursor.rowcount == 0:
+                return None
+        return self.get_project_member(project_id, user_id)
+
+    def remove_project_member(self, *, project_id: str, user_id: int) -> bool:
+        with self._db.transaction() as conn:
+            project_sql = "SELECT owner_user_id FROM asset_review_projects WHERE project_id = ?"
+            if self._db.dialect == "postgresql":
+                project_sql += " FOR UPDATE"
+            project = conn.execute(project_sql, (project_id,)).fetchone()
+            if project is None:
+                return False
+            if int(project["owner_user_id"]) == user_id:
+                raise ValueError("project owner cannot be removed from project")
+            cursor = conn.execute(
+                "DELETE FROM asset_review_project_members WHERE project_id = ? AND user_id = ?",
+                (project_id, user_id),
+            )
+            return cursor.rowcount > 0
+
+    def get_project_member_role(self, project_id: str, user_id: int) -> str | None:
+        if (project := self.get_project(project_id)) is None:
+            return None
+        if int(project["owner_user_id"]) == user_id:
+            return "project_owner"
+        member = self.get_project_member(project_id, user_id)
+        return str(member["role"]) if member is not None else None
+
     def create_fact_version(
         self,
         *,
