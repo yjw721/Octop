@@ -35,6 +35,7 @@ def test_billing_mapping_and_import_are_configurable_and_idempotent(
         project_id=project_id,
         actor_user_id=owner_id,
         provider_key="provider.custom",
+        model_provider_name="local-provider",
         mapping_version="2026-01",
         field_map={
             "external_record_key": "record.id",
@@ -49,6 +50,7 @@ def test_billing_mapping_and_import_are_configurable_and_idempotent(
         },
     )
     assert mapping["mapping"]["field_map"]["model_ref"] == "model"
+    assert mapping["mapping"]["model_provider_name"] == "local-provider"
 
     rows = [{
         "record": {"id": "line-001"},
