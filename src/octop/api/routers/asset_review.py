@@ -2645,19 +2645,13 @@ async def list_project_billing_notification_events(
 ) -> dict[str, Any]:
     repo = _repo(server)
     _project_or_404(repo, project_id, user)
-    if repo.list_billing_notifications(
-        project_id=project_id, limit=200,
-    )["total"] < 0:
-        raise HTTPException(status_code=404, detail="billing notification not found")
-    notification = repo.list_billing_notifications(
-        project_id=project_id, limit=200,
-    )
-    if not any(item["notification_id"] == notification_id for item in notification["items"]):
-        raise HTTPException(status_code=404, detail="billing notification not found")
-    return repo.list_billing_notification_events(
+    result = repo.list_billing_notification_events(
         project_id=project_id, notification_id=notification_id,
         limit=limit, offset=offset,
     )
+    if result["total"] == 0:
+        raise HTTPException(status_code=404, detail="billing notification not found")
+    return result
 
 
 @router.get("/projects/{project_id}/billing-review-tasks/sla-summary")
