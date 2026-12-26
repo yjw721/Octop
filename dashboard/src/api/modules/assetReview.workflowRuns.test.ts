@@ -77,6 +77,8 @@ describe("assetReviewApi.analyzeWorkflowRunRecovery", () => {
         affected_node_ids: ["writer", "assemble"],
         candidate_pending_node_ids: ["assemble"],
         blocked_downstream_nodes: [],
+        node_recovery_policies: [],
+        policy_blocked_node_ids: [],
         unaffected_node_ids: ["source"],
         requires_operator_review: false,
         requires_operator_approval: true,
