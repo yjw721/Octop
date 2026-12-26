@@ -7,6 +7,7 @@ import type {
   AssetReviewBillingAnalytics,
   AssetReviewBillingReviewTask,
   AssetReviewBillingReviewTaskEvent,
+  AssetReviewBillingReviewTaskDetail,
   AssetReviewProjectMember,
   AssetReviewBillingImport,
   AssetReviewBillingImportBatch,
@@ -92,6 +93,9 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [reviewTaskTotal, setReviewTaskTotal] = useState(0);
   const [reviewTaskPage, setReviewTaskPage] = useState(1);
   const reviewTaskPageSize = 20;
+  const [reviewTaskDetailOpen, setReviewTaskDetailOpen] = useState(false);
+  const [reviewTaskDetailLoading, setReviewTaskDetailLoading] = useState(false);
+  const [reviewTaskDetail, setReviewTaskDetail] = useState<AssetReviewBillingReviewTaskDetail>();
   const [reviewTaskHistoryOpen, setReviewTaskHistoryOpen] = useState(false);
   const [reviewTaskHistory, setReviewTaskHistory] = useState<AssetReviewBillingReviewTaskEvent[]>([]);
   const [reviewTaskHistoryLoading, setReviewTaskHistoryLoading] = useState(false);
@@ -181,6 +185,19 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       await loadReviewTasks(reviewTaskPage);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "更新复核任务失败");
+    }
+  };
+
+  const openReviewTaskDetail = async (task: AssetReviewBillingReviewTask) => {
+    setReviewTaskDetailLoading(true);
+    try {
+      const detail = await assetReviewApi.getBillingReviewTaskDetail(projectId, task.task_id);
+      setReviewTaskDetail(detail);
+      setReviewTaskDetailOpen(true);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "复核任务详情加载失败");
+    } finally {
+      setReviewTaskDetailLoading(false);
     }
   };
 
@@ -852,6 +869,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
                   {task.status === "assigned" && (
                     <Button size="small" onClick={() => void updateReviewTask(task, { status: "in_progress" })}>开始处理</Button>
                   )}
+                  <Button size="small" onClick={() => void openReviewTaskDetail(task)} loading={reviewTaskDetailLoading}>详情</Button>
                   <Button size="small" onClick={() => void openReviewTaskHistory(task)}>历史</Button>
                 </Space>
               ),
@@ -1244,6 +1262,58 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           }}
           locale={{ emptyText: <Empty description="当前批次没有账单明细" /> }}
         />
+      </Modal>
+      <Modal
+        title="账单复核任务详情与证据"
+        open={reviewTaskDetailOpen}
+        onCancel={() => setReviewTaskDetailOpen(false)}
+        footer={<Button onClick={() => setReviewTaskDetailOpen(false)}>关闭</Button>}
+        width={960}
+      >
+        {reviewTaskDetail && (
+          <Space direction="vertical" style={{ width: "100%" }} size="middle">
+            <Typography.Title level={5}>任务信息</Typography.Title>
+            <Typography.Paragraph>
+              任务 ID：{reviewTaskDetail.task_id}；状态：{reviewTaskDetail.status}；负责人：{reviewTaskDetail.assignee_username || reviewTaskDetail.assigned_to || "未分配"}
+            </Typography.Paragraph>
+            <Typography.Paragraph>
+              来源：{reviewTaskDetail.source_filename}；记录：{reviewTaskDetail.billing_line.external_record_key}；账单状态：{reviewTaskDetail.billing_line.match_status}
+            </Typography.Paragraph>
+            <Typography.Title level={5}>标准化账单数据</Typography.Title>
+            <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 240, overflow: "auto" }}>
+              {JSON.stringify(reviewTaskDetail.billing_line.normalized_record, null, 2)}
+            </pre>
+            <Typography.Title level={5}>原始账单记录</Typography.Title>
+            <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 240, overflow: "auto" }}>
+              {JSON.stringify(reviewTaskDetail.billing_line.raw_record, null, 2)}
+            </pre>
+            <Typography.Title level={5}>校验错误与差异依据</Typography.Title>
+            <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 200, overflow: "auto" }}>
+              {JSON.stringify({
+                validation_errors: reviewTaskDetail.billing_line.validation_errors,
+                discrepancy: reviewTaskDetail.billing_line.discrepancy,
+              }, null, 2)}
+            </pre>
+            <Typography.Title level={5}>候选模型调用</Typography.Title>
+            <Table
+              rowKey="invocation_id"
+              size="small"
+              pagination={false}
+              dataSource={reviewTaskDetail.billing_line.candidate_invocations}
+              columns={[
+                { title: "调用 ID", dataIndex: "invocation_id", key: "invocation_id", ellipsis: true },
+                { title: "模型", dataIndex: "model_ref", key: "model_ref" },
+                { title: "操作", dataIndex: "operation", key: "operation" },
+                { title: "状态", dataIndex: "status", key: "status" },
+                { title: "Token", key: "tokens", render: (_, item) => item.total_tokens ?? ((item.input_tokens ?? 0) + (item.output_tokens ?? 0)) },
+                { title: "成本", key: "cost", render: (_, item) => item.total_cost == null ? "未估算" : `${item.pricing_currency || ""} ${item.total_cost}` },
+                { title: "操作", key: "copy", render: (_, item) => <Button size="small" onClick={() => { void navigator.clipboard?.writeText(item.invocation_id); message.success("已复制调用 ID"); }}>复制 ID</Button> },
+              ]}
+              locale={{ emptyText: <Empty description="没有可展示的候选调用" /> }}
+              scroll={{ x: 800 }}
+            />
+          </Space>
+        )}
       </Modal>
       <Modal
         title="复核任务操作历史"
