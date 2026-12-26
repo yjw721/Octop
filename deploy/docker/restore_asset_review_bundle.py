@@ -170,7 +170,7 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("manifest contains duplicate object keys")
+            raise ValueError("JSON input contains duplicate object keys")
         result[key] = value
     return result
 
@@ -262,8 +262,17 @@ def _read_schema_status(path: Path) -> dict[str, Any]:
     if info.st_size > 1024 * 1024:
         os.close(descriptor)
         raise ValueError("schema status file exceeds the 1 MiB validation limit")
-    with os.fdopen(descriptor, "r", encoding="utf-8") as stream:
-        status = json.load(stream, object_pairs_hook=_unique_object)
+    with os.fdopen(descriptor, "rb") as stream:
+        raw = stream.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        raise ValueError("schema status file exceeds the 1 MiB validation limit")
+    try:
+        status = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_object,
+        )
+    except UnicodeDecodeError as exc:
+        raise ValueError("schema status file must be UTF-8 JSON") from exc
     if not isinstance(status, dict):
         raise ValueError("schema status must be a JSON object")
     return status
