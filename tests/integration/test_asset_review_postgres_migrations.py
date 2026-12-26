@@ -156,6 +156,30 @@ def test_asset_review_postgres_migrations_033_through_059() -> None:
                 "source_sheet_name", "status", "source_sha256", "import_id",
                 "parsed_record_count", "error_message", "attempt_count",
             }.issubset(batch_item_columns)
+            assert "asset_review_billing_import_batches" in workflow_tables
+            assert "asset_review_billing_import_batch_items" in workflow_tables
+            billing_import_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s AND table_name = 'asset_review_billing_imports'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert "source_sheet_name" in billing_import_columns
+            batch_item_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s AND table_name = 'asset_review_billing_import_batch_items'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {
+                "batch_item_id", "batch_id", "item_index", "source_filename",
+                "source_sheet_name", "status", "source_sha256", "import_id",
+                "parsed_record_count", "error_message", "attempt_count",
+            }.issubset(batch_item_columns)
             side_effect_columns = {
                 row[0]
                 for row in conn.execute(
