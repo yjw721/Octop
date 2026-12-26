@@ -96,8 +96,9 @@ OCTOP_POSTGRES_IMAGE_REF=pgvector/pgvector:pg16 \
   bash deploy/docker/export_asset_review_offline.sh
 ```
 
-The resulting archive is written under `dist/offline/` by default. Transfer it
-to the intranet host, extract it, follow its `INSTALL.md`, verify
+The resulting archive and a portable `.sha256` sidecar are written under
+`dist/offline/` by default. On the intranet host, verify the archive sidecar
+before extraction, then follow the package `INSTALL.md`, verify the internal
 `SHA256SUMS`, load `images/asset-review-images.tar`, configure a private
 `.env` file and start the three Compose overlays. The offline overlay starts
 PostgreSQL locally; it is an alternative to the external-PostgreSQL deployment
