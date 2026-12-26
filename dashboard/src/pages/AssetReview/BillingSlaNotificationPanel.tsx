@@ -330,12 +330,24 @@ export default function BillingSlaNotificationPanel({ projectId }: { projectId: 
         dataSource={rules}
         columns={[
           { title: "任务类型", dataIndex: "task_type", key: "task_type" },
-          { title: "触发", dataIndex: "trigger_type", key: "trigger_type", render: (value: string) => value === "before_due" ? "截止前" : "逾期后" },
+          {
+            title: "触发",
+            dataIndex: "trigger_type",
+            key: "trigger_type",
+            render: (value: string) => value === "before_due" ? "截止前" : "逾期后",
+          },
           { title: "阈值（秒）", dataIndex: "threshold_seconds", key: "threshold_seconds" },
           { title: "升级级别", dataIndex: "escalation_level", key: "escalation_level" },
           { title: "接收人", dataIndex: "recipient_strategy", key: "recipient_strategy" },
           { title: "渠道", dataIndex: "channel_key", key: "channel_key" },
-          { title: "状态", dataIndex: "enabled", key: "enabled", render: (value: boolean) => <Tag color={value ? "success" : "default"}>{value ? "启用" : "停用"}</Tag> },
+          {
+            title: "状态",
+            dataIndex: "enabled",
+            key: "enabled",
+            render: (value: boolean) => (
+              <Tag color={value ? "success" : "default"}>{value ? "启用" : "停用"}</Tag>
+            ),
+          },
           {
             title: "操作", key: "actions",
             render: (_, rule) => (
@@ -364,12 +376,39 @@ export default function BillingSlaNotificationPanel({ projectId }: { projectId: 
         columns={[
           { title: "任务", dataIndex: "task_id", key: "task_id", ellipsis: true },
           { title: "渠道", dataIndex: "channel_key", key: "channel_key" },
-          { title: "接收人", dataIndex: "recipient_user_id", key: "recipient_user_id", render: (value?: number | null) => value ?? "—" },
-          { title: "状态", dataIndex: "status", key: "status", render: (value: string) => <Tag color={value === "sent" ? "success" : value === "dead" ? "error" : "default"}>{value}</Tag> },
+          {
+            title: "接收人",
+            dataIndex: "recipient_user_id",
+            key: "recipient_user_id",
+            render: (value?: number | null) => value ?? "—",
+          },
+          {
+            title: "状态",
+            dataIndex: "status",
+            key: "status",
+            render: (value: string) => (
+              <Tag color={value === "sent" ? "success" : value === "dead" ? "error" : "default"}>
+                {value}
+              </Tag>
+            ),
+          },
           { title: "尝试次数", dataIndex: "attempt_count", key: "attempt_count" },
-          { title: "可重试时间", dataIndex: "available_at", key: "available_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+          {
+            title: "可重试时间",
+            dataIndex: "available_at",
+            key: "available_at",
+            render: (value: number) => new Date(value * 1000).toLocaleString(),
+          },
           { title: "最近错误", dataIndex: "last_error", key: "last_error", ellipsis: true },
-          { title: "历史", key: "events", render: (_, row) => <Button size="small" onClick={() => void openEvents(row.notification_id)}>查看事件</Button> },
+          {
+            title: "历史",
+            key: "events",
+            render: (_, row) => (
+              <Button size="small" onClick={() => void openEvents(row.notification_id)}>
+                查看事件
+              </Button>
+            ),
+          },
         ]}
         locale={{ emptyText: "暂无待发送通知" }}
       />
@@ -389,9 +428,24 @@ export default function BillingSlaNotificationPanel({ projectId }: { projectId: 
           columns={[
             { title: "事件", dataIndex: "event_type", key: "event_type" },
             { title: "尝试次数", dataIndex: "attempt_number", key: "attempt_number" },
-            { title: "Worker", dataIndex: "worker_id", key: "worker_id", render: (value?: string | null) => value || "—" },
-            { title: "时间", dataIndex: "created_at", key: "created_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
-            { title: "详情", dataIndex: "detail", key: "detail", render: (value: Record<string, unknown>) => JSON.stringify(value) },
+            {
+              title: "Worker",
+              dataIndex: "worker_id",
+              key: "worker_id",
+              render: (value?: string | null) => value || "—",
+            },
+            {
+              title: "时间",
+              dataIndex: "created_at",
+              key: "created_at",
+              render: (value: number) => new Date(value * 1000).toLocaleString(),
+            },
+            {
+              title: "详情",
+              dataIndex: "detail",
+              key: "detail",
+              render: (value: Record<string, unknown>) => JSON.stringify(value),
+            },
           ]}
         />
       </Modal>
