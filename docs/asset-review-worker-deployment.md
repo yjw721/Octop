@@ -297,3 +297,14 @@ mismatches and duplicate runtime IDs. These tests are committed but have not
 been executed in this development session. The analysis is not yet exposed as
 an API or Dashboard action; those are separate authorization and presentation
 steps.
+
+
+## 多节点失败恢复影响分析 API
+
+- `GET /api/asset-review/workflow-runs/{run_id}/recovery-analysis` 对已持久化的 DAG 执行只读影响分析。
+- 项目任务仅向项目成员开放；无项目归属的任务仅向创建者和系统管理员开放。未授权访问统一返回 404。
+- 返回失败节点、传递下游影响节点、尚未执行的候选节点、阻断节点及不受影响节点。
+- 响应不包含工作流原始输入、节点 output、错误详情或事件 payload，避免分析接口扩大敏感数据暴露面。
+- 配置损坏或配置节点与持久化运行节点不一致时返回 409，不尝试修复或重放。
+- `automatic_replay_permitted` 固定为 false，`requires_operator_approval` 固定为 true。此接口不修改任务状态、不清理租约、不重置尝试次数，也不入队。
+- Dashboard 仅在失败的多节点任务详情中展示分析入口；分析结果用于人工判断，不提供自动恢复操作。
