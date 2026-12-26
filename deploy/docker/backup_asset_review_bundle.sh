@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Create one coordinated PostgreSQL + Asset Review document-volume backup batch.
 set -euo pipefail
+umask 077
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="${OCTOP_COMPOSE_ENV_FILE:-$REPO_ROOT/.env}"
@@ -165,7 +166,6 @@ DATABASE_FILE="database.dump"
 DOCUMENTS_FILE="documents.tar.gz"
 DATABASE_PATH="$STAGE_DIR/$DATABASE_FILE"
 DOCUMENTS_PATH="$STAGE_DIR/$DOCUMENTS_FILE"
-chmod 600 "$STAGE_DIR"
 echo "Creating PostgreSQL backup component..."
 compose exec -T postgres pg_dump --format=custom --no-owner --no-acl \
     --username="$PG_USER" --dbname="$PG_DB" > "$DATABASE_PATH"
