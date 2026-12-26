@@ -2908,7 +2908,7 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
     sql = path.read_text(encoding="utf-8")
-    if version in {41, 43, 48}:
+    if version in {41, 43, 48, 50}:
         _apply_idempotent_asset_review_sqlite_migration(db, sql)
         return
     with db.connect() as conn:
