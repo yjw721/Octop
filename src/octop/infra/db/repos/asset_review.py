@@ -6727,6 +6727,7 @@ class AssetReviewRepo:
                 "AND asset_review_billing_notification_workers.status IN ('stopped', 'failed') "
                 "THEN excluded.heartbeat_at "
                 "WHEN excluded.status = 'running' "
+                "AND asset_review_billing_notification_workers.instance_token <> excluded.instance_token "
                 "AND asset_review_billing_notification_workers.heartbeat_at <= ? "
                 "THEN excluded.heartbeat_at "
                 "ELSE asset_review_billing_notification_workers.started_at END, "
