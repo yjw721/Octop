@@ -166,6 +166,15 @@ def test_workflow_rejects_duplicate_missing_and_cyclic_dependencies() -> None:
         )
 
 
+def test_workflow_rejects_malformed_node_and_retry_configuration() -> None:
+    with pytest.raises(ValueError, match="each workflow node must be an object"):
+        _spec([None])
+    with pytest.raises(ValueError, match="depends_on must be an array"):
+        _spec([{"node_id": "a", "agent_type": "a", "depends_on": "b"}])
+    with pytest.raises(ValueError, match="retry policy must be an object"):
+        _spec([{"node_id": "a", "agent_type": "a", "retry": []}])
+
+
 def test_workflow_rejects_out_of_range_execution_controls() -> None:
     with pytest.raises(ValueError, match="max_concurrency"):
         _spec([{"node_id": "a", "agent_type": "a"}], max_concurrency=0)
