@@ -20,6 +20,36 @@ export type AssetReviewProjectRole =
   | "independent_reviewer"
   | "viewer";
 
+export interface AssetReviewWorkflowNode {
+  node_execution_id: string;
+  node_id: string;
+  agent_type: string;
+  status: "pending" | "running" | "retry_wait" | "succeeded" | "failed" | "skipped" | "cancelled";
+  attempts: number;
+  max_attempts: number;
+  timeout_seconds: number;
+  retry_delay_seconds: number;
+  error_text: string;
+  output: Record<string, unknown>;
+  depends_on: string[];
+}
+
+export interface AssetReviewWorkflowRun {
+  run_id: string;
+  workflow_id: string;
+  project_id?: string | null;
+  report_id?: string | null;
+  created_by: number;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  created_at: number;
+  started_at?: number | null;
+  finished_at?: number | null;
+  input: Record<string, unknown>;
+  config: Record<string, unknown>;
+  nodes: AssetReviewWorkflowNode[];
+  events: Array<Record<string, unknown>>;
+}
+
 export interface AssetReviewProjectMember {
   project_id: string;
   user_id: number;
@@ -236,6 +266,19 @@ export const assetReviewApi = {
   activateStandardPackage: (packageId: string) =>
     request<{ package: AssetReviewStandardPackage }>(
       `/asset-review/standards/packages/${encodeURIComponent(packageId)}/activate`,
+      { method: "POST" },
+    ),
+  listWorkflowRuns: (projectId: string, status?: string) =>
+    request<{ items: AssetReviewWorkflowRun[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/workflow-runs${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+    ),
+  getWorkflowRun: (runId: string) =>
+    request<{ run: AssetReviewWorkflowRun }>(
+      `/asset-review/workflow-runs/${encodeURIComponent(runId)}`,
+    ),
+  cancelWorkflowRun: (runId: string) =>
+    request<{ run: AssetReviewWorkflowRun }>(
+      `/asset-review/workflow-runs/${encodeURIComponent(runId)}/cancel`,
       { method: "POST" },
     ),
   listReports: (projectId: string) =>
