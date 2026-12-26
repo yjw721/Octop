@@ -383,4 +383,42 @@ describe("assetReviewApi billing import contracts", () => {
     );
   });
 
+  it("lists, uploads and downloads immutable billing review task evidence", async () => {
+    vi.mocked(request).mockResolvedValueOnce({
+      items: [{
+        evidence_id: "evidence-1", project_id: "project-one", task_id: "task-1",
+        uploaded_by: 7, filename: "invoice.pdf", media_type: "application/pdf",
+        byte_size: 8, sha256: "a".repeat(64), description: "原始账单", created_at: 100,
+      }], total: 1, limit: 50, offset: 0,
+    });
+    const listed = await assetReviewApi.listBillingReviewTaskEvidence("project one", "task/1");
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project%20one/billing-review-tasks/task%2F1/evidence?limit=50&offset=0",
+    );
+    expect(listed.items).toHaveLength(1);
+
+    const file = new File(["evidence"], "invoice.pdf", { type: "application/pdf" });
+    vi.mocked(request).mockResolvedValueOnce({ evidence: listed.items[0] });
+    await assetReviewApi.uploadBillingReviewTaskEvidence("project one", "task/1", file, "原始账单");
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project%20one/billing-review-tasks/task%2F1/evidence",
+      {
+        method: "POST",
+        body: file,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Asset-Review-Filename": "invoice.pdf",
+          "X-Asset-Review-Evidence-Description": encodeURIComponent("原始账单"),
+        },
+      },
+    );
+
+    vi.mocked(requestBlob).mockResolvedValueOnce(new Blob(["evidence"]));
+    const blob = await assetReviewApi.downloadBillingReviewTaskEvidence("project one", "task/1", "evidence/1");
+    expect(requestBlob).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project%20one/billing-review-tasks/task%2F1/evidence/evidence%2F1/download",
+    );
+    expect(blob).toBeInstanceOf(Blob);
+  });
+
 });
