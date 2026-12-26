@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -140,17 +141,17 @@ async def test_worker_cancellation_waits_for_handler_cleanup(tmp_path: Path) -> 
     pool = SqlitePool(tmp_path / "durable-worker-cancellation.sqlite3")
     run_migrations(pool)
     repo = AssetReviewRepo(pool)
-    handler_started = __import__("asyncio").Event()
-    handler_cleanup_finished = __import__("asyncio").Event()
+    handler_started = asyncio.Event()
+    handler_cleanup_finished = asyncio.Event()
 
     async def handler(_context):
         handler_started.set()
         try:
-            await __import__("asyncio").Event().wait()
+            await asyncio.Event().wait()
         finally:
             # Model asynchronous provider/client cleanup that must finish before
             # the worker reports that its execution task has been cancelled.
-            await __import__("asyncio").sleep(0.02)
+            await asyncio.sleep(0.02)
             handler_cleanup_finished.set()
 
     workflow = repo.create_workflow_run(
@@ -170,10 +171,10 @@ async def test_worker_cancellation_waits_for_handler_cleanup(tmp_path: Path) -> 
     )
 
     try:
-        execution = __import__("asyncio").create_task(worker.run_once())
-        await __import__("asyncio").wait_for(handler_started.wait(), timeout=2)
+        execution = asyncio.create_task(worker.run_once())
+        await asyncio.wait_for(handler_started.wait(), timeout=2)
         execution.cancel()
-        with pytest.raises(__import__("asyncio").CancelledError):
+        with pytest.raises(asyncio.CancelledError):
             await execution
         assert handler_cleanup_finished.is_set()
         persisted = repo.get_workflow_run(workflow["run_id"])
