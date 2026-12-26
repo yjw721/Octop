@@ -365,6 +365,8 @@ class WorkflowWorker:
         ) if input_mapping else dict(run.get("input", {}))
         context = {
             "workflow_id": run["workflow_id"],
+            "workflow_run_id": run["run_id"],
+            "node_execution_id": node_execution_id,
             "node_id": claimed["node_id"],
             "agent_type": claimed["agent_type"],
             "input": mapped_input,
