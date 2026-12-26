@@ -238,6 +238,7 @@ export interface AssetReviewBillingImportLine {
   amount?: string | null;
   input_tokens?: number | null;
   output_tokens?: number | null;
+  matched_invocation_id?: string | null;
   match_status: "pending" | "matched" | "ambiguous" | "unmatched" | "mismatch" | "ignored";
   validation_errors: string[];
   raw_record: Record<string, unknown>;
