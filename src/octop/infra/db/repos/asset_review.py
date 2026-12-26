@@ -6885,6 +6885,68 @@ class AssetReviewRepo:
         result["payload"] = json.loads(result.pop("payload_json"))
         return result
 
+    def replay_dead_billing_notification(
+        self, *, project_id: str, notification_id: str,
+        actor_user_id: int, rationale: str, now: int | None = None,
+    ) -> dict[str, Any]:
+        """Manually requeue one dead notification with immutable audit history."""
+        normalized_rationale = rationale.strip()
+        if not normalized_rationale or len(normalized_rationale) > 4000:
+            raise ValueError("replay rationale must contain 1 to 4000 characters")
+        if actor_user_id <= 0:
+            raise ValueError("actor_user_id must be positive")
+        replayed_at = now_ts() if now is None else int(now)
+        if replayed_at < 0:
+            raise ValueError("now must be non-negative")
+        with self._db.transaction() as conn:
+            query = (
+                "SELECT o.*, t.status AS task_status, t.due_at AS current_due_at "
+                "FROM asset_review_billing_notification_outbox o "
+                "JOIN asset_review_billing_review_tasks t ON t.project_id = o.project_id "
+                "AND t.task_id = o.task_id WHERE o.project_id = ? AND o.notification_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE OF o, t"
+            row = conn.execute(query, (project_id, notification_id)).fetchone()
+            if row is None:
+                raise LookupError("billing notification not found")
+            if row["status"] != "dead":
+                raise ValueError("only dead-letter notifications can be manually replayed")
+            if (
+                row["task_status"] not in {"open", "assigned", "in_progress"}
+                or row["current_due_at"] is None
+                or int(row["current_due_at"]) != int(row["task_due_at"])
+            ):
+                raise ValueError("notification task state or deadline is no longer current")
+            previous_attempt_count = int(row["attempt_count"])
+            updated = conn.execute(
+                "UPDATE asset_review_billing_notification_outbox SET status = 'pending', "
+                "attempt_count = 0, available_at = ?, lease_owner = NULL, "
+                "lease_expires_at = NULL, last_error = NULL, sent_at = NULL, updated_at = ? "
+                "WHERE project_id = ? AND notification_id = ? AND status = 'dead'",
+                (replayed_at, replayed_at, project_id, notification_id),
+            )
+            if not updated.rowcount:
+                raise ValueError("notification is no longer in dead-letter state")
+            conn.execute(
+                "INSERT INTO asset_review_billing_notification_events "
+                "(event_id, project_id, notification_id, event_type, attempt_number, "
+                "worker_id, detail_json, created_at) VALUES (?, ?, ?, 'retried', ?, NULL, ?, ?)",
+                (new_ulid(), project_id, notification_id, previous_attempt_count,
+                 json.dumps({"action": "manual_dead_letter_replay", "actor_user_id": actor_user_id,
+                             "rationale": normalized_rationale,
+                             "previous_attempt_count": previous_attempt_count},
+                            ensure_ascii=False, sort_keys=True), replayed_at),
+            )
+            updated_row = conn.execute(
+                "SELECT * FROM asset_review_billing_notification_outbox "
+                "WHERE project_id = ? AND notification_id = ?",
+                (project_id, notification_id),
+            ).fetchone()
+        result = dict(updated_row)
+        result["payload"] = json.loads(result.pop("payload_json") or "{}")
+        return result
+
     def list_billing_notification_events(
         self, *, project_id: str, notification_id: str,
         limit: int = 100, offset: int = 0,
