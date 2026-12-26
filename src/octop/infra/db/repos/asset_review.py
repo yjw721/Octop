@@ -3946,6 +3946,85 @@ class AssetReviewRepo:
                 "total": int(total["total"] if total is not None else 0),
                 "limit": limit, "offset": offset}
 
+    def create_billing_review_task_evidence(
+        self, *, project_id: str, task_id: str, evidence_id: str,
+        uploaded_by: int, filename: str, media_type: str, byte_size: int,
+        sha256: str, storage_key: str, description: str = "",
+    ) -> dict[str, Any]:
+        if not filename or len(filename) > 255:
+            raise ValueError("invalid evidence filename")
+        if not media_type or len(media_type) > 255:
+            raise ValueError("invalid evidence media type")
+        if not isinstance(byte_size, int) or isinstance(byte_size, bool) or byte_size <= 0:
+            raise ValueError("evidence byte size must be positive")
+        if len(sha256) != 64 or any(char not in "0123456789abcdef" for char in sha256):
+            raise ValueError("invalid evidence SHA-256")
+        description = description.strip()
+        if len(description) > 2000:
+            raise ValueError("evidence description cannot exceed 2000 characters")
+        now = now_ts()
+        with self._db.transaction() as conn:
+            task = conn.execute(
+                "SELECT task_id FROM asset_review_billing_review_tasks "
+                "WHERE project_id = ? AND task_id = ?",
+                (project_id, task_id),
+            ).fetchone()
+            if task is None:
+                raise LookupError("billing review task not found")
+            conn.execute(
+                "INSERT INTO asset_review_billing_review_task_evidence "
+                "(evidence_id, project_id, task_id, uploaded_by, filename, media_type, "
+                "byte_size, sha256, storage_key, description, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (evidence_id, project_id, task_id, uploaded_by, filename, media_type,
+                 byte_size, sha256, storage_key, description, now),
+            )
+            row = conn.execute(
+                "SELECT evidence_id, project_id, task_id, uploaded_by, filename, media_type, "
+                "byte_size, sha256, description, created_at "
+                "FROM asset_review_billing_review_task_evidence "
+                "WHERE project_id = ? AND task_id = ? AND evidence_id = ?",
+                (project_id, task_id, evidence_id),
+            ).fetchone()
+        return dict(row)
+
+    def get_billing_review_task_evidence(
+        self, *, project_id: str, task_id: str, evidence_id: str,
+    ) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_billing_review_task_evidence "
+                "WHERE project_id = ? AND task_id = ? AND evidence_id = ?",
+                (project_id, task_id, evidence_id),
+            ).fetchone()
+        return self._dict(row)
+
+    def list_billing_review_task_evidence(
+        self, *, project_id: str, task_id: str, limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid billing review evidence pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT evidence_id, project_id, task_id, uploaded_by, filename, media_type, "
+                "byte_size, sha256, description, created_at "
+                "FROM asset_review_billing_review_task_evidence "
+                "WHERE project_id = ? AND task_id = ? "
+                "ORDER BY created_at DESC, evidence_id DESC LIMIT ? OFFSET ?",
+                (project_id, task_id, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_review_task_evidence "
+                "WHERE project_id = ? AND task_id = ?",
+                (project_id, task_id),
+            ).fetchone()
+        return {
+            "items": [dict(row) for row in rows],
+            "total": int(total["total"] if total is not None else 0),
+            "limit": limit,
+            "offset": offset,
+        }
+
     def list_billing_reconciliation_events(
         self, *, project_id: str, import_id: str, line_id: str | None = None,
         limit: int = 50, offset: int = 0,
