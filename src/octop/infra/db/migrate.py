@@ -3350,9 +3350,15 @@ def _open_sqlite_migration_lock_file(lock_path: Path) -> Iterator[Any]:
             yield lock_file
         return
 
-    flags = os.O_CREAT | os.O_RDWR
+    nofollow_flag = getattr(os, "O_NOFOLLOW", None)
+    if nofollow_flag is None:
+        raise OSError(
+            errno.ENOTSUP,
+            "This platform cannot safely open the SQLite migration lock without following symlinks.",
+            str(lock_path),
+        )
+    flags = os.O_CREAT | os.O_RDWR | nofollow_flag
     flags |= getattr(os, "O_CLOEXEC", 0)
-    flags |= getattr(os, "O_NOFOLLOW", 0)
     flags |= getattr(os, "O_NONBLOCK", 0)
     descriptor = os.open(lock_path, flags, 0o600)
     try:
