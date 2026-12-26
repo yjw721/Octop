@@ -143,3 +143,14 @@ def test_bundle_verifier_rejects_unsafe_tar_members(
     result = _run_verify(batch, tmp_path / "extracted")
     assert result.returncode != 0
     assert not (tmp_path / "outside.txt").exists()
+
+
+
+def test_bundle_verifier_has_bounded_extraction_and_no_follow_file_creation() -> None:
+    source = HELPER.read_text(encoding="utf-8")
+    assert "OCTOP_RESTORE_MAX_DOCUMENT_FILES" in source
+    assert "OCTOP_RESTORE_MAX_DOCUMENT_BYTES" in source
+    assert "O_NOFOLLOW" in source
+    assert "member.issym()" not in source
+    assert "member.islnk()" not in source
+    assert "object_pairs_hook=_unique_object" in source
