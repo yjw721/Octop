@@ -3357,7 +3357,11 @@ def _open_sqlite_migration_lock_file(lock_path: Path) -> Iterator[Any]:
     descriptor = os.open(lock_path, flags, 0o600)
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise OSError(errno.EINVAL, "SQLite migration lock must be a regular file", str(lock_path))
+            raise OSError(
+                errno.EINVAL,
+                "SQLite migration lock must be a regular file",
+                str(lock_path),
+            )
         os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, "r+b") as lock_file:
             descriptor = -1
