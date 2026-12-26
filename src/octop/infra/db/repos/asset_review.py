@@ -3955,9 +3955,15 @@ class AssetReviewRepo:
             raise ValueError("invalid evidence filename")
         if not media_type or len(media_type) > 255:
             raise ValueError("invalid evidence media type")
-        if not isinstance(byte_size, int) or isinstance(byte_size, bool) or byte_size <= 0:
+        if (
+            not isinstance(byte_size, int)
+            or isinstance(byte_size, bool)
+            or byte_size <= 0
+        ):
             raise ValueError("evidence byte size must be positive")
-        if len(sha256) != 64 or any(char not in "0123456789abcdef" for char in sha256):
+        if len(sha256) != 64 or any(
+            char not in "0123456789abcdef" for char in sha256
+        ):
             raise ValueError("invalid evidence SHA-256")
         description = description.strip()
         if len(description) > 2000:
