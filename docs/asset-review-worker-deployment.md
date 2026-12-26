@@ -419,3 +419,14 @@ The cancellation path does not retry the model call, does not create a chapter
 draft, and does not mark an external side effect as failed. The invocation audit
 contains only prompt/response digests and metadata, never raw prompt or response
 content.
+
+
+## Model invocation timeout configuration
+
+Chapter-generation model calls use the validated environment variable
+`OCTOP_ASSET_REVIEW_MODEL_TIMEOUT_SECONDS`. The default is 150 seconds and the
+accepted range is 1–1800 seconds. The value is read for each invocation so
+deployments can tune provider latency without changing application code. Invalid,
+non-finite or out-of-range values fail closed with a service-configuration error;
+they are not silently clamped. The timeout only bounds the local await and does
+not prove that a provider stopped processing a timed-out request.
