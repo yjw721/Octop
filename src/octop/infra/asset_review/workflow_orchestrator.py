@@ -302,6 +302,28 @@ class WorkflowWorker:
                 resolved[target] = workflow_input.get(source)
         return resolved
 
+    async def run_forever(
+        self,
+        *,
+        stop_event: asyncio.Event,
+        idle_poll_seconds: float = 1.0,
+    ) -> None:
+        """Run one node at a time until shutdown is requested.
+
+        Horizontal scale is achieved by starting multiple worker processes with
+        distinct worker IDs. Per-run concurrency is enforced transactionally by
+        the repository, not by this polling loop.
+        """
+        poll_seconds = max(0.05, min(float(idle_poll_seconds), 60.0))
+        while not stop_event.is_set():
+            result = await self.run_once()
+            if result is not None:
+                continue
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=poll_seconds)
+            except TimeoutError:
+                continue
+
     async def run_once(self) -> dict[str, Any] | None:
         claimed = self._repository.claim_workflow_node(
             worker_id=self._worker_id, lease_seconds=self._lease_seconds
