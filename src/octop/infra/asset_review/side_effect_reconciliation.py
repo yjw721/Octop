@@ -6,7 +6,8 @@ This module never infers that an ambiguous external operation is safe to replay.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Protocol
 
 
 _RECONCILIATION_STATES = {
@@ -64,4 +65,106 @@ def assess_side_effect_reconciliation(
             "Submitted and unknown effects require provider-side lookup or operator verification.",
             "A provider lookup result of not-found is not sufficient for replay unless the provider guarantees authoritative absence.",
         ],
+    }
+
+
+@dataclass(frozen=True)
+class ProviderReconciliationResult:
+    """Minimal, payload-free outcome returned by a provider lookup adapter."""
+
+    status: str
+    external_reference: str = ""
+    response_sha256: str = ""
+    error_category: str = ""
+
+
+class ProviderReconciliationAdapter(Protocol):
+    async def lookup(
+        self,
+        *,
+        idempotency_key: str,
+        external_reference: str,
+    ) -> ProviderReconciliationResult:
+        """Look up an operation without creating or replaying it."""
+
+
+class ProviderReconciliationRegistry:
+    """Explicit allow-list of provider lookup adapters, keyed by config reference."""
+
+    def __init__(self) -> None:
+        self._adapters: dict[str, ProviderReconciliationAdapter] = {}
+
+    def register(
+        self,
+        provider_ref: str,
+        adapter: ProviderReconciliationAdapter,
+        *,
+        replace: bool = False,
+    ) -> None:
+        key = str(provider_ref or "").strip()
+        if not key or len(key) > 256:
+            raise ValueError("provider_ref must contain 1 to 256 characters")
+        if not callable(getattr(adapter, "lookup", None)):
+            raise ValueError("provider reconciliation adapter must implement lookup")
+        if key in self._adapters and not replace:
+            raise ValueError("provider reconciliation adapter is already registered")
+        self._adapters[key] = adapter
+
+    def get(self, provider_ref: str) -> ProviderReconciliationAdapter | None:
+        return self._adapters.get(provider_ref)
+
+
+async def reconcile_workflow_side_effect(
+    *,
+    repository: Any,
+    side_effect: Mapping[str, Any],
+    registry: ProviderReconciliationRegistry,
+    actor: str = "system",
+) -> dict[str, Any]:
+    """Query a provider and record only confirmed terminal outcomes.
+
+    A not_found result is deliberately non-authoritative: provider APIs may be
+    eventually consistent, so it never grants permission to submit again.
+    """
+    status = str(side_effect.get("status") or "")
+    if status not in {"submitted", "unknown"}:
+        raise ValueError("only submitted or unknown side effects can be reconciled")
+    provider_ref = str(side_effect.get("provider_ref") or "")
+    adapter = registry.get(provider_ref)
+    if adapter is None:
+        return {
+            "status": "adapter_unavailable",
+            "effect_id": side_effect.get("effect_id"),
+            "state_changed": False,
+            "automatic_replay_permitted": False,
+        }
+    result = await adapter.lookup(
+        idempotency_key=str(side_effect.get("provider_idempotency_key") or ""),
+        external_reference=str(side_effect.get("external_reference") or ""),
+    )
+    if not isinstance(result, ProviderReconciliationResult):
+        raise ValueError("provider adapter returned an invalid reconciliation result")
+    if result.status in {"pending", "not_found", "unknown"}:
+        return {
+            "status": result.status,
+            "effect_id": side_effect.get("effect_id"),
+            "state_changed": False,
+            "automatic_replay_permitted": False,
+        }
+    if result.status not in {"succeeded", "failed"}:
+        raise ValueError("provider adapter returned an unsupported reconciliation status")
+    updated = repository.finish_workflow_side_effect(
+        effect_id=str(side_effect["effect_id"]),
+        status=result.status,
+        actor=actor,
+        external_reference=result.external_reference,
+        response_sha256=result.response_sha256,
+        error_category=result.error_category,
+    )
+    return {
+        "status": result.status,
+        "effect_id": side_effect.get("effect_id"),
+        "state_changed": True,
+        "side_effect": updated,
+        "automatic_replay_permitted": False,
     }
