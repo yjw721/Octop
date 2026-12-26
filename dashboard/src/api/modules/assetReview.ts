@@ -284,6 +284,21 @@ export const assetReviewApi = {
       `/asset-review/reports/${encodeURIComponent(reportId)}/submit`,
       { method: "POST", body: JSON.stringify({ reviewer_user_id: reviewerUserId, comment }) },
     ),
+  reassignReportIndependentReviewer: (
+    reportId: string,
+    reviewerUserId: number,
+    comment: string,
+  ) =>
+    request<{ report: AssetReviewReport; events: AssetReviewReportWorkflowEvent[] }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/reassign-reviewer`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          reviewer_user_id: reviewerUserId,
+          comment,
+        }),
+      },
+    ),
   reviewReportSubmission: (
     reportId: string,
     decision: "approve" | "request_changes",
