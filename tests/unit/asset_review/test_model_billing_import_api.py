@@ -39,6 +39,9 @@ from octop.api.routers.asset_review import (
     get_project_billing_review_task_detail,
     update_project_billing_review_task,
     list_project_billing_review_task_events,
+    create_project_billing_review_task_note,
+    list_project_billing_review_task_notes,
+    BillingReviewTaskNoteWrite,
     upload_project_billing_review_task_evidence,
     list_project_billing_review_task_evidence,
     download_project_billing_review_task_evidence,
@@ -915,6 +918,29 @@ async def test_billing_review_task_api_enforces_project_membership_and_assignmen
         project_id=project_id, task_id=task_id, server=server, user=_user(assignee_id),
     )
     assert events["total"] == 4
+    created_note = await create_project_billing_review_task_note(
+        project_id=project_id, task_id=task_id,
+        body=BillingReviewTaskNoteWrite(
+            note_type="review", content="请补充模型调用与账单的差异解释",
+        ),
+        server=server, user=_user(assignee_id),
+    )
+    note_id = created_note["note"]["note_id"]
+    assert created_note["note"]["created_by"] == assignee_id
+    listed_notes = await list_project_billing_review_task_notes(
+        project_id=project_id, task_id=task_id, server=server, user=_user(owner_id),
+    )
+    assert listed_notes["total"] == 1
+    assert listed_notes["items"][0]["note_id"] == note_id
+    with pytest.raises(HTTPException) as decision_denied:
+        await create_project_billing_review_task_note(
+            project_id=project_id, task_id=task_id,
+            body=BillingReviewTaskNoteWrite(
+                note_type="decision", content="最终复核决定",
+            ),
+            server=server, user=_user(assignee_id),
+        )
+    assert decision_denied.value.status_code == 403
     with pytest.raises(HTTPException) as denied:
         await list_project_billing_review_tasks(
             project_id=project_id, server=server, user=_user(outsider_id),
