@@ -370,7 +370,7 @@ Migration 049 新增持久化副作用账本与事件表：
 
 ## Provider 对账适配器与只读核查 API
 
-当前增量增加 `side_effect_reconciliation.py`：
+当前增量增加 `side_effect_reconciliation.py`，提供可显式注册的 Provider 查询适配器契约：
 
 - `ProviderReconciliationAdapter` 定义异步只读查询契约：按 provider 幂等键及可选外部引用查询既有操作，不得创建或重放操作。
 - `ProviderReconciliationRegistry` 通过显式 provider 配置引用注册适配器；重复注册默认拒绝。
@@ -381,7 +381,7 @@ Migration 049 新增持久化副作用账本与事件表：
 
 新增只读接口：
 
-`GET /asset-review/workflow-runs/{run_id}/side-effects`
+`GET /api/asset-review/workflow-runs/{run_id}/side-effects`
 
 支持可选 `node_execution_id` 过滤，按项目权限隔离。响应剔除 provider 幂等键、请求/响应摘要及事件元数据，只展示必要状态和事件索引。
 
