@@ -884,7 +884,7 @@ async def test_billing_review_task_api_enforces_project_membership_and_assignmen
     events = await list_project_billing_review_task_events(
         project_id=project_id, task_id=task_id, server=server, user=_user(assignee_id),
     )
-    assert events["total"] == 3
+    assert events["total"] == 4
     with pytest.raises(HTTPException) as denied:
         await list_project_billing_review_tasks(
             project_id=project_id, server=server, user=_user(outsider_id),
