@@ -96,6 +96,7 @@ class ModelBudgetWrite(BaseModel):
 
 class BillingMappingWrite(BaseModel):
     provider_key: str = Field(min_length=1, max_length=100)
+    model_provider_name: str = Field(default="", max_length=100)
     mapping_version: str = Field(min_length=1, max_length=100)
     field_map: dict[str, str] = Field(min_length=1)
     enabled: bool = True
@@ -1725,6 +1726,7 @@ async def save_project_billing_mapping_profile(
             provider_key=body.provider_key,
             mapping_version=body.mapping_version,
             field_map=body.field_map,
+            model_provider_name=body.model_provider_name,
             enabled=body.enabled,
         )
     except LookupError as exc:
