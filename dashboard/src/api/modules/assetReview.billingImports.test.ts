@@ -649,4 +649,55 @@ describe("assetReviewApi billing SLA contracts", () => {
       },
     );
   });
+
+  it("queries SLA notification delivery metrics with configurable filters", async () => {
+    vi.mocked(request).mockResolvedValueOnce({
+      total_notifications: 8,
+      pending: 1,
+      processing: 0,
+      sent: 5,
+      failed: 1,
+      dead: 1,
+      cancelled: 0,
+      average_delivery_seconds: 2.5,
+      average_attempts_for_delivery: 1.2,
+      delivery_success_rate: 5 / 6,
+      delivery_failure_rate: 1 / 6,
+      terminal_delivery_count: 6,
+      by_channel: [{
+        channel_key: "internal.inbox",
+        total_notifications: 8,
+        sent: 5,
+        failed: 1,
+        dead: 1,
+        cancelled: 0,
+      }],
+      by_task_type: [{
+        task_type: "custom-review",
+        total_notifications: 8,
+        sent: 5,
+        failed: 1,
+        dead: 1,
+        cancelled: 0,
+      }],
+      filters: { channel_key: "internal.inbox", task_type: "custom-review" },
+    });
+
+    const summary = await assetReviewApi.getBillingNotificationDeliverySummary(
+      "project-one",
+      {
+        channelKey: "internal.inbox",
+        taskType: "custom-review",
+        createdAfter: 100,
+        createdBefore: 200,
+      },
+    );
+
+    expect(summary.delivery_success_rate).toBe(5 / 6);
+    expect(summary.by_task_type[0].task_type).toBe("custom-review");
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/billing-notification-delivery-summary?channel_key=internal.inbox&task_type=custom-review&created_after=100&created_before=200",
+    );
+  });
+
 });
