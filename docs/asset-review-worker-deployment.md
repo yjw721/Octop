@@ -781,3 +781,8 @@ Reconciliation is explicitly triggered by a project manager. The first matching 
 A unique identity match stores the linked invocation and compares estimated cost only when the invocation has an estimated total and the currency codes match. A currency mismatch or unavailable estimate is recorded as a comparison state, not converted or treated as zero. A compared variance is informational and does not automatically reject the line, accept the import as an accounting result, change model cost records, or block report generation. An invocation already linked to another billing line is not linked again.
 
 Every evaluated line receives an append-only reconciliation event with the strategy, candidate count, result, metadata mismatch list and cost-comparison detail. Reconciliation is idempotent for rows no longer pending; PostgreSQL locks the import row while processing. Manual confirmation, rejection, rematching and configurable fallback tolerances remain later work.
+
+
+Human billing-line review
+
+Project owners and authorized project administrators can submit a manual decision for a reconciled billing line. A confirmation must identify one model invocation in the same project; the selected invocation cannot already be confirmed against another billing line. A rejection moves the line to ignored and clears its invocation link. Both decisions require a non-empty rationale and append a manual decision event containing the previous status, prior discrepancy evidence, selected invocation (when confirming), actor and timestamp. Pending lines must first pass through reconciliation. The review operation does not accept or post a billing batch to an accounting ledger.
