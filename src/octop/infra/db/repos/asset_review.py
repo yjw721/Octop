@@ -1524,7 +1524,7 @@ class AssetReviewRepo:
         ts = now_ts()
         with self._db.transaction() as conn:
             query = (
-                "SELECT r.*, p.owner_user_id, p.project_id FROM asset_review_reports r "
+                "SELECT r.*, p.owner_user_id FROM asset_review_reports r "
                 "JOIN asset_review_projects p ON p.project_id = r.project_id "
                 "WHERE r.report_id = ?"
             )
