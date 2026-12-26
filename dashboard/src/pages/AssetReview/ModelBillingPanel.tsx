@@ -471,11 +471,14 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     }
   };
 
-  const loadLines = async (importId: string, page = 1) => {
+  const loadLines = async (
+    importId: string, page = 1,
+    matchStatus: AssetReviewBillingImportLine["match_status"] | undefined = lineMatchStatus,
+  ) => {
     setLinesLoading(true);
     try {
       const result = await assetReviewApi.listBillingImportLines(projectId, importId, {
-        matchStatus: lineMatchStatus,
+        matchStatus,
         limit: linePageSize,
         offset: (page - 1) * linePageSize,
       });
@@ -989,7 +992,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             value={lineMatchStatus}
             onChange={(value) => {
               setLineMatchStatus(value);
-              if (activeImportId) void loadLines(activeImportId, 1);
+              if (activeImportId) void loadLines(activeImportId, 1, value);
             }}
             options={[
               { value: "pending", label: "待匹配" },
@@ -1002,7 +1005,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           />
           <Button onClick={() => {
             setLineMatchStatus(undefined);
-            if (activeImportId) void loadLines(activeImportId, 1);
+            if (activeImportId) void loadLines(activeImportId, 1, undefined);
           }}>清除筛选</Button>
         </Space>
         <Table
