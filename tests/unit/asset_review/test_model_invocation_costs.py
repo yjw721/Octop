@@ -194,6 +194,7 @@ def test_model_invocation_details_filter_and_paginate_without_prompt_content(
         actor_user_id=owner_id,
         model_ref="local/model-a",
         operation="chapter_generation",
+        provider_request_id="provider-request-unique",
         status="succeeded",
         latency_ms=100,
         input_tokens=10,
@@ -240,6 +241,7 @@ def test_model_invocation_details_filter_and_paginate_without_prompt_content(
     assert len(result["items"]) == 1
     item = result["items"][0]
     assert item["invocation_id"] == first["invocation_id"]
+    assert item["provider_request_id"] == "provider-request-unique"
     assert item["workflow_run_id"] == workflow_run_id
     assert item["node_execution_id"] == node_execution_id
     assert item["pricing_snapshot"] == {"version": "price-v1"}
