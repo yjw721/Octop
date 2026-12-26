@@ -62,6 +62,16 @@ async def test_billing_request_body_rejects_declared_oversize_without_streaming(
     assert request.consumed == 0
 
 
+
+@pytest.mark.asyncio
+async def test_billing_request_body_accepts_zero_padded_content_length() -> None:
+    request = _ChunkedRequest([b"data"], headers={"content-length": "0004"})
+
+    result = await _read_billing_request_body(request, max_bytes=4)
+
+    assert result == b"data"
+    assert request.consumed == 1
+
 @pytest.mark.asyncio
 async def test_billing_request_body_rejects_malformed_content_length() -> None:
     request = _ChunkedRequest([b"ignored"], headers={"content-length": "8x"})
