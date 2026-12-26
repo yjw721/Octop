@@ -140,12 +140,15 @@ class BillingNotificationWorkerService:
                 raise
             except Exception as exc:
                 structured = exc if isinstance(exc, BillingNotificationDeliveryError) else None
-                category = structured.category if structured is not None else ("timeout" if isinstance(exc, TimeoutError) else "provider_error")
+                category = (
+                    structured.category if structured is not None
+                    else ("timeout" if isinstance(exc, TimeoutError) else "provider_error")
+                )
                 retryable = structured.retryable if structured is not None else True
                 retry_after = structured.retry_after_seconds if structured is not None else None
                 retry_delay = self._retry_delay(int(item["attempt_count"]))
                 if retry_after is not None:
-                    retry_delay = min(max(retry_after, 0), self._retry_max_seconds)
+                    retry_delay = max(retry_delay, retry_after)
                 error = f"{type(exc).__name__}: {exc}"
                 result = self._repository.finish_billing_notification(
                     notification_id=item["notification_id"], worker_id=self._worker_id,
@@ -160,7 +163,11 @@ class BillingNotificationWorkerService:
                     self._metrics["dead_lettered"] += 1
                 self._metrics["last_error_at"] = int(time.time())
                 self._metrics["last_error_category"] = category
-                logger.warning("Billing notification delivery failed (notification_id=%s, channel=%s, category=%s)", item.get("notification_id"), item.get("channel_key"), category)
+                logger.warning(
+                    "Billing notification delivery failed "
+                    "(notification_id=%s, channel=%s, category=%s)",
+                    item.get("notification_id"), item.get("channel_key"), category,
+                )
             else:
                 self._repository.finish_billing_notification(
                     notification_id=item["notification_id"], worker_id=self._worker_id,
