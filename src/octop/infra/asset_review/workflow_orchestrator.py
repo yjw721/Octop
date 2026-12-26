@@ -253,3 +253,148 @@ class WorkflowOrchestrator:
         skipped = any(item.status == "skipped" for item in executions.values())
         status = "failed" if failed or skipped else "succeeded"
         return WorkflowExecution(workflow_id=spec.workflow_id, status=status, nodes=executions)
+
+class WorkflowWorker:
+    """Claim and execute one durable node using an application-supplied handler registry."""
+
+    def __init__(
+        self,
+        *,
+        repository: Any,
+        handlers: Mapping[str, NodeHandler],
+        worker_id: str,
+        lease_seconds: int = 60,
+    ) -> None:
+        if not worker_id.strip():
+            raise ValueError("worker_id is required")
+        self._repository = repository
+        self._handlers = dict(handlers)
+        self._worker_id = worker_id
+        self._lease_seconds = max(5, min(int(lease_seconds), 3600))
+
+    @staticmethod
+    def _resolve_input_mapping(
+        mapping: Mapping[str, str],
+        workflow_input: Mapping[str, Any],
+        dependency_outputs: Mapping[str, Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        resolved: dict[str, Any] = {}
+        for target, source in mapping.items():
+            if source == "$input":
+                resolved[target] = dict(workflow_input)
+            elif source.startswith("$nodes."):
+                _, _, dependency_id, *path = source.split(".")
+                value: Any = dependency_outputs.get(dependency_id)
+                for segment in path:
+                    if not isinstance(value, Mapping) or segment not in value:
+                        value = None
+                        break
+                    value = value[segment]
+                resolved[target] = value
+            else:
+                resolved[target] = workflow_input.get(source)
+        return resolved
+
+    async def run_once(self) -> dict[str, Any] | None:
+        claimed = self._repository.claim_workflow_node(
+            worker_id=self._worker_id, lease_seconds=self._lease_seconds
+        )
+        if claimed is None:
+            return None
+        node_execution_id = str(claimed["node_execution_id"])
+        lease_token = str(claimed["lease_token"])
+        run = self._repository.get_workflow_run(str(claimed["run_id"]))
+        if run is None:
+            return {"status": "orphaned", "node_execution_id": node_execution_id}
+        handler = self._handlers.get(str(claimed["agent_type"]))
+        if handler is None:
+            error = f"no handler registered for agent type {claimed['agent_type']!r}"
+            try:
+                self._repository.fail_workflow_node(
+                    node_execution_id=node_execution_id,
+                    lease_token=lease_token,
+                    error=error,
+                    worker_id=self._worker_id,
+                    retry_delay_seconds=int(claimed.get("retry_delay_seconds") or 0),
+                )
+            except ValueError:
+                return {"status": "lease_lost", "node_execution_id": node_execution_id}
+            return {"status": "failed", "node_execution_id": node_execution_id, "error": error}
+
+        nodes = {str(item["node_id"]): item for item in run["nodes"]}
+        dependencies = {
+            dependency: nodes.get(dependency, {}).get("output", {})
+            for dependency in claimed.get("depends_on", [])
+        }
+        input_mapping = claimed.get("input_mapping", {})
+        mapped_input = self._resolve_input_mapping(
+            input_mapping, run.get("input", {}), dependencies
+        ) if input_mapping else dict(run.get("input", {}))
+        context = {
+            "workflow_id": run["workflow_id"],
+            "node_id": claimed["node_id"],
+            "agent_type": claimed["agent_type"],
+            "input": mapped_input,
+            "dependency_outputs": dependencies,
+        }
+
+        async def renew_lease(execution_task: asyncio.Task[Any]) -> None:
+            interval = max(1.0, self._lease_seconds / 3)
+            while not execution_task.done():
+                await asyncio.sleep(interval)
+                if execution_task.done():
+                    return
+                renewed = self._repository.heartbeat_workflow_node(
+                    node_execution_id=node_execution_id,
+                    lease_token=lease_token,
+                    lease_seconds=self._lease_seconds,
+                )
+                if not renewed:
+                    execution_task.cancel()
+                    return
+
+        execution_task = asyncio.create_task(
+            asyncio.wait_for(handler(context), timeout=float(claimed["timeout_seconds"]))
+        )
+        heartbeat_task = asyncio.create_task(renew_lease(execution_task))
+        try:
+            done, _ = await asyncio.wait(
+                {execution_task, heartbeat_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if heartbeat_task in done and not execution_task.done():
+                execution_task.cancel()
+                return {"status": "lease_lost", "node_execution_id": node_execution_id}
+            result = await execution_task
+            if not isinstance(result, Mapping):
+                raise TypeError("agent handler must return a mapping")
+            self._repository.finish_workflow_node(
+                node_execution_id=node_execution_id,
+                lease_token=lease_token,
+                output=dict(result),
+                worker_id=self._worker_id,
+            )
+            return {"status": "succeeded", "node_execution_id": node_execution_id}
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            try:
+                self._repository.fail_workflow_node(
+                    node_execution_id=node_execution_id,
+                    lease_token=lease_token,
+                    error=f"{type(exc).__name__}: {exc}",
+                    worker_id=self._worker_id,
+                    retry_delay_seconds=int(claimed.get("retry_delay_seconds") or 0),
+                )
+            except ValueError:
+                return {"status": "lease_lost", "node_execution_id": node_execution_id}
+            return {
+                "status": "failed",
+                "node_execution_id": node_execution_id,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+        finally:
+            heartbeat_task.cancel()
+            if not execution_task.done():
+                execution_task.cancel()
+
