@@ -2933,9 +2933,101 @@ class AssetReviewRepo:
             ).fetchone()
         return {"items": [self.get_billing_import_batch(project_id=project_id, batch_id=str(row["batch_id"])) for row in rows], "total": int(total["total"] if total is not None else 0), "limit": limit, "offset": offset}
 
+    def retry_billing_import_batch_item(
+        self, *, project_id: str, batch_id: str, batch_item_id: str,
+    ) -> dict[str, Any]:
+        now = now_ts()
+        with self._db.transaction() as conn:
+            batch_sql = (
+                "SELECT batch_id FROM asset_review_billing_import_batches "
+                "WHERE project_id = ? AND batch_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                batch_sql += " FOR UPDATE"
+            if conn.execute(batch_sql, (project_id, batch_id)).fetchone() is None:
+                raise LookupError("billing import batch not found")
+            item_sql = (
+                "SELECT status FROM asset_review_billing_import_batch_items "
+                "WHERE project_id = ? AND batch_id = ? AND batch_item_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                item_sql += " FOR UPDATE"
+            item = conn.execute(item_sql, (project_id, batch_id, batch_item_id)).fetchone()
+            if item is None:
+                raise LookupError("billing import batch item not found")
+            if str(item["status"]) != "failed":
+                raise ValueError("only failed billing batch items can be retried")
+            conn.execute(
+                "UPDATE asset_review_billing_import_batch_items "
+                "SET status = 'pending', error_message = '', import_id = NULL, "
+                "parsed_record_count = NULL, updated_at = ? "
+                "WHERE project_id = ? AND batch_id = ? AND batch_item_id = ?",
+                (now, project_id, batch_id, batch_item_id),
+            )
+            conn.execute(
+                "UPDATE asset_review_billing_import_batches SET status = 'pending', "
+                "failed_files = MAX(0, failed_files - 1), updated_at = ? "
+                "WHERE project_id = ? AND batch_id = ?",
+                (now, project_id, batch_id),
+            )
+        return self.get_billing_import_batch(project_id=project_id, batch_id=batch_id) or {}
+
+    def recover_stale_billing_import_batch_items(
+        self, *, project_id: str, stale_before: int, batch_id: str | None = None,
+    ) -> dict[str, Any]:
+        if stale_before < 0:
+            raise ValueError("stale_before must be non-negative")
+        now = now_ts()
+        recovered: list[dict[str, str]] = []
+        with self._db.transaction() as conn:
+            sql = (
+                "SELECT batch_id, batch_item_id FROM asset_review_billing_import_batch_items "
+                "WHERE project_id = ? AND status = 'processing' AND updated_at <= ?"
+            )
+            params: list[Any] = [project_id, stale_before]
+            if batch_id:
+                sql += " AND batch_id = ?"
+                params.append(batch_id)
+            sql += " ORDER BY updated_at, batch_item_id"
+            if self._db.dialect == "postgresql":
+                sql += " FOR UPDATE SKIP LOCKED"
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            for row in rows:
+                current_batch_id, item_id = str(row["batch_id"]), str(row["batch_item_id"])
+                conn.execute(
+                    "UPDATE asset_review_billing_import_batch_items "
+                    "SET status = 'pending', error_message = ?, updated_at = ? "
+                    "WHERE project_id = ? AND batch_id = ? AND batch_item_id = ? AND status = 'processing'",
+                    ("Recovered after processing lease timeout; upload the source file again to resume.", now,
+                     project_id, current_batch_id, item_id),
+                )
+                recovered.append({"batch_id": current_batch_id, "batch_item_id": item_id})
+            affected_batches = sorted({item["batch_id"] for item in recovered})
+            for current_batch_id in affected_batches:
+                counts = conn.execute(
+                    "SELECT SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS succeeded, "
+                    "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed, "
+                    "SUM(CASE WHEN status IN ('pending', 'processing') THEN 1 ELSE 0 END) AS active "
+                    "FROM asset_review_billing_import_batch_items WHERE project_id = ? AND batch_id = ?",
+                    (project_id, current_batch_id),
+                ).fetchone()
+                succeeded = int(counts["succeeded"] or 0)
+                failed = int(counts["failed"] or 0)
+                active = int(counts["active"] or 0)
+                batch_status = "processing" if active and (succeeded or failed) else "pending" if active else (
+                    "completed" if not failed else "partial" if succeeded else "failed"
+                )
+                conn.execute(
+                    "UPDATE asset_review_billing_import_batches SET status = ?, succeeded_files = ?, "
+                    "failed_files = ?, updated_at = ? WHERE project_id = ? AND batch_id = ?",
+                    (batch_status, succeeded, failed, now, project_id, current_batch_id),
+                )
+        return {"recovered_count": len(recovered), "items": recovered}
+
     def create_billing_import(
         self, *, project_id: str, mapping_id: str, imported_by: int,
         source_filename: str, source_sha256: str, records: list[dict[str, Any]],
+        source_sheet_name: str = "",
     ) -> dict[str, Any]:
         import re
         from decimal import Decimal, InvalidOperation
