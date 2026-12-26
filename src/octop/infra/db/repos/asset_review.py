@@ -6376,6 +6376,8 @@ class AssetReviewRepo:
             raise ValueError("unsupported notification trigger_type")
         if isinstance(threshold_seconds, bool) or not isinstance(threshold_seconds, int) or threshold_seconds < 0:
             raise ValueError("threshold_seconds must be a non-negative integer")
+        if trigger_type == "before_due" and threshold_seconds == 0:
+            raise ValueError("before_due notification threshold_seconds must be positive")
         if isinstance(escalation_level, bool) or not isinstance(escalation_level, int) or escalation_level < 0:
             raise ValueError("escalation_level must be a non-negative integer")
         if recipient_strategy not in {"assignee", "project_owner", "project_role", "explicit_user"}:
