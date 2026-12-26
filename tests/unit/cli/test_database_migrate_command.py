@@ -10,6 +10,8 @@ from octop.cli.commands.database_migrate import database_migrate
 
 
 class _FakeDatabase:
+    dialect = "sqlite"
+
     def __init__(self) -> None:
         self.closed = False
 
@@ -111,3 +113,35 @@ def test_migration_status_detects_database_newer_than_application(
     assert status["code_behind_database"] is True
     assert status["up_to_date"] is False
     assert status["pending_versions"] == []
+
+
+def test_database_migrate_refuses_when_database_is_newer_than_application(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    db = _FakeDatabase()
+    monkeypatch.setattr(
+        "octop.cli.commands.database_migrate._open_runtime_database",
+        lambda: (db, tmp_path),
+    )
+    monkeypatch.setattr(
+        "octop.infra.db.migrate.migration_status",
+        lambda _db: {
+            "dialect": "sqlite",
+            "current_version": 12,
+            "latest_version": 10,
+            "pending_versions": [],
+            "pending_count": 0,
+            "code_behind_database": True,
+            "up_to_date": False,
+        },
+    )
+    applied: list[object] = []
+    monkeypatch.setattr(
+        "octop.infra.db.migrate.run_migrations",
+        lambda value: applied.append(value),
+    )
+    result = CliRunner().invoke(database_migrate, ["--apply"])
+    assert result.exit_code != 0
+    assert "newer than this OCTOP build" in result.output
+    assert applied == []
+    assert db.closed
