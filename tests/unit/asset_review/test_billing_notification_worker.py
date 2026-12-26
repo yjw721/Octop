@@ -463,10 +463,12 @@ async def test_worker_persists_running_heartbeats_and_graceful_stop() -> None:
     assert repository.worker_states[0]["status"] == "running"
     assert repository.worker_states[0]["metrics"]["running"] is True
     assert repository.worker_states[0]["metrics"]["worker_id"] == "durable-health-worker"
+    assert repository.worker_states[0]["instance_token"]
     assert repository.worker_states[0]["host_name"]
     assert repository.worker_states[0]["process_id"] > 0
 
     await worker.stop()
 
     assert repository.worker_states[-1]["status"] == "stopped"
+    assert repository.worker_states[-1]["instance_token"] == repository.worker_states[0]["instance_token"]
     assert repository.worker_states[-1]["metrics"]["running"] is False
