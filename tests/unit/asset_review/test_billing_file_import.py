@@ -85,6 +85,20 @@ def test_parser_rejects_non_empty_values_beyond_declared_headers() -> None:
         )
 
 
+def test_parser_rejects_file_larger_than_configured_byte_limit() -> None:
+    with pytest.raises(ValueError, match="configured file-size limit"):
+        parse_billing_file(
+            b"id,value\n1,accepted\n",
+            filename="billing.csv",
+            max_file_bytes=8,
+        )
+
+
+def test_workbook_inspection_enforces_configured_file_byte_limit() -> None:
+    with pytest.raises(ValueError, match="configured file-size limit"):
+        inspect_billing_workbook(b"not-empty", max_file_bytes=4)
+
+
 def test_parser_enforces_row_limit() -> None:
     with pytest.raises(ValueError, match="row limit"):
         parse_billing_file(
