@@ -472,3 +472,27 @@ future review and quality-control Agents. Token usage and response digests
 continue to be extracted at the application audit boundary in this increment;
 the next integration step is to centralize those audit fields without losing
 project/report/workflow attribution.
+
+
+## Model invocation telemetry summary
+
+The project API exposes an aggregate view at
+`GET /api/asset-review/projects/{project_id}/model-invocation-summary`.
+It is available only to project members (or administrators) and supports an
+optional `report_id` plus Unix-second time bounds:
+
+- `created_after`: inclusive lower bound on invocation creation time.
+- `created_before`: exclusive upper bound on invocation creation time.
+
+The response aggregates invocation counts by outcome, observed input/output/
+total token counts, average latency, and breakdowns by configured model
+reference and operation. `usage_reported_count` indicates how many invocations
+included a provider-reported total-token value; a zero token sum must not be
+interpreted as proof that no tokens were consumed when providers omit usage
+metadata.
+
+These metrics are operational telemetry, not a billing ledger. No currency
+amount is estimated because model prices, currency, cached-token treatment,
+discounts and provider billing adjustments are deployment-specific and are not
+yet represented by a versioned pricing configuration. Raw prompts and model
+responses are never included in the summary.
