@@ -1541,7 +1541,8 @@ for a coordinated recovery. The coordinated operator:
   in a private temporary directory; configurable limits
   `OCTOP_RESTORE_MAX_DOCUMENT_FILES` and
   `OCTOP_RESTORE_MAX_DOCUMENT_BYTES` bound entry count and uncompressed
-  bytes. Both limits must be positive.
+  bytes. Both limits must be positive; defaults are 100,000 archive entries
+  and 107,374,182,400 uncompressed bytes (100 GiB), respectively.
 - Resolves the current named document volume from the merged Compose model and
   Compose volume labels. The configured service, mount target and volume alias
   must match the backup manifest; bind mounts are not supported.
