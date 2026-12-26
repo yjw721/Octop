@@ -91,6 +91,38 @@ from octop.infra.users.identity import User
 router = APIRouter(prefix="/asset-review")
 
 
+@router.get("/notification-workers/health")
+async def list_notification_worker_health(
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Expose process liveness snapshots to OCTOP administrators only."""
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="administrator access required")
+    repo = _repo(server)
+    raw_threshold = os.environ.get(
+        "OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_STALE_AFTER_SECONDS", "180",
+    )
+    try:
+        stale_after_seconds = int(raw_threshold)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503, detail="notification worker stale threshold is invalid",
+        ) from exc
+    if not 5 <= stale_after_seconds <= 86400:
+        raise HTTPException(
+            status_code=503, detail="notification worker stale threshold is outside 5..86400",
+        )
+    workers = repo.list_billing_notification_workers(
+        stale_after_seconds=stale_after_seconds,
+    )
+    return {
+        "workers": workers,
+        "stale_after_seconds": stale_after_seconds,
+        "observed_at": int(time.time()),
+    }
+
+
 class ModelBudgetWrite(BaseModel):
     currency: str = Field(min_length=3, max_length=3)
     budget_amount: str = Field(min_length=1, max_length=64)
