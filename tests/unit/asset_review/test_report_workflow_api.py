@@ -434,3 +434,72 @@ async def test_chapter_repository_enforces_preparer_and_professional_reviewer_ro
             )
     finally:
         pool.close()
+
+@pytest.mark.asyncio
+async def test_accepted_chapter_can_be_revised_as_a_new_version_during_rectification(
+    tmp_path: Path,
+) -> None:
+    pool, server, repo, report, owner_id, reviewer_id, _outsider_id = _report_context(tmp_path)
+    try:
+        original = repo.create_chapter_draft(
+            report_id=str(report["report_id"]),
+            section_code="C1",
+            content_markdown="初稿章节内容。",
+            citations=[],
+            missing_data=[],
+            warnings=[],
+            model_ref="local/test",
+            prompt_version="test",
+            input_snapshot={},
+            created_by=owner_id,
+        )
+        accepted = repo.review_chapter_draft(
+            draft_id=str(original["draft_id"]),
+            decision="accepted",
+            comment="初稿专业审核通过。",
+            reviewed_by=owner_id,
+        )
+        assert accepted is not None and accepted["status"] == "accepted"
+        await submit_report_for_review(
+            str(report["report_id"]),
+            ReportSubmit(reviewer_user_id=reviewer_id),
+            server=server,
+            user=_user(owner_id),
+        )
+        await review_report_submission(
+            str(report["report_id"]),
+            ReportReview(
+                decision="request_changes",
+                comment="章节需补充关键评估依据。",
+            ),
+            server=server,
+            user=_user(reviewer_id),
+        )
+        revised = repo.create_chapter_draft(
+            report_id=str(report["report_id"]),
+            section_code="C1",
+            content_markdown="整改后的章节内容，补充评估依据。",
+            citations=[],
+            missing_data=[],
+            warnings=[],
+            model_ref="human/revision",
+            prompt_version="test",
+            input_snapshot={
+                "revision_of": original["draft_id"],
+                "revision_reason": "补充关键评估依据",
+            },
+            created_by=owner_id,
+        )
+        assert revised["version"] == 2
+        assert repo.get_chapter_draft(str(original["draft_id"]))["status"] == "accepted"
+        assert repo.get_report(str(report["report_id"]))["sections"][0]["status"] == "drafted"
+        revised_accepted = repo.review_chapter_draft(
+            draft_id=str(revised["draft_id"]),
+            decision="accepted",
+            comment="整改章节复核通过。",
+            reviewed_by=owner_id,
+        )
+        assert revised_accepted is not None and revised_accepted["status"] == "accepted"
+        assert repo.get_report(str(report["report_id"]))["sections"][0]["status"] == "reviewed"
+    finally:
+        pool.close()
