@@ -902,3 +902,21 @@ while retaining all prior delivery events; retries within that cycle keep the
 new key stable. An immutable `retried` event records the actor, rationale,
 previous attempt count and old/new deduplication keys. A notification that is no
 longer in `dead` state cannot be replayed again.
+
+
+### Provider failure classification and worker metrics
+
+Provider adapters may raise `BillingNotificationDeliveryError` with a stable
+category, retryability and optional retry-after delay. The convenience errors
+`BillingNotificationRateLimited` and `BillingNotificationPermanentError` cover
+rate limiting and non-retryable rejections. Rate-limit delays are bounded by
+the configured maximum backoff. Non-retryable failures go directly to the dead
+letter state and require the audited manual replay procedure after remediation.
+Unclassified exceptions remain retryable and use exponential backoff.
+
+The worker exposes a process-local `metrics` snapshot with iteration/claim/
+success/failure/dead-letter/cancel-before-send counters, last success/error
+timestamps, last error category and failure counts by category. These counters
+reset when the worker process restarts; they are operational health signals, not
+a durable financial or delivery audit ledger. Durable per-attempt outcomes
+remain in the notification event history.
