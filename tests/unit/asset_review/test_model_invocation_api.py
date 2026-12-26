@@ -61,6 +61,23 @@ async def test_model_invocation_audit_api_is_project_scoped(tmp_path: Path) -> N
     assert [item["invocation_id"] for item in result["items"]] == [
         invocation["invocation_id"]
     ]
+    assert result["total"] == 1
+    assert result["limit"] == 100
+
+    filtered = await list_project_model_invocations(
+        project_id=project_id,
+        status="succeeded",
+        pricing_status="not_estimated",
+        model_ref="local/model-from-config",
+        created_after=invocation["created_at"] - 1,
+        created_before=invocation["created_at"] + 1,
+        limit=1,
+        offset=0,
+        server=server,
+        user=_user(owner_id),
+    )
+    assert filtered["total"] == 1
+    assert filtered["items"][0]["invocation_id"] == invocation["invocation_id"]
 
     with pytest.raises(HTTPException) as denied:
         await list_project_model_invocations(
