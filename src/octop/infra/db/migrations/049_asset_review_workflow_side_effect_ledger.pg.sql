@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS asset_review_workflow_side_effects (
   error_category TEXT NOT NULL DEFAULT '',
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL,
-  UNIQUE(node_execution_id, effect_key)
+  UNIQUE(node_execution_id, effect_key),
+  UNIQUE(provider_ref, provider_idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS idx_asset_review_workflow_side_effects_run
   ON asset_review_workflow_side_effects(run_id, created_at);
