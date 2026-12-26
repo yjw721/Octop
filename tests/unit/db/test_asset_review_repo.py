@@ -10,6 +10,7 @@ import pytest
 
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
+from octop.infra.asset_review.configuration_snapshot import build_configuration_snapshot
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.db.repos.users import UserRepo
 
@@ -363,6 +364,66 @@ def test_standard_workbook_package_review_and_activation(db: SqlitePool, owner_i
             (items[0]["item_id"],),
         ).fetchone()[0]
     assert event_count == 1
+
+
+def test_standard_package_activation_rejects_tampered_profile_snapshot(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    snapshot = build_configuration_snapshot(
+        {"sheet_roles": {"dictionary": ["Field Catalog"]}},
+        schema_version=1,
+    )
+    package = repo.create_standard_package(
+        package_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        owner_user_id=owner_id,
+        name="Versioned standard package",
+        source_filename="institution.xlsx",
+        source_sha256="d" * 64,
+        source_storage_key="standard/source.bin",
+        summary={
+            "item_count": 1,
+            "profile_schema_version": snapshot["schema_version"],
+            "profile_snapshot": snapshot["configuration"],
+            "profile_sha256": snapshot["sha256"],
+        },
+        items=[
+            {
+                "sheet_name": "Field Catalog",
+                "sheet_role": "dictionary",
+                "canonical_field_code": "FIELD_A",
+                "row_number": 2,
+                "item_key": "字段编码=FIELD_A",
+                "payload": {"Canonical Code": "FIELD_A"},
+            }
+        ],
+        created_by=owner_id,
+    )
+    item = repo.list_standard_package_items(package["package_id"])[0]
+    repo.review_standard_item(
+        item_id=item["item_id"],
+        decision="confirmed",
+        comment="专业确认",
+        reviewed_by=owner_id,
+    )
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_standard_packages SET summary_json = ? WHERE package_id = ?",
+            (
+                json.dumps(
+                    {
+                        "item_count": 1,
+                        "profile_schema_version": 1,
+                        "profile_snapshot": {"sheet_roles": {"dictionary": ["Tampered"]}},
+                        "profile_sha256": snapshot["sha256"],
+                    }
+                ),
+                package["package_id"],
+            ),
+        )
+
+    with pytest.raises(ValueError, match="profile snapshot is invalid"):
+        repo.activate_standard_package(package["package_id"], activated_by=owner_id)
 
 
 def test_template_publication_requires_active_standard_package(
