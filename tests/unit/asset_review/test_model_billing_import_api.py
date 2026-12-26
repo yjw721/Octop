@@ -13,7 +13,7 @@ from octop.api.routers.asset_review import (
     review_project_billing_import_line,
     create_project_billing_import,
     create_project_billing_file_import,
-    preview_project_billing_file_mapping,
+    preview_project_billing_file_mapping,\n    list_project_billing_mapping_profile_events,
     list_project_billing_import_lines,
     reconcile_project_billing_import,
     save_project_billing_mapping_profile,
@@ -372,4 +372,59 @@ async def test_billing_file_mapping_preview_does_not_persist_import(tmp_path: Pa
     assert result["total_record_count"] == 1
     assert result["samples"][0]["normalized"]["model_ref"] == "m/model"
     assert repo.list_billing_imports(project_id=project_id, limit=10, offset=0)["total"] == 0
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_mapping_lifecycle_history_is_project_scoped(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "billing-mapping-events-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(
+        username="billing-mapping-events-owner", password_hash="hash", role="user"
+    )
+    outsider_id = users.create(
+        username="billing-mapping-events-outsider", password_hash="hash", role="user"
+    )
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="Mapping lifecycle", project_type="configurable"
+    )
+    project_id = str(project["project_id"])
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        provider_key="provider.audit",
+        mapping_version="v1",
+        field_map={
+            "external_record_key": "id",
+            "model_ref": "model",
+            "operation": "operation",
+            "occurred_at": "timestamp",
+            "currency": "currency",
+            "amount": "amount",
+        },
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    history = await list_project_billing_mapping_profile_events(
+        project_id=project_id,
+        mapping_id=mapping["mapping_id"],
+        limit=10,
+        offset=0,
+        server=server,
+        user=_user(owner_id),
+    )
+    assert history["total"] == 1
+    assert history["items"][0]["event_type"] == "created"
+
+    with pytest.raises(HTTPException) as denied:
+        await list_project_billing_mapping_profile_events(
+            project_id=project_id,
+            mapping_id=mapping["mapping_id"],
+            limit=10,
+            offset=0,
+            server=server,
+            user=_user(outsider_id),
+        )
+    assert denied.value.status_code == 404
     pool.close()
