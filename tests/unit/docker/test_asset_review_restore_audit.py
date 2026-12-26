@@ -24,6 +24,7 @@ def _run_audit(log_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+@pytest.mark.skipif(os.name != "posix", reason="restore audit requires POSIX file APIs")
 def test_restore_audit_writes_correlated_start_and_finish_events(
     tmp_path: Path,
 ) -> None:
@@ -69,6 +70,7 @@ def test_restore_audit_writes_correlated_start_and_finish_events(
     assert log_path.parent.stat().st_mode & 0o777 == 0o700
 
 
+@pytest.mark.skipif(os.name != "posix", reason="restore audit requires POSIX file APIs")
 def test_restore_audit_rejects_symlinked_log_file(tmp_path: Path) -> None:
     target = tmp_path / "target.jsonl"
     target.write_text("", encoding="utf-8")
@@ -79,6 +81,7 @@ def test_restore_audit_rejects_symlinked_log_file(tmp_path: Path) -> None:
     assert target.read_text(encoding="utf-8") == ""
 
 
+@pytest.mark.skipif(os.name != "posix", reason="restore audit requires POSIX file APIs")
 def test_restore_audit_rejects_hard_linked_log_file(tmp_path: Path) -> None:
     target = tmp_path / "target.jsonl"
     target.write_text("", encoding="utf-8")
