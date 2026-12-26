@@ -95,6 +95,15 @@ async def _read_billing_request_body(request: Request, *, max_bytes: int) -> byt
     """Read a raw billing upload incrementally and stop before buffering an oversized body."""
     if max_bytes < 1:
         raise HTTPException(status_code=503, detail="billing upload size limit is invalid")
+    declared_length = request.headers.get("content-length")
+    if declared_length is not None:
+        if not declared_length.isascii() or not declared_length.isdecimal():
+            raise HTTPException(status_code=400, detail="invalid billing upload content length")
+        limit_text = str(max_bytes)
+        if len(declared_length) > len(limit_text) or (
+            len(declared_length) == len(limit_text) and int(declared_length) > max_bytes
+        ):
+            raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > max_bytes:
