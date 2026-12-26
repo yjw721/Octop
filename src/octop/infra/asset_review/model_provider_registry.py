@@ -92,6 +92,9 @@ class ModelProviderRegistry:
         model_refs: set[str] | None = None,
     ) -> "ModelProviderRegistry":
         registry = cls()
+        allowed_refs = (
+            {item.casefold() for item in model_refs} if model_refs is not None else None
+        )
         for provider in providers:
             provider_name = str(getattr(provider, "name", "") or "").strip()
             if not provider_name or not getattr(provider, "enabled", False):
@@ -109,7 +112,7 @@ class ModelProviderRegistry:
                     model.get("capabilities"), locality=locality
                 )
                 model_ref = f"{provider_name}/{model_id}"
-                if model_refs is not None and model_ref.casefold() not in {item.casefold() for item in model_refs}:
+                if allowed_refs is not None and model_ref.casefold() not in allowed_refs:
                     continue
                 registry.register(
                     ModelProviderRegistration(
