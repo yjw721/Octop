@@ -72,6 +72,20 @@ compose() {
         -f "$REPO_ROOT/deploy/docker/docker-compose.asset-review-offline.yml" "$@"
 }
 
+# Refuse destructive recovery while any configured application writer is running.
+# Service names are deployment configuration; keep defaults aligned with the Compose overlays.
+read -r -a RESTORE_WRITER_SERVICES <<< "${OCTOP_RESTORE_WRITER_SERVICES:-octop asset-review-workflow-worker asset-review-notification-worker}"
+RUNNING_SERVICES="$(compose ps --services --filter status=running)"
+for writer_service in "${RESTORE_WRITER_SERVICES[@]}"; do
+    for running_service in $RUNNING_SERVICES; do
+        if [ "$running_service" = "$writer_service" ]; then
+            echo "Refusing restore while application service '$writer_service' is running." >&2
+            echo "Stop all configured Web/Worker services and retry during a maintenance window." >&2
+            exit 1
+        fi
+    done
+done
+
 # Preflight the archive while the existing database is still untouched.
 compose exec -T postgres pg_restore --list < "$BACKUP_PATH" >/dev/null
 echo "Archive integrity and PostgreSQL format checks passed."
