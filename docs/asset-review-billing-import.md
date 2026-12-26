@@ -34,7 +34,7 @@ POST /api/asset-review/projects/{project_id}/billing-import-batches\nGET /api/as
 
 请求体为原始文件二进制内容，Content-Type: application/octet-stream。接口复用平台 max_upload_bytes 上传大小限制；解析记录行数上限由导入服务的限制控制。
 
-成功响应包含 import 批次信息和 parsed_record_count。随后仍需通过现有对账接口执行匹配；文件导入不会自动执行对账、确认财务金额或触发入账。
+批量任务创建请求包含 mapping_id 和 items 数组；每个子项包含 source_filename 与 source_sheet_name。文件导入接口在批量场景额外接收 batch_id、batch_item_id，服务端负责更新子项状态及批次汇总状态。失败子项可调用 retry 接口重置为 pending，再使用原文件、原工作表和原 batch/item ID 重新上传；超时 processing 子项可由项目负责人/管理员调用 recover-stale 接口恢复为 pending。恢复接口默认阈值为 15 分钟，允许调整为 60–86400 秒。恢复不会自动重放文件，也不会自动执行对账。成功响应包含 import 批次信息和 parsed_record_count；文件导入不会自动确认财务金额或触发入账。
 
 ## Dashboard 操作
 
