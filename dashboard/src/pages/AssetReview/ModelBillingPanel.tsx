@@ -412,7 +412,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             style={{ width: 260 }}
           />
           <Button onClick={() => void previewFileMapping()} loading={previewLoading} disabled={!selectedMapping || !billingFile || !mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}>预览字段映射</Button>
-          <Button onClick={() => void validateMappingFile()} loading={mappingValidationLoading} disabled={!selectedMapping || !billingFile}>全文件验证版本</Button>
+          <Button onClick={() => void validateMappingFile()} loading={mappingValidationLoading} disabled={!selectedMapping || !billingFile || mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}>全文件验证版本</Button>
           <Button
             type="primary"
             onClick={() => void publishMapping()}
