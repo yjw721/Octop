@@ -423,7 +423,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           <Button
             onClick={() => void stageFileImport()}
             loading={importLoading}
-            disabled={!selectedMapping || !billingFile}
+            disabled={!selectedMapping || !billingFile || !mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}
           >
             上传 CSV/XLSX 并暂存
           </Button>
