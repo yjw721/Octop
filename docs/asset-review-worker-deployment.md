@@ -665,3 +665,41 @@ regression coverage verifies that a model invocation linked to a durable node
 is attributed to its persisted node ID and agent type, while a direct call
 remains explicitly unassigned. Tests are committed but must be run in the
 supported development/CI environment before this increment is accepted.
+
+
+## Model budget alert event lifecycle
+
+Migration 053 adds project-scoped budget alert event records and an append-only
+status history. The event evaluator is an explicit manager-authorized command;
+ordinary budget list and cost-summary reads remain read-only.
+
+The evaluator considers enabled budgets and only estimated model invocations
+with a non-null cost in the budget's half-open period and matching currency.
+It creates `threshold_reached` events for each configured threshold already
+reached, and a separate `over_budget` event when consumption exceeds the
+budget. Each event key includes the budget identity, period bounds and
+threshold discriminator. A unique project/event-key constraint makes repeated
+and concurrent evaluations idempotent.
+
+Events retain the observed budget, consumed amount, consumption percentage,
+currency and period as a point-in-time snapshot. Re-evaluation does not rewrite
+an existing event snapshot or create another event for the same key. A changed
+budget period or newly configured threshold has a distinct key. Events are
+not automatically resolved when usage or budget configuration later changes;
+the immutable observation and operator disposition remain separately visible.
+
+Project members can list events with status filtering and pagination.
+Project managers can run evaluation and change event status among
+`open`, `acknowledged` and `closed`. Every actual status transition writes
+an append-only history row with actor, action, comment and timestamp; repeating
+the current status is a no-op. The Dashboard exposes evaluation, filtering,
+acknowledgement, closure, reopening and status history.
+
+This increment does not send external notifications and does not block model
+calls when a threshold or budget is exceeded. Automated scheduling, notification
+delivery and any enforcement policy remain separate operational/business
+decisions. Regression tests cover SQLite migration, threshold and over-budget
+event creation, currency isolation, repeated-evaluation idempotency, status
+history, project isolation, API authorization and Dashboard request contracts;
+they have been committed but must run in the supported CI environment before
+acceptance.
