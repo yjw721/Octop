@@ -260,3 +260,10 @@ validation. The repository uses a transactional compare-and-set on the failed
 run and failed node; concurrent retry requests cannot both reset the same
 execution. If either state update loses the race, the transaction rolls back
 and the caller receives a conflict instead of duplicate retry audit events.
+
+A concurrency regression test in `tests/unit/db/test_asset_review_repo.py`
+submits two retry requests concurrently against the same failed run. It
+expects exactly one successful requeue, one conflict, and exactly one pair
+of manual-retry audit events. This test exercises the SQLite shared-connection
+transaction serialization; PostgreSQL multi-connection contention should also
+be covered by the integration test matrix before release.
