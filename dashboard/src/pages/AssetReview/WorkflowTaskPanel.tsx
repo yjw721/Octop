@@ -76,6 +76,17 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
     }
   };
 
+  const retryRun = async (runId: string) => {
+    try {
+      const result = await assetReviewApi.retryWorkflowRun(runId);
+      setDetails((current) => ({ ...current, [runId]: result.run }));
+      message.success("已提交人工重试，任务重新进入队列");
+      await load();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "任务重试失败");
+    }
+  };
+
   const columns: ColumnsType<AssetReviewWorkflowRunSummary> = [
     {
       title: "任务类型",
@@ -151,6 +162,14 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
                 <Typography.Text type="secondary">
                   任务 ID：{detail.run_id} · 创建人用户 ID：{detail.created_by}
                 </Typography.Text>
+                {detail.status === "failed" && detail.nodes.length === 1 && (
+                  <Space>
+                    <Typography.Text type="secondary">单节点失败任务可申请人工重试；操作权限由服务端校验。</Typography.Text>
+                    <Button size="small" danger onClick={() => void retryRun(detail.run_id)}>
+                      人工重试
+                    </Button>
+                  </Space>
+                )}
                 <Table
                   size="small"
                   rowKey="node_execution_id"
