@@ -82,6 +82,7 @@ export interface AssetReviewWorkflowRecoveryApproval {
   decided_by?: number | null;
   decided_at?: number | null;
   decision_comment: string;
+  can_decide?: boolean;
   events: Array<{
     event_id: string;
     event_type: "requested" | "approved" | "rejected";
@@ -368,7 +369,7 @@ export const assetReviewApi = {
       `/asset-review/workflow-runs/${encodeURIComponent(runId)}/recovery-analysis`,
     ),
   listWorkflowRecoveryApprovals: (runId: string) =>
-    request<{ items: AssetReviewWorkflowRecoveryApproval[] }>(
+    request<{ items: AssetReviewWorkflowRecoveryApproval[]; can_request: boolean }>(
       `/asset-review/workflow-runs/${encodeURIComponent(runId)}/recovery-approvals`,
     ),
   requestWorkflowRecoveryApproval: (runId: string, rationale: string) =>
