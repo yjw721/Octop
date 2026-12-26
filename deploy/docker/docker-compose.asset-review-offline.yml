@@ -31,6 +31,7 @@ services:
       OCTOP_DATABASE_NAME: ${OCTOP_PG_DB:-octop}
       OCTOP_DATABASE_USER: ${OCTOP_PG_USER:-octop}
       OCTOP_DATABASE_PASSWORD: ${OCTOP_PG_PASSWORD:?set OCTOP_PG_PASSWORD in the deployment .env}
+      OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS: ${OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS:-300}
 
   asset-review-workflow-worker:
     image: ${OCTOP_IMAGE_REF:-octop:asset-review}
@@ -45,6 +46,7 @@ services:
       OCTOP_DATABASE_NAME: ${OCTOP_PG_DB:-octop}
       OCTOP_DATABASE_USER: ${OCTOP_PG_USER:-octop}
       OCTOP_DATABASE_PASSWORD: ${OCTOP_PG_PASSWORD:?set OCTOP_PG_PASSWORD in the deployment .env}
+      OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS: ${OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS:-300}
 
   asset-review-notification-worker:
     image: ${OCTOP_IMAGE_REF:-octop:asset-review}
@@ -59,6 +61,7 @@ services:
       OCTOP_DATABASE_NAME: ${OCTOP_PG_DB:-octop}
       OCTOP_DATABASE_USER: ${OCTOP_PG_USER:-octop}
       OCTOP_DATABASE_PASSWORD: ${OCTOP_PG_PASSWORD:?set OCTOP_PG_PASSWORD in the deployment .env}
+      OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS: ${OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS:-300}
 
 volumes:
   asset-review-postgres-data:
