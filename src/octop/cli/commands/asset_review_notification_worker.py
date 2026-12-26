@@ -52,16 +52,17 @@ async def _wait_for_shutdown_signal() -> None:
 
 async def _run_worker(*, worker_id: str | None = None) -> None:
     """Boot OCTOP extensions/providers and supervise only notification delivery."""
+    normalized_worker_id = worker_id.strip() if worker_id is not None else None
+    if worker_id is not None and not normalized_worker_id:
+        raise ValueError("--worker-id must not be blank")
+
     env_names = (_WORKER_ENABLED_ENV, _WORKFLOW_WORKER_ENABLED_ENV, _WORKER_ID_ENV)
     previous = {name: os.environ.get(name) for name in env_names}
     os.environ[_WORKER_ENABLED_ENV] = "1"
     # This process is dedicated to notifications; do not also claim report
     # generation workflow nodes on the same replica.
     os.environ[_WORKFLOW_WORKER_ENABLED_ENV] = "0"
-    if worker_id is not None:
-        normalized_worker_id = worker_id.strip()
-        if not normalized_worker_id:
-            raise ValueError("--worker-id must not be blank")
+    if normalized_worker_id is not None:
         os.environ[_WORKER_ID_ENV] = normalized_worker_id
 
     server = OctopServer()
