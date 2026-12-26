@@ -2597,10 +2597,15 @@ class AssetReviewRepo:
                 if normalized.get(field_name) in (None, ""):
                     row_errors.append(f"{field_name} is missing")
             external_key = str(normalized.get("external_record_key") or "").strip()
+            if external_key and len(external_key) > 256:
+                row_errors.append("external_record_key exceeds 256 characters")
             if external_key:
                 if external_key in seen_keys:
                     row_errors.append("external_record_key is duplicated within this file")
                 seen_keys.add(external_key)
+            provider_request_id = str(normalized.get("provider_request_id") or "").strip()
+            if provider_request_id and len(provider_request_id) > 256:
+                row_errors.append("provider_request_id exceeds 256 characters")
             model_ref = str(normalized.get("model_ref") or "").strip()
             operation = str(normalized.get("operation") or "").strip()
             if model_ref and len(model_ref) > 256:
