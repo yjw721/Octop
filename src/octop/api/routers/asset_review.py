@@ -134,6 +134,13 @@ class BillingReviewTaskBulkAssign(BaseModel):
     comment: str = Field(default="", max_length=4000)
 
 
+class BillingReviewTaskNoteWrite(BaseModel):
+    note_type: str = Field(pattern="^(review|reply|decision)$")
+    content: str = Field(min_length=1, max_length=10000)
+    parent_note_id: str | None = Field(default=None, min_length=1, max_length=64)
+    evidence_ids: list[str] = Field(default_factory=list, max_length=50)
+
+
 class BillingReviewTaskWrite(BaseModel):
     assigned_to: int | None = Field(default=None, ge=1)
     status: str | None = Field(
@@ -2518,6 +2525,74 @@ async def update_project_billing_review_task(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post(
+    "/projects/{project_id}/billing-review-tasks/{task_id}/notes",
+    status_code=201,
+)
+async def create_project_billing_review_task_note(
+    project_id: str,
+    task_id: str,
+    body: BillingReviewTaskNoteWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    task = repo.get_billing_review_task(project_id=project_id, task_id=task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="billing review task not found")
+    role = repo.get_project_member_role(project_id, user.id)
+    if (
+        not user.is_admin
+        and role != "project_owner"
+        and task.get("assigned_to") != user.id
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="only the task assignee or project owner can add review notes",
+        )
+    if body.note_type == "reply" and body.parent_note_id is None:
+        raise HTTPException(status_code=422, detail="reply notes require a parent note")
+    if body.note_type != "reply" and body.parent_note_id is not None:
+        raise HTTPException(status_code=422, detail="only reply notes can reference a parent note")
+    if body.note_type == "decision" and not user.is_admin and role != "project_owner":
+        raise HTTPException(status_code=403, detail="only the project owner can add decision notes")
+    try:
+        note = repo.create_billing_review_task_note(
+            project_id=project_id,
+            task_id=task_id,
+            note_id=new_ulid(),
+            created_by=user.id,
+            note_type=body.note_type,
+            content=body.content,
+            parent_note_id=body.parent_note_id,
+            evidence_ids=body.evidence_ids,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"note": note}
+
+
+@router.get("/projects/{project_id}/billing-review-tasks/{task_id}/notes")
+async def list_project_billing_review_task_notes(
+    project_id: str,
+    task_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if repo.get_billing_review_task(project_id=project_id, task_id=task_id) is None:
+        raise HTTPException(status_code=404, detail="billing review task not found")
+    return repo.list_billing_review_task_notes(
+        project_id=project_id, task_id=task_id, limit=limit, offset=offset,
+    )
 
 
 @router.get("/projects/{project_id}/billing-review-tasks/{task_id}/events")
