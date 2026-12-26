@@ -700,8 +700,6 @@ describe("assetReviewApi billing SLA contracts", () => {
     );
   });
 
-});
-
 
   it("requeues a dead-letter notification with an explicit audit rationale", async () => {
     vi.mocked(request).mockResolvedValueOnce({
@@ -732,3 +730,5 @@ describe("assetReviewApi billing SLA contracts", () => {
       },
     );
   });
+
+});
