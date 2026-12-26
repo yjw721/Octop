@@ -317,6 +317,15 @@ def _key_column_indices(
     ]
     if preferred_indices:
         return preferred_indices[:1]
+    if preferred:
+        if role == "dictionary":
+            field_codes = {column.casefold() for column in profile.field_code_columns}
+            field_code_indices = [
+                index for index, header in enumerate(headers) if header.casefold() in field_codes
+            ]
+            if field_code_indices:
+                return field_code_indices[:1]
+        raise ValueError(f"工作表业务角色 {role} 缺少配置的记录身份列")
     candidates = [
         index
         for index, header in enumerate(headers)
