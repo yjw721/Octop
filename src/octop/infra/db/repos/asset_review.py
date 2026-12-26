@@ -2318,8 +2318,8 @@ class AssetReviewRepo:
             cursor = conn.execute(
                 "UPDATE asset_review_workflow_nodes SET heartbeat_at = ?, "
                 "lease_expires_at = ?, updated_at = ? "
-                "WHERE node_execution_id = ? AND status = 'running' AND lease_token = ?",
-                (ts, ts + lease_seconds, ts, node_execution_id, lease_token),
+                "WHERE node_execution_id = ? AND status = 'running' AND lease_token = ? AND lease_expires_at > ?",
+                (ts, ts + lease_seconds, ts, node_execution_id, lease_token, ts),
             )
             return cursor.rowcount == 1
 
@@ -2330,10 +2330,11 @@ class AssetReviewRepo:
         ts = now_ts()
         with self._db.transaction() as conn:
             row = conn.execute(
-                "SELECT run_id, status, lease_token FROM asset_review_workflow_nodes "
+                "SELECT run_id, status, lease_token, lease_expires_at FROM asset_review_workflow_nodes "
                 "WHERE node_execution_id = ?", (node_execution_id,),
             ).fetchone()
-            if row is None or str(row["status"]) != "running" or row["lease_token"] != lease_token:
+            if (row is None or str(row["status"]) != "running" or row["lease_token"] != lease_token
+                    or int(row["lease_expires_at"] or 0) <= ts):
                 raise ValueError("workflow node lease is no longer owned by this worker")
             conn.execute(
                 "UPDATE asset_review_workflow_nodes SET status = 'succeeded', output_json = ?, "
@@ -2357,11 +2358,12 @@ class AssetReviewRepo:
         ts = now_ts()
         with self._db.transaction() as conn:
             row = conn.execute(
-                "SELECT run_id, status, lease_token, attempts, max_attempts "
+                "SELECT run_id, status, lease_token, lease_expires_at, attempts, max_attempts "
                 "FROM asset_review_workflow_nodes WHERE node_execution_id = ?",
                 (node_execution_id,),
             ).fetchone()
-            if row is None or str(row["status"]) != "running" or row["lease_token"] != lease_token:
+            if (row is None or str(row["status"]) != "running" or row["lease_token"] != lease_token
+                    or int(row["lease_expires_at"] or 0) <= ts):
                 raise ValueError("workflow node lease is no longer owned by this worker")
             retry = int(row["attempts"]) < int(row["max_attempts"])
             status = "retry_wait" if retry else "failed"
