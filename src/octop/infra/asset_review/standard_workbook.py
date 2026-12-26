@@ -109,7 +109,14 @@ class WorkbookImportProfile:
                 value = [value]
             if not isinstance(value, (list, tuple)):
                 raise ValueError(f"asset_review_workbook.{name} must be a string or list")
-            return tuple(str(item).strip() for item in value if str(item).strip())
+            normalized: list[str] = []
+            for item in value:
+                if not isinstance(item, str):
+                    raise ValueError(f"asset_review_workbook.{name} entries must be strings")
+                item = item.strip()
+                if item:
+                    normalized.append(item)
+            return tuple(normalized)
 
         roles_raw = raw.get("sheet_roles")
         if roles_raw is None:
@@ -122,34 +129,41 @@ class WorkbookImportProfile:
         if not isinstance(roles_raw, dict):
             raise ValueError("asset_review_workbook.sheet_roles must be an object")
         for role, aliases in roles_raw.items():
+            if not isinstance(role, str) or not role.strip():
+                raise ValueError("asset_review_workbook sheet role names must be non-empty strings")
             if isinstance(aliases, str):
                 aliases = [aliases]
             if not isinstance(aliases, (list, tuple)):
                 raise ValueError(f"asset_review_workbook.sheet_roles.{role} must be a list")
-            normalized = tuple(str(alias).strip() for alias in aliases if str(alias).strip())
-            role_name = str(role).strip()
-            if not role_name:
-                raise ValueError("asset_review_workbook sheet role names must not be empty")
-            if normalized:
-                roles[role_name] = normalized
+            normalized_aliases: list[str] = []
+            for alias in aliases:
+                if not isinstance(alias, str):
+                    raise ValueError(
+                        f"asset_review_workbook.sheet_roles.{role} aliases must be strings"
+                    )
+                alias = alias.strip()
+                if alias:
+                    normalized_aliases.append(alias)
+            role_name = role.strip()
+            if normalized_aliases:
+                roles[role_name] = tuple(normalized_aliases)
             else:
                 roles.pop(role_name, None)
-        try:
-            limits = {
-                name: int(raw.get(name, getattr(defaults, name)))
-                for name in (
-                    "header_scan_rows",
-                    "minimum_header_columns",
-                    "minimum_data_columns",
-                    "fallback_key_column_count",
-                    "max_workbook_bytes",
-                    "max_sheets",
-                    "max_rows_per_sheet",
-                    "max_total_items",
-                )
-            }
-        except (TypeError, ValueError) as exc:
-            raise ValueError("asset_review_workbook limits must be integers") from exc
+        limits: dict[str, int] = {}
+        for name in (
+            "header_scan_rows",
+            "minimum_header_columns",
+            "minimum_data_columns",
+            "fallback_key_column_count",
+            "max_workbook_bytes",
+            "max_sheets",
+            "max_rows_per_sheet",
+            "max_total_items",
+        ):
+            value = raw.get(name, getattr(defaults, name))
+            if type(value) is not int:
+                raise ValueError(f"asset_review_workbook.{name} must be an integer")
+            limits[name] = value
         if any(value < 1 for value in limits.values()):
             raise ValueError("asset_review_workbook limits must be positive")
         required = strings("required_sheet_roles", defaults.required_sheet_roles)
@@ -159,6 +173,11 @@ class WorkbookImportProfile:
                 "asset_review_workbook.required_sheet_roles references unknown roles: "
                 + ", ".join(sorted(unknown))
             )
+        responsibility_header = raw.get(
+            "responsibility_header", defaults.responsibility_header
+        )
+        if not isinstance(responsibility_header, str) or not responsibility_header.strip():
+            raise ValueError("asset_review_workbook.responsibility_header must be a non-empty string")
         return cls(
             sheet_roles=roles,
             required_sheet_roles=required,
@@ -166,9 +185,7 @@ class WorkbookImportProfile:
             reference_sheet_tokens=strings(
                 "reference_sheet_tokens", defaults.reference_sheet_tokens
             ),
-            responsibility_header=str(
-                raw.get("responsibility_header", defaults.responsibility_header)
-            ).strip(),
+            responsibility_header=responsibility_header.strip(),
             field_code_columns=strings("field_code_columns", defaults.field_code_columns),
             mapping_target_columns=strings(
                 "mapping_target_columns", defaults.mapping_target_columns
