@@ -6,10 +6,13 @@ Each file is ``NNN_description.sql`` (SQLite) or ``NNN_description.pg.sql``
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -3300,10 +3303,13 @@ def run_migrations(db: DatabasePool) -> None:
     open while the existing migration implementation uses its own connections.
     SQLite keeps its existing migration path and database locking semantics.
     """
-    if db.dialect != "postgresql":
-        _assert_schema_compatible_with_application(db)
-        _run_migrations_unlocked(db)
+    if db.dialect == "sqlite":
+        with _sqlite_migration_file_lock(db):
+            _assert_schema_compatible_with_application(db)
+            _run_migrations_unlocked(db)
         return
+    if db.dialect != "postgresql":
+        raise ValueError(f"Unsupported database dialect for migrations: {db.dialect}")
 
     import time
 
@@ -3335,6 +3341,73 @@ def run_migrations(db: DatabasePool) -> None:
             if acquired:
                 lock_conn.execute("SELECT pg_advisory_unlock(?)", (lock_key,))
 
+
+
+@contextmanager
+def _sqlite_migration_file_lock(db: DatabasePool) -> Iterator[None]:
+    """Serialize SQLite migrations across processes with an OS-managed file lock."""
+    raw_path = getattr(db, "path", None)
+    if raw_path is None:
+        raise RuntimeError(
+            "SQLite migration locking requires a database pool exposing its file path."
+        )
+    database_path = Path(raw_path)
+    lock_path = database_path.with_name(database_path.name + ".migration.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    timeout = _migration_lock_timeout_seconds()
+    deadline = time.monotonic() + timeout
+
+    with lock_path.open("a+b") as lock_file:
+        lock_file.seek(0, os.SEEK_END)
+        if lock_file.tell() == 0:
+            lock_file.write(b"0")
+            lock_file.flush()
+        if os.name == "posix":
+            os.chmod(lock_path, 0o600)
+
+        acquired = False
+        try:
+            while time.monotonic() < deadline:
+                try:
+                    lock_file.seek(0)
+                    if os.name == "nt":
+                        import msvcrt
+
+                        msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    acquired = True
+                    break
+                except OSError as exc:
+                    contention_codes = {
+                        errno.EACCES,
+                        errno.EAGAIN,
+                        getattr(errno, "EDEADLK", errno.EACCES),
+                        getattr(errno, "EDEADLOCK", errno.EACCES),
+                    }
+                    if exc.errno not in contention_codes:
+                        raise
+                    time.sleep(min(0.25, max(0.01, deadline - time.monotonic())))
+
+            if not acquired:
+                raise TimeoutError(
+                    "Timed out waiting for the SQLite schema migration lock "
+                    f"after {timeout:g} seconds. Another process may be migrating."
+                )
+            yield
+        finally:
+            if acquired:
+                lock_file.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 def migration_status(db: DatabasePool) -> dict[str, Any]:
     """Describe the installed schema watermark and discovered pending migrations."""
