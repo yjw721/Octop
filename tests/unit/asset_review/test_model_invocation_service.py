@@ -25,7 +25,11 @@ class _Model:
 
 def test_model_invocation_service_returns_response_and_latency() -> None:
     async def run() -> None:
-        model = _Model(response={"content": "ok"})
+        model = _Model(response=type("Message", (), {
+            "content": "ok",
+            "usage_metadata": {"input_tokens": 12, "output_tokens": 7, "total_tokens": 19},
+            "response_metadata": {},
+        })())
         request = ModelInvocationRequest(
             model_ref="provider/model",
             operation="unit_test",
@@ -35,6 +39,9 @@ def test_model_invocation_service_returns_response_and_latency() -> None:
         result = await ModelInvocationService().invoke(model, request)
         assert result.response == {"content": "ok"}
         assert result.latency_ms >= 0
+        assert result.response_content == "ok"
+        assert len(result.response_sha256) == 64
+        assert (result.input_tokens, result.output_tokens, result.total_tokens) == (12, 7, 19)
         assert model.messages == ["prompt"]
 
     asyncio.run(run())
@@ -85,3 +92,51 @@ def test_model_invocation_service_propagates_cancellation() -> None:
 def test_model_invocation_request_rejects_invalid_contract(kwargs) -> None:
     with pytest.raises(ValueError):
         ModelInvocationRequest(**kwargs)
+
+
+def test_model_invocation_service_normalizes_provider_token_usage_fallback() -> None:
+    async def run() -> None:
+        response = type("Message", (), {
+            "content": "fallback",
+            "usage_metadata": None,
+            "response_metadata": {
+                "token_usage": {
+                    "prompt_tokens": "8",
+                    "completion_tokens": 3,
+                    "total_tokens": 11,
+                }
+            },
+        })()
+        result = await ModelInvocationService().invoke(
+            _Model(response=response),
+            ModelInvocationRequest(
+                model_ref="provider/model",
+                operation="unit_test",
+                messages=["prompt"],
+                timeout_seconds=1,
+            ),
+        )
+        assert (result.input_tokens, result.output_tokens, result.total_tokens) == (8, 3, 11)
+
+    asyncio.run(run())
+
+
+def test_model_invocation_service_ignores_invalid_token_usage_values() -> None:
+    async def run() -> None:
+        response = type("Message", (), {
+            "content": "safe",
+            "usage_metadata": {"input_tokens": "invalid", "output_tokens": -1, "total_tokens": True},
+            "response_metadata": {},
+        })()
+        result = await ModelInvocationService().invoke(
+            _Model(response=response),
+            ModelInvocationRequest(
+                model_ref="provider/model",
+                operation="unit_test",
+                messages=["prompt"],
+                timeout_seconds=1,
+            ),
+        )
+        assert (result.input_tokens, result.output_tokens, result.total_tokens) == (None, None, None)
+
+    asyncio.run(run())
