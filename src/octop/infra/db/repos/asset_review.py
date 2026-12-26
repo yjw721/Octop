@@ -3243,6 +3243,69 @@ class AssetReviewRepo:
                 "total": int(total["total"] if total is not None else 0),
                 "limit": limit, "offset": offset}
 
+    def list_unbilled_model_invocations(
+        self, *, project_id: str, model_ref: str | None = None,
+        pricing_status: str | None = None, created_after: int | None = None,
+        created_before: int | None = None, limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        """List project invocations not linked to any billing line, without inferring provider omissions."""
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid unbilled invocation pagination")
+        if pricing_status is not None and pricing_status not in {
+            "estimated", "usage_incomplete", "pricing_unavailable", "not_estimated"
+        }:
+            raise ValueError("unsupported pricing status")
+        if created_after is not None and created_after < 0:
+            raise ValueError("created_after cannot be negative")
+        if created_before is not None and created_before < 0:
+            raise ValueError("created_before cannot be negative")
+        if created_after is not None and created_before is not None and created_after >= created_before:
+            raise ValueError("created_after must be earlier than created_before")
+        where = [
+            "v.project_id = ?",
+            "NOT EXISTS (SELECT 1 FROM asset_review_billing_import_lines l "
+            "WHERE l.project_id = v.project_id AND l.matched_invocation_id = v.invocation_id)",
+        ]
+        params: list[Any] = [project_id]
+        for column, value in (
+            ("v.model_ref", model_ref),
+            ("v.pricing_status", pricing_status),
+        ):
+            if value is not None:
+                where.append(f"{column} = ?")
+                params.append(value)
+        if created_after is not None:
+            where.append("v.created_at >= ?")
+            params.append(int(created_after))
+        if created_before is not None:
+            where.append("v.created_at < ?")
+            params.append(int(created_before))
+        predicate = " AND ".join(where)
+        columns = (
+            "v.invocation_id, v.report_id, v.workflow_run_id, v.node_execution_id, "
+            "v.provider_request_id, v.model_ref, v.operation, v.status, v.latency_ms, "
+            "v.input_tokens, v.output_tokens, v.total_tokens, v.pricing_status, "
+            "v.pricing_currency, v.total_cost, v.created_at, v.finished_at"
+        )
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                f"SELECT {columns} FROM asset_review_model_invocations v WHERE {predicate} "
+                "ORDER BY v.created_at DESC, v.invocation_id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_model_invocations v WHERE " + predicate,
+                tuple(params),
+            ).fetchone()
+        return {
+            "items": [dict(row) for row in rows],
+            "total": int(total["total"] if total is not None else 0),
+            "limit": limit,
+            "offset": offset,
+            "scope": "project",
+            "definition": "invocations with no linked billing import line in this project",
+        }
+
     def list_billing_import_lines(
         self, *, project_id: str, import_id: str, match_status: str | None = None,
         limit: int = 50, offset: int = 0,
