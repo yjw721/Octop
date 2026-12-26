@@ -77,6 +77,14 @@ def test_parser_rejects_duplicate_headers_and_unsupported_files() -> None:
         parse_billing_file(b"data", filename="billing.xls")
 
 
+def test_parser_rejects_non_empty_values_beyond_declared_headers() -> None:
+    with pytest.raises(ValueError, match="beyond the declared header columns"):
+        parse_billing_file(
+            b"id,value\n1,accepted,unmapped\n",
+            filename="billing.csv",
+        )
+
+
 def test_parser_enforces_row_limit() -> None:
     with pytest.raises(ValueError, match="row limit"):
         parse_billing_file(
