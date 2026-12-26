@@ -962,3 +962,16 @@ settings):
   }
 }
 ```
+
+
+### Active delivery lease renewal
+
+While a provider request is in flight, the worker renews its outbox lease at a
+fraction of the configured lease duration. Renewal is conditional on the same
+worker still owning an unexpired processing row and the underlying review task
+remaining active with the same captured deadline. If ownership or task
+eligibility is lost, the worker cancels the local provider coroutine and does
+not record a successful delivery. Provider adapters must still use the stable
+notification idempotency key: cancellation of a local coroutine cannot prove
+that a remote service did not already accept a request. Lease renewal is a
+coordination safeguard, not an exactly-once guarantee.
