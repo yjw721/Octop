@@ -59,3 +59,24 @@ This is a process-local runtime capability, not a distributed hot-deployment mec
 - When callers provide a plain `Mapping`, the worker still takes an isolated dictionary snapshot. This avoids unexpected mutation through arbitrary mapping implementations.
 - A handler already resolved for an executing node is not swapped mid-execution. Registry replacement affects subsequent handler resolution only.
 - This is an in-process registry behavior, not cross-process hot deployment. Multi-worker deployments still require a coordinated release/reload policy.
+
+## Worker service lifecycle
+
+`WorkflowWorkerService` wraps the durable `WorkflowWorker` with async `start()` and `stop()` hooks. Startup is idempotent while running, shutdown signals the polling loop and awaits completion, and the service can be restarted after a graceful stop. It also supports `async with` ownership.
+
+Example application integration:
+
+```python
+worker_service = WorkflowWorkerService(
+    repository=asset_review_repo,
+    handlers=agent_registry,
+    worker_id=instance_worker_id,
+    lease_seconds=configured_lease_seconds,
+    idle_poll_seconds=configured_poll_seconds,
+)
+await worker_service.start()
+# During application shutdown:
+await worker_service.stop()
+```
+
+The service intentionally does not install default business handlers. The application must register the supported handler set before starting it; otherwise a worker could claim nodes that it cannot execute. This class is a lifecycle primitive and is not yet wired into `OctopServer` startup/shutdown or the chapter-generation endpoint.
