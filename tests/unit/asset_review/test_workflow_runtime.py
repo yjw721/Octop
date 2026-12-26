@@ -184,8 +184,9 @@ def test_failed_node_retries_then_marks_run_failed_and_skips_descendants(workflo
 def test_expired_lease_can_be_reclaimed_but_old_worker_cannot_complete(workflow_repo) -> None:
     pool, repo, owner_id, project_id = workflow_repo
     repo.create_workflow_run(
-        workflow_config={"workflow_id": "lease-test", "nodes": [
-            {"node_id": "task", "agent_type": "worker", "retry": {"max_attempts": 2}}
+        workflow_config={"workflow_id": "lease-test", "max_concurrency": 1, "nodes": [
+            {"node_id": "task", "agent_type": "worker", "retry": {"max_attempts": 2}},
+            {"node_id": "next", "agent_type": "worker"},
         ]},
         input_data={}, created_by=owner_id, project_id=project_id,
     )
@@ -219,6 +220,9 @@ def test_expired_lease_can_be_reclaimed_but_old_worker_cannot_complete(workflow_
         output={"ok": True},
         worker_id="worker-new",
     )
+    next_node = repo.claim_workflow_node(worker_id="worker-next")
+    assert next_node is not None
+    assert next_node["node_id"] == "next"
 
 
 def test_cancel_workflow_run_cancels_pending_nodes_and_records_event(workflow_repo) -> None:
