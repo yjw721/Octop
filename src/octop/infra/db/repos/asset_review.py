@@ -6577,10 +6577,30 @@ class AssetReviewRepo:
         if project_id is not None:
             where.append("t.project_id = ?")
             params.append(project_id)
-        params.append(limit)
+        recipient_eligibility = (
+            "(r.recipient_strategy = 'project_owner' "
+            "OR (r.recipient_strategy = 'assignee' AND t.assigned_to IS NOT NULL) "
+            "OR (r.recipient_strategy = 'project_role' AND EXISTS ("
+            "SELECT 1 FROM asset_review_project_members m "
+            "WHERE m.project_id = t.project_id AND m.role = r.recipient_role)) "
+            "OR (r.recipient_strategy = 'explicit_user' AND EXISTS ("
+            "SELECT 1 FROM asset_review_project_members m "
+            "WHERE m.project_id = t.project_id AND m.user_id = r.recipient_user_id)))"
+        )
         created = 0
         skipped = 0
         with self._db.transaction() as conn:
+            skipped_row = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_sla_notification_rules r "
+                "JOIN asset_review_billing_review_tasks t ON t.project_id = r.project_id "
+                "AND t.task_type = r.task_type "
+                "JOIN asset_review_projects p ON p.project_id = t.project_id "
+                f"WHERE {' AND '.join(where)} AND NOT {recipient_eligibility}",
+                tuple(params),
+            ).fetchone()
+            skipped = int(skipped_row["total"] if skipped_row is not None else 0)
+            where.append(recipient_eligibility)
+            candidate_params = (*params, limit)
             candidates = conn.execute(
                 "SELECT r.*, t.project_id AS task_project_id, t.task_id, t.task_type AS current_task_type, "
                 "t.assigned_to, t.due_at, p.owner_user_id "
@@ -6590,7 +6610,7 @@ class AssetReviewRepo:
                 "JOIN asset_review_projects p ON p.project_id = t.project_id "
                 f"WHERE {' AND '.join(where)} ORDER BY t.due_at, r.escalation_level, r.rule_id "
                 "LIMIT ?",
-                tuple(params),
+                candidate_params,
             ).fetchall()
             for rule in candidates:
                 due_at = int(rule["due_at"])
