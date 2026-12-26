@@ -2964,11 +2964,18 @@ class AssetReviewRepo:
                 "WHERE project_id = ? AND batch_id = ? AND batch_item_id = ?",
                 (now, project_id, batch_id, batch_item_id),
             )
+            counts = conn.execute(
+                "SELECT SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS succeeded, "
+                "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed "
+                "FROM asset_review_billing_import_batch_items WHERE project_id = ? AND batch_id = ?",
+                (project_id, batch_id),
+            ).fetchone()
             conn.execute(
                 "UPDATE asset_review_billing_import_batches SET status = 'pending', "
-                "failed_files = MAX(0, failed_files - 1), updated_at = ? "
+                "succeeded_files = ?, failed_files = ?, updated_at = ? "
                 "WHERE project_id = ? AND batch_id = ?",
-                (now, project_id, batch_id),
+                (int(counts["succeeded"] or 0), int(counts["failed"] or 0),
+                 now, project_id, batch_id),
             )
         return self.get_billing_import_batch(project_id=project_id, batch_id=batch_id) or {}
 
