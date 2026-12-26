@@ -84,7 +84,7 @@ def test_budget_alert_evaluation_is_idempotent_and_currency_scoped(tmp_path: Pat
         project_id=project_id, actor_user_id=owner_id
     )
     assert second["created_count"] == 0
-    assert len(second["items"]) == 3
+    assert second["items"] == []
 
     page = repo.list_model_budget_alert_events(
         project_id=project_id, status="open", limit=2, offset=0
