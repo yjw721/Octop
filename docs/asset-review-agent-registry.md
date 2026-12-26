@@ -98,3 +98,15 @@ The service intentionally does not install default business handlers. The applic
 - Worker identity and lease/poll settings can be supplied explicitly or configured with `OCTOP_ASSET_REVIEW_WORKER_ID`, `OCTOP_ASSET_REVIEW_WORKER_LEASE_SECONDS`, and `OCTOP_ASSET_REVIEW_WORKER_POLL_SECONDS`. Values are range-validated.
 
 This hook deliberately does not auto-start a worker or register a placeholder handler. The production chapter-generation handler and its permission/model revalidation contract must be composed before the application calls this hook. Until that handler is implemented, the existing synchronous chapter-generation API remains the active path; durable async chapter generation is not yet available.
+
+
+## Durable chapter-generation Agent adapter
+
+The `chapter_generation_agent` module adds an application-composable adapter for durable chapter writing:
+
+- `register_chapter_generation_agent(registry, server, ...)` registers a configurable Agent type and version. The default type is a module constant and can be overridden by deployment/application composition.
+- The handler stores only report ID, section code, actor user ID, model reference and the explicit remote-model permission flag in task input. It does not persist report facts, prompt text, model credentials or generated report content in workflow input.
+- At execution time it resolves the actor again through the live `OctopServer.app_runtime.user_manager`, checks the current user row's disabled flag, then delegates to the existing `generate_report_section` operation. That preserves the existing report/project role checks, report-state checks, confirmed-fact filtering, model authorization, response parsing and draft provenance logic.
+- The durable Worker now supplies `workflow_run_id` and `node_execution_id` in handler context in addition to workflow/node identifiers.
+
+The adapter is deliberately not auto-registered or auto-started. The application must compose the registry and call `OctopServer.start_asset_review_worker` only after the required handlers are registered. Existing model invocation audit records are not yet populated with these workflow identifiers; audit correlation is a separate next step, as is the async submission/status/cancel API.
