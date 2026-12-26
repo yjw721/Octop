@@ -532,6 +532,48 @@ export interface AssetReviewUnbilledInvocation {
   finished_at: number;
 }
 
+export interface AssetReviewBillingReviewTask {
+  task_id: string;
+  project_id: string;
+  import_id: string;
+  line_id: string;
+  status: "open" | "assigned" | "in_progress" | "completed" | "cancelled";
+  assigned_to?: number | null;
+  assignee_username?: string | null;
+  created_by: number;
+  created_at: number;
+  updated_at: number;
+  completed_at?: number | null;
+  record_index: number;
+  external_record_key: string;
+  provider_request_id?: string | null;
+  model_ref?: string | null;
+  operation?: string | null;
+  occurred_at?: number | null;
+  currency?: string | null;
+  amount?: string | null;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  match_status: "pending" | "matched" | "ambiguous" | "unmatched" | "mismatch" | "ignored";
+  discrepancy: Record<string, unknown>;
+  provider_key: string;
+  source_filename: string;
+}
+
+export interface AssetReviewBillingReviewTaskEvent {
+  event_id: string;
+  task_id: string;
+  project_id: string;
+  actor_user_id: number;
+  event_type: "created" | "assigned" | "unassigned" | "status_changed";
+  from_status?: string | null;
+  to_status?: string | null;
+  from_assignee?: number | null;
+  to_assignee?: number | null;
+  comment: string;
+  created_at: number;
+}
+
 export const assetReviewApi = {
   listProjects: () =>
     request<{ items: AssetReviewProject[] }>("/asset-review/projects"),
@@ -1273,6 +1315,38 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/unmatched-model-invocations${query ? `?${query}` : ""}`,
     );
   },
+  generateBillingReviewTasks: (projectId: string, importId?: string) =>
+    request<{ created: number; total: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/generate`,
+      { method: "POST", body: JSON.stringify(importId ? { import_id: importId } : {}) },
+    ),
+  listBillingReviewTasks: (
+    projectId: string,
+    filters: { status?: string; assignedTo?: number; importId?: string; limit?: number; offset?: number } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (filters.status) params.set("status", filters.status);
+    if (filters.assignedTo !== undefined) params.set("assigned_to", String(filters.assignedTo));
+    if (filters.importId) params.set("import_id", filters.importId);
+    if (filters.limit !== undefined) params.set("limit", String(filters.limit));
+    if (filters.offset !== undefined) params.set("offset", String(filters.offset));
+    const query = params.toString();
+    return request<{ items: AssetReviewBillingReviewTask[]; total: number; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks${query ? `?${query}` : ""}`,
+    );
+  },
+  updateBillingReviewTask: (
+    projectId: string, taskId: string,
+    body: { assigned_to?: number | null; status?: AssetReviewBillingReviewTask["status"]; comment?: string },
+  ) => request<AssetReviewBillingReviewTask>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}`,
+    { method: "PATCH", body: JSON.stringify(body) },
+  ),
+  listBillingReviewTaskEvents: (
+    projectId: string, taskId: string, limit = 50, offset = 0,
+  ) => request<{ items: AssetReviewBillingReviewTaskEvent[]; total: number; limit: number; offset: number }>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}/events?limit=${limit}&offset=${offset}`,
+  ),
   exportBillingImport: (
     projectId: string,
     importId: string,
