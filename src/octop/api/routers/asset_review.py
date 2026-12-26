@@ -8,6 +8,7 @@ import hashlib
 import ipaddress
 import json
 import mimetypes
+import os
 import time
 import zipfile
 from io import BytesIO, StringIO
@@ -2268,7 +2269,12 @@ async def export_project_billing_import(
         raise HTTPException(status_code=404, detail="billing import not found")
     config = getattr(server.services, "config", None)
     configured_limit = getattr(config, "max_billing_export_rows", None)
-    max_rows = configured_limit if isinstance(configured_limit, int) and configured_limit > 0 else 10000
+    if not isinstance(configured_limit, int) or configured_limit <= 0:
+        try:
+            configured_limit = int(os.getenv("OCTOP_ASSET_REVIEW_MAX_BILLING_EXPORT_ROWS", "10000"))
+        except ValueError:
+            configured_limit = 10000
+    max_rows = configured_limit if configured_limit > 0 else 10000
     total_rows = int(imported.get("record_count") or 0)
     if total_rows > max_rows:
         raise HTTPException(
