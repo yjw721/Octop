@@ -9,10 +9,12 @@ from fastapi import HTTPException
 
 from octop.api.routers.asset_review import (
     BillingImportWrite,
+    BillingImportBatchWrite,
     BillingMappingWrite,
     BillingLineReviewWrite,
     review_project_billing_import_line,
     create_project_billing_import,
+    create_project_billing_import_batch,
     create_project_billing_file_import,
     preview_project_billing_file_mapping,
     inspect_project_billing_workbook,
@@ -578,4 +580,86 @@ async def test_billing_mapping_validation_api_records_full_file_and_publish_requ
         server=server, user=_user(owner_id),
     )
     assert republished["mapping"]["enabled"] is True
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_import_batch_api_tracks_success_and_file_failure(tmp_path: Path) -> None:
+    from starlette.requests import Request
+
+    pool = SqlitePool(tmp_path / "billing-batch-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="billing-batch-owner", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="Persistent billing batch", project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="batch-feed",
+        mapping_version="v1",
+        field_map={
+            "external_record_key": "Record ID", "model_ref": "Model",
+            "operation": "Operation", "occurred_at": "Timestamp",
+            "currency": "Currency", "amount": "Amount",
+        },
+        enabled=True,
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    created = await create_project_billing_import_batch(
+        project_id=project_id,
+        body=BillingImportBatchWrite(
+            mapping_id=mapping["mapping_id"],
+            items=[
+                {"source_filename": "good.csv", "source_sheet_name": ""},
+                {"source_filename": "bad.txt", "source_sheet_name": ""},
+            ],
+        ),
+        server=server,
+        user=_user(owner_id),
+    )
+    batch = created["batch"]
+    good, bad = batch["items"]
+    payload = b"Record ID,Model,Operation,Timestamp,Currency,Amount\nr-1,m/model,generate,1800000000,USD,0.1\n"
+    delivered = False
+
+    async def receive_good():
+        nonlocal delivered
+        if delivered:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        delivered = True
+        return {"type": "http.request", "body": payload, "more_body": False}
+
+    good_request = Request(
+        {"type": "http", "method": "POST", "path": "/", "headers": []}, receive_good,
+    )
+    good_result = await create_project_billing_file_import(
+        project_id=project_id, request=good_request, mapping_id=mapping["mapping_id"],
+        filename="good.csv", sheet_name=None, batch_id=batch["batch_id"],
+        batch_item_id=good["batch_item_id"], server=server, user=_user(owner_id),
+    )
+    assert good_result["parsed_record_count"] == 1
+
+    async def receive_bad():
+        return {"type": "http.request", "body": b"not a csv", "more_body": False}
+
+    bad_request = Request(
+        {"type": "http", "method": "POST", "path": "/", "headers": []}, receive_bad,
+    )
+    with pytest.raises(HTTPException) as failure:
+        await create_project_billing_file_import(
+            project_id=project_id, request=bad_request, mapping_id=mapping["mapping_id"],
+            filename="bad.txt", sheet_name=None, batch_id=batch["batch_id"],
+            batch_item_id=bad["batch_item_id"], server=server, user=_user(owner_id),
+        )
+    assert failure.value.status_code == 422
+    persisted = repo.get_billing_import_batch(project_id=project_id, batch_id=batch["batch_id"])
+    assert persisted is not None
+    assert persisted["status"] == "partial"
+    assert persisted["succeeded_files"] == 1
+    assert persisted["failed_files"] == 1
+    assert persisted["items"][0]["import_id"] == good_result["import"]["import_id"]
+    assert persisted["items"][1]["status"] == "failed"
+    assert persisted["items"][1]["error_message"]
     pool.close()
