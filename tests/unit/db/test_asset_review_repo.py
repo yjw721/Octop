@@ -59,8 +59,10 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_model_invocations",
         "asset_review_workflow_recovery_approvals",
         "asset_review_workflow_recovery_approval_events",
+        "asset_review_workflow_side_effects",
+        "asset_review_workflow_side_effect_events",
     }.issubset(tables)
-    assert version == 48
+    assert version == 49
     with db.connect() as conn:
         workflow_node_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(asset_review_workflow_nodes)")
@@ -80,7 +82,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     # Re-running startup migrations must be idempotent.
     run_migrations(db)
     with db.connect() as conn:
-        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 48
+        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 49
 
     # Simulate a database restored at v39 and verify both later upgrades.
     with db.connect() as conn:
@@ -1223,3 +1225,165 @@ def test_workflow_node_recovery_policy_is_persisted_and_round_tripped(
         ).fetchone()
     assert row is not None
     assert json.loads(row["recovery_policy_json"]) == run["nodes"][0]["recovery_policy"]
+
+
+def _create_idempotent_side_effect_workflow(repo, owner_id):
+    run = repo.create_workflow_run(
+        workflow_config={
+            "workflow_id": "side-effect-ledger",
+            "nodes": [
+                {
+                    "node_id": "provider-write",
+                    "agent_type": "provider-agent",
+                    "recovery_policy": {
+                        "side_effect_class": "idempotent_write",
+                        "idempotency_strategy": "provider-key",
+                        "idempotency_scope": "valuation-project",
+                    },
+                }
+            ],
+        },
+        input_data={},
+        created_by=owner_id,
+    )
+    return run, run["nodes"][0]["node_execution_id"]
+
+
+def test_workflow_side_effect_ledger_requires_idempotent_policy_and_is_durable(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    run, node_execution_id = _create_idempotent_side_effect_workflow(repo, owner_id)
+    request_hash = "a" * 64
+    prepared = repo.prepare_workflow_side_effect(
+        run_id=run["run_id"],
+        node_execution_id=node_execution_id,
+        effect_key="valuation-api:submit",
+        effect_type="valuation_submit",
+        provider_ref="valuation-provider-config",
+        provider_idempotency_key="stable-provider-key-001",
+        request_sha256=request_hash,
+    )
+    assert prepared["status"] == "prepared"
+    assert prepared["dispatch_permitted"] is True
+
+    duplicate = repo.prepare_workflow_side_effect(
+        run_id=run["run_id"],
+        node_execution_id=node_execution_id,
+        effect_key="valuation-api:submit",
+        effect_type="valuation_submit",
+        provider_ref="valuation-provider-config",
+        provider_idempotency_key="stable-provider-key-001",
+        request_sha256=request_hash,
+    )
+    assert duplicate["effect_id"] == prepared["effect_id"]
+    assert duplicate["dispatch_permitted"] is True
+    assert len(repo.list_workflow_side_effects(run_id=run["run_id"])[0]["events"]) == 1
+
+    with pytest.raises(ValueError, match="different request contract"):
+        repo.prepare_workflow_side_effect(
+            run_id=run["run_id"],
+            node_execution_id=node_execution_id,
+            effect_key="valuation-api:submit",
+            effect_type="valuation_submit",
+            provider_ref="valuation-provider-config",
+            provider_idempotency_key="stable-provider-key-001",
+            request_sha256="b" * 64,
+        )
+
+
+def test_workflow_side_effect_ledger_consumes_dispatch_once_and_tracks_unknown(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    run, node_execution_id = _create_idempotent_side_effect_workflow(repo, owner_id)
+    prepared = repo.prepare_workflow_side_effect(
+        run_id=run["run_id"],
+        node_execution_id=node_execution_id,
+        effect_key="document-store:upload",
+        effect_type="document_upload",
+        provider_ref="document-store",
+        provider_idempotency_key="document-upload-key",
+        request_sha256="c" * 64,
+    )
+    submitted = repo.mark_workflow_side_effect_submitted(
+        effect_id=prepared["effect_id"], actor="worker-1"
+    )
+    assert submitted["status"] == "submitted"
+    assert submitted["dispatch_permitted"] is False
+
+    with pytest.raises(ValueError, match="not in prepared state"):
+        repo.mark_workflow_side_effect_submitted(effect_id=prepared["effect_id"])
+
+    unknown = repo.finish_workflow_side_effect(
+        effect_id=prepared["effect_id"],
+        status="unknown",
+        actor="worker-1",
+        error_category="provider_timeout_ambiguous",
+    )
+    assert unknown["status"] == "unknown"
+    assert unknown["dispatch_permitted"] is False
+
+    replay = repo.prepare_workflow_side_effect(
+        run_id=run["run_id"],
+        node_execution_id=node_execution_id,
+        effect_key="document-store:upload",
+        effect_type="document_upload",
+        provider_ref="document-store",
+        provider_idempotency_key="document-upload-key",
+        request_sha256="c" * 64,
+    )
+    assert replay["status"] == "unknown"
+    assert replay["dispatch_permitted"] is False
+    assert [event["event_type"] for event in replay["events"]] if "events" in replay else [
+        event["event_type"] for event in repo.list_workflow_side_effects(run_id=run["run_id"])[0]["events"]
+    ] == ["prepared", "submitted", "unknown"]
+
+
+def test_workflow_side_effect_ledger_rejects_non_idempotent_node(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    run = repo.create_workflow_run(
+        workflow_config={
+            "workflow_id": "unsafe-side-effect",
+            "nodes": [
+                {
+                    "node_id": "provider-write",
+                    "agent_type": "provider-agent",
+                    "recovery_policy": {"side_effect_class": "non_idempotent_write"},
+                }
+            ],
+        },
+        input_data={},
+        created_by=owner_id,
+    )
+    with pytest.raises(ValueError, match="complete idempotent_write recovery policy"):
+        repo.prepare_workflow_side_effect(
+            run_id=run["run_id"],
+            node_execution_id=run["nodes"][0]["node_execution_id"],
+            effect_key="effect",
+            effect_type="write",
+            provider_ref="provider",
+            provider_idempotency_key="key",
+            request_sha256="d" * 64,
+        )
+
+
+def test_workflow_side_effect_ledger_rejects_invalid_hashes_and_outcomes(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    run, node_execution_id = _create_idempotent_side_effect_workflow(repo, owner_id)
+    with pytest.raises(ValueError, match="request_sha256"):
+        repo.prepare_workflow_side_effect(
+            run_id=run["run_id"],
+            node_execution_id=node_execution_id,
+            effect_key="effect",
+            effect_type="write",
+            provider_ref="provider",
+            provider_idempotency_key="key",
+            request_sha256="invalid",
+        )
+    with pytest.raises(ValueError, match="terminal status"):
+        repo.finish_workflow_side_effect(effect_id="missing", status="prepared")
