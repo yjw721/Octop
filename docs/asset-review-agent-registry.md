@@ -1,0 +1,47 @@
+# Asset Review Agent Registry
+
+## Design
+
+The Agent Registry is a runtime composition boundary between workflow configuration and executable handlers. A workflow stores an agent type identifier; the registry resolves that identifier to an application-supplied asynchronous handler.
+
+The registry does not contain institution names, valuation business types, report chapter identifiers, field codes, provider credentials, or model-specific pricing. Those values belong to project data, approved configuration, model gateway configuration, or secret management.
+
+## Registration contract
+
+Each AgentDefinition contains:
+- agent_type: stable lowercase runtime identifier.
+- handler: asynchronous callable receiving worker context and returning a mapping.
+- version: implementation version recorded by application composition.
+- optional display metadata and input/output schema descriptors.
+- enabled: disabled definitions are not admitted to the executable registry.
+
+Duplicate registrations fail by default. Replacement requires an explicit replace=True at application startup or controlled reload. Unregistration is explicit and fails for unknown identifiers.
+
+## Workflow integration
+
+AgentRegistry implements the read-only Mapping interface, so it can be passed to both WorkflowOrchestrator and WorkflowWorker without coupling the scheduler to concrete agents. Workflow node configuration remains data-driven:
+
+```yaml
+workflow_id: configurable-report-flow
+max_concurrency: 2
+nodes:
+  - node_id: source_stage
+    agent_type: custom.document-analysis
+  - node_id: writing_stage
+    agent_type: custom.chapter-writer
+    depends_on: [source_stage]
+```
+
+The identifiers above are illustrative; deployments register only the handler types they actually install.
+
+## Current boundary and next integration
+
+This increment supplies the registry abstraction and orchestrator compatibility. It does not yet register the production chapter-writing implementation, start a supervised worker process, or change the existing synchronous chapter-generation endpoint. Those require application lifecycle composition, provider/model permission context, and durable task result handling. They are the next integration increment, not capabilities claimed as complete here.
+
+## Security and operations
+
+- Never load executable Python code or import paths from user-editable workflow configuration.
+- Only server-side composition may register handlers.
+- Workflow configuration may select a registered agent type, but cannot supply callable code.
+- Secrets are resolved by the model gateway/provider layer and must not be stored in workflow input or node output.
+- Registry metadata is descriptive; API authorization and project membership remain enforced by existing service/repository layers.
