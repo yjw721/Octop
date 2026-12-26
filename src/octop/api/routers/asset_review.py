@@ -112,6 +112,16 @@ class BillingImportWrite(BaseModel):
     records: list[dict[str, Any]] = Field(min_length=1, max_length=10000)
 
 
+class BillingImportBatchItemWrite(BaseModel):
+    source_filename: str = Field(min_length=1, max_length=255)
+    source_sheet_name: str = Field(default="", max_length=128)
+
+
+class BillingImportBatchWrite(BaseModel):
+    mapping_id: str = Field(min_length=1, max_length=64)
+    items: list[BillingImportBatchItemWrite] = Field(min_length=1, max_length=100)
+
+
 class BillingLineReviewWrite(BaseModel):
     decision: str = Field(pattern="^(confirm|reject)$")
     rationale: str = Field(min_length=1, max_length=4000)
@@ -1863,6 +1873,60 @@ async def list_project_billing_mapping_profile_events(
     )
 
 
+@router.post("/projects/{project_id}/billing-import-batches", status_code=201)
+async def create_project_billing_import_batch(
+    project_id: str,
+    body: BillingImportBatchWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        batch = repo.create_billing_import_batch(
+            project_id=project_id,
+            mapping_id=body.mapping_id,
+            created_by=user.id,
+            items=[item.model_dump() for item in body.items],
+        )
+        return {"batch": batch}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="project or enabled billing mapping not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-import-batches")
+async def list_project_billing_import_batches(
+    project_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    try:
+        return repo.list_billing_import_batches(project_id=project_id, limit=limit, offset=offset)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-import-batches/{batch_id}")
+async def get_project_billing_import_batch(
+    project_id: str,
+    batch_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    batch = repo.get_billing_import_batch(project_id=project_id, batch_id=batch_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail="billing import batch not found")
+    return {"batch": batch}
+
+
 @router.get("/projects/{project_id}/billing-imports")
 async def list_project_billing_imports(
     project_id: str,
@@ -1955,28 +2019,47 @@ async def create_project_billing_file_import(
     mapping_id: str = Query(min_length=1, max_length=64),
     filename: str = Query(min_length=1, max_length=255),
     sheet_name: str | None = Query(default=None, max_length=128),
+    batch_id: str | None = Query(default=None, max_length=64),
+    batch_item_id: str | None = Query(default=None, max_length=64),
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
-    """Stage a CSV/XLSX provider export using the selected versioned mapping."""
+    """Stage a billing file and optionally persist its batch-item lifecycle."""
     repo = _repo(server)
     _require_project_manager(repo, project_id, user)
-    config = getattr(server.services, "config", None)
-    configured_limit = getattr(config, "max_upload_bytes", None)
-    payload_limit = (
-        configured_limit
-        if isinstance(configured_limit, int) and configured_limit > 0
-        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
-    )
-    content = await request.body()
-    if len(content) > payload_limit:
-        raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
+    if bool(batch_id) != bool(batch_item_id):
+        raise HTTPException(status_code=422, detail="batch_id and batch_item_id must be supplied together")
+    batch_item = None
+    if batch_id and batch_item_id:
+        batch_item = repo.get_billing_import_batch_item(
+            project_id=project_id, batch_id=batch_id, batch_item_id=batch_item_id,
+        )
+        if batch_item is None:
+            raise HTTPException(status_code=404, detail="billing import batch item not found")
+        if str(batch_item["source_filename"]) != Path(filename).name:
+            raise HTTPException(status_code=422, detail="filename does not match the batch item")
+        if str(batch_item["source_sheet_name"] or "") != str(sheet_name or ""):
+            raise HTTPException(status_code=422, detail="worksheet does not match the batch item")
+        if batch_item["status"] in {"succeeded", "failed"}:
+            raise HTTPException(status_code=409, detail="batch item has already completed")
+        repo.update_billing_import_batch_item(
+            project_id=project_id, batch_id=batch_id, batch_item_id=batch_item_id,
+            status="processing", error_message="",
+        )
+    digest = ""
     try:
+        config = getattr(server.services, "config", None)
+        configured_limit = getattr(config, "max_upload_bytes", None)
+        payload_limit = (
+            configured_limit
+            if isinstance(configured_limit, int) and configured_limit > 0
+            else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+        )
+        content = await request.body()
+        if len(content) > payload_limit:
+            raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
         records = parse_billing_file(
-            content,
-            filename=filename,
-            sheet_name=sheet_name,
-            max_rows=10000,
+            content, filename=filename, sheet_name=sheet_name, max_rows=10000,
         )
         digest = hashlib.sha256(content).hexdigest()
         imported = repo.create_billing_import(
@@ -1985,12 +2068,36 @@ async def create_project_billing_file_import(
             imported_by=user.id,
             source_filename=Path(filename).name,
             source_sha256=digest,
+            source_sheet_name=sheet_name or "",
             records=records,
         )
+        if batch_id and batch_item_id:
+            repo.update_billing_import_batch_item(
+                project_id=project_id, batch_id=batch_id, batch_item_id=batch_item_id,
+                status="succeeded", source_sha256=digest, import_id=imported["import_id"],
+                parsed_record_count=len(records), error_message="",
+            )
         return {"import": imported, "parsed_record_count": len(records)}
+    except HTTPException as exc:
+        if batch_id and batch_item_id:
+            repo.update_billing_import_batch_item(
+                project_id=project_id, batch_id=batch_id, batch_item_id=batch_item_id,
+                status="failed", source_sha256=digest or None, error_message=str(exc.detail),
+            )
+        raise
     except LookupError as exc:
+        if batch_id and batch_item_id:
+            repo.update_billing_import_batch_item(
+                project_id=project_id, batch_id=batch_id, batch_item_id=batch_item_id,
+                status="failed", source_sha256=digest or None, error_message=str(exc),
+            )
         raise HTTPException(status_code=404, detail="billing mapping profile not found") from exc
     except ValueError as exc:
+        if batch_id and batch_item_id:
+            repo.update_billing_import_batch_item(
+                project_id=project_id, batch_id=batch_id, batch_item_id=batch_item_id,
+                status="failed", source_sha256=digest or None, error_message=str(exc),
+            )
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
