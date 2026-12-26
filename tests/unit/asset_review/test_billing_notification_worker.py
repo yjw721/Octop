@@ -436,6 +436,6 @@ async def test_worker_stops_provider_delivery_when_lease_is_lost() -> None:
 
     assert processed == 1
     assert len(repository.renew_calls) == 1
-    assert repository.finished[0]["succeeded"] is False
+    assert repository.finished == []
     assert worker.metrics["lease_lost"] == 1
     assert provider.active == 0
