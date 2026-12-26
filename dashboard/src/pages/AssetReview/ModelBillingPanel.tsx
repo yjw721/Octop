@@ -458,6 +458,23 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
               dataSource={mappingValidations}
               loading={mappingValidationLoading}
               pagination={{ pageSize: 5 }}
+              expandable={{
+                expandedRowRender: (row) => (
+                  <Space direction="vertical" style={{ width: "100%" }}>
+                    {row.result.missing_mapping_fields.map((field) => (
+                      <Typography.Text type="danger" key={field}>未配置标准字段映射：{field}</Typography.Text>
+                    ))}
+                    {row.result.issues.map((issue) => (
+                      <Typography.Text type="danger" key={issue.record_index}>
+                        第 {issue.record_index + 1} 条：{issue.errors.join("；")}
+                      </Typography.Text>
+                    ))}
+                    {row.result.issues_truncated && (
+                      <Typography.Text type="secondary">仅展示前 {row.result.issue_limit} 条问题记录，完整无效数量见统计。</Typography.Text>
+                    )}
+                  </Space>
+                ),
+              }}
               columns={[
                 { title: "验证文件", dataIndex: "source_filename", key: "source_filename" },
                 { title: "状态", dataIndex: "validation_status", key: "validation_status", render: (value: string) => <Tag color={value === "passed" ? "success" : "error"}>{value === "passed" ? "通过" : "未通过"}</Tag> },
