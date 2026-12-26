@@ -1451,3 +1451,41 @@ def test_workflow_side_effect_dispatch_claim_is_single_winner(
     assert sorted(outcomes) == ["lost", "won"]
     events = repo.list_workflow_side_effects(run_id=run["run_id"])[0]["events"]
     assert [event["event_type"] for event in events] == ["prepared", "submitted"]
+
+
+def test_workflow_side_effect_provider_confirmation_resolves_unknown(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    run, node_execution_id = _create_idempotent_side_effect_workflow(repo, owner_id)
+    prepared = repo.prepare_workflow_side_effect(
+        run_id=run["run_id"],
+        node_execution_id=node_execution_id,
+        effect_key="provider-operation",
+        effect_type="valuation_submit",
+        provider_ref="valuation-provider",
+        provider_idempotency_key="stable-provider-operation",
+        request_sha256="9" * 64,
+    )
+    repo.mark_workflow_side_effect_submitted(effect_id=prepared["effect_id"])
+    repo.finish_workflow_side_effect(
+        effect_id=prepared["effect_id"],
+        status="unknown",
+        error_category="provider_timeout_ambiguous",
+    )
+    resolved = repo.finish_workflow_side_effect(
+        effect_id=prepared["effect_id"],
+        status="succeeded",
+        actor="provider-reconciliation",
+        external_reference="provider-operation-456",
+        response_sha256="8" * 64,
+    )
+    assert resolved["status"] == "succeeded"
+    assert resolved["external_reference"] == "provider-operation-456"
+    events = repo.list_workflow_side_effects(run_id=run["run_id"])[0]["events"]
+    assert [event["event_type"] for event in events] == [
+        "prepared",
+        "submitted",
+        "unknown",
+        "succeeded",
+    ]
