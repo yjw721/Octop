@@ -16,6 +16,7 @@ class FakeWorkerService:
         self.running = False
         self.started = False
         self.stopped = False
+        self.metrics = {"iterations": 0, "sent": 0, "running": self.running}
         self.instances.append(self)
 
     async def start(self):
@@ -171,3 +172,24 @@ async def test_server_notification_worker_validates_environment(monkeypatch) -> 
 
     with pytest.raises(ValueError, match="OCTOP_ASSET_REVIEW_NOTIFICATION_BATCH_SIZE"):
         await server.start_asset_review_notification_worker()
+
+
+@pytest.mark.asyncio
+async def test_server_notification_worker_health_tracks_disabled_running_and_stopped() -> None:
+    server = OctopServer()
+    assert server.asset_review_notification_worker_health == {
+        "status": "disabled", "worker_id": None,
+        "provider_channels": [], "metrics": None,
+    }
+
+    worker = FakeNotificationWorkerService(worker_id="health-worker", providers=None)
+    server._asset_review_notification_worker_service = worker
+    assert server.asset_review_notification_worker_health["status"] == "stopped"
+    assert server.asset_review_notification_worker_health["worker_id"] == "health-worker"
+
+    worker.running = True
+    assert server.asset_review_notification_worker_health["status"] == "running"
+    assert server.asset_review_notification_worker_health["metrics"]["iterations"] == 0
+
+    worker.running = False
+    assert server.asset_review_notification_worker_health["status"] == "stopped"
