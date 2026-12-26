@@ -193,6 +193,56 @@ export interface AssetReviewModelCostSummary {
   billing_notice: string;
 }
 
+export interface AssetReviewBillingMapping {
+  mapping_id: string;
+  project_id: string;
+  provider_key: string;
+  mapping_version: string;
+  mapping: { field_map: Record<string, string> };
+  enabled: boolean;
+  created_by: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AssetReviewBillingImport {
+  import_id: string;
+  project_id: string;
+  mapping_id: string;
+  provider_key: string;
+  mapping_version: string;
+  source_filename: string;
+  source_sha256: string;
+  status: "staged" | "reconciled" | "accepted" | "rejected";
+  record_count: number;
+  valid_count: number;
+  invalid_count: number;
+  imported_by: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AssetReviewBillingImportLine {
+  line_id: string;
+  import_id: string;
+  project_id: string;
+  record_index: number;
+  external_record_key: string;
+  provider_request_id?: string | null;
+  model_ref?: string | null;
+  operation?: string | null;
+  occurred_at?: number | null;
+  currency?: string | null;
+  amount?: string | null;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  match_status: "pending" | "matched" | "ambiguous" | "unmatched" | "mismatch" | "ignored";
+  validation_errors: string[];
+  raw_record: Record<string, unknown>;
+  normalized_record: Record<string, unknown>;
+  discrepancy: Record<string, unknown>;
+}
+
 export interface AssetReviewModelBudget {
   budget_id: string;
   project_id: string;
@@ -587,6 +637,58 @@ export const assetReviewApi = {
     }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/model-budget-alert-events/${encodeURIComponent(eventId)}/history?limit=${limit}&offset=${offset}`,
     ),
+  listBillingMappingProfiles: (projectId: string, includeDisabled = false) =>
+    request<{ items: AssetReviewBillingMapping[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles?include_disabled=${includeDisabled}`,
+    ),
+  saveBillingMappingProfile: (
+    projectId: string,
+    body: {
+      provider_key: string;
+      mapping_version: string;
+      field_map: Record<string, string>;
+      enabled?: boolean;
+    },
+  ) =>
+    request<{ mapping: AssetReviewBillingMapping }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-mapping-profiles`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  listBillingImports: (projectId: string, limit = 50, offset = 0) =>
+    request<{ items: AssetReviewBillingImport[]; total: number; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports?limit=${limit}&offset=${offset}`,
+    ),
+  createBillingImport: (
+    projectId: string,
+    body: {
+      mapping_id: string;
+      source_filename: string;
+      source_sha256: string;
+      records: Array<Record<string, unknown>>;
+    },
+  ) =>
+    request<{ import: AssetReviewBillingImport }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  listBillingImportLines: (
+    projectId: string,
+    importId: string,
+    filters?: { matchStatus?: AssetReviewBillingImportLine["match_status"]; limit?: number; offset?: number },
+  ) => {
+    const params = new URLSearchParams();
+    if (filters?.matchStatus) params.set("match_status", filters.matchStatus);
+    params.set("limit", String(filters?.limit ?? 50));
+    params.set("offset", String(filters?.offset ?? 0));
+    return request<{
+      items: AssetReviewBillingImportLine[];
+      total: number;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports/${encodeURIComponent(importId)}/lines?${params.toString()}`,
+    );
+  },
   listModelBudgets: (projectId: string) =>
     request<{ items: Array<AssetReviewModelBudget & { summary: AssetReviewModelBudgetSummary }> }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/model-budgets`,
