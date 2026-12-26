@@ -6655,9 +6655,13 @@ class AssetReviewRepo:
     def claim_billing_notifications(
         self, *, worker_id: str, now: int | None = None,
         lease_seconds: int = 60, limit: int = 20,
+        channel_keys: list[str] | tuple[str, ...] | None = None,
     ) -> list[dict[str, Any]]:
         if not worker_id.strip() or lease_seconds <= 0 or not 1 <= limit <= 200:
             raise ValueError("invalid notification worker lease or batch size")
+        normalized_channels = tuple(sorted({str(item).strip() for item in (channel_keys or ()) if str(item).strip()}))
+        if channel_keys is not None and not normalized_channels:
+            return []
         claimed_at = now_ts() if now is None else int(now)
         if claimed_at < 0:
             raise ValueError("now must be a non-negative Unix timestamp")
@@ -6693,15 +6697,21 @@ class AssetReviewRepo:
                 )
             query = (
                 "SELECT * FROM asset_review_billing_notification_outbox "
-                "WHERE (status IN ('pending', 'failed') AND available_at <= ?) "
-                "OR (status = 'processing' AND lease_expires_at <= ?) "
-                "ORDER BY available_at, created_at, notification_id LIMIT ?"
+                "WHERE ((status IN ('pending', 'failed') AND available_at <= ?) "
+                "OR (status = 'processing' AND lease_expires_at <= ?))"
             )
+            query_params: list[Any] = [claimed_at, claimed_at]
+            if channel_keys is not None:
+                placeholders = ", ".join("?" for _ in normalized_channels)
+                query += f" AND channel_key IN ({placeholders})"
+                query_params.extend(normalized_channels)
+            query += " ORDER BY available_at, created_at, notification_id LIMIT ?"
+            query_params.append(limit)
             if self._db.dialect == "postgresql":
                 query = query.replace(
                     "LIMIT ?", "LIMIT ? FOR UPDATE SKIP LOCKED"
                 )
-            rows = conn.execute(query, (claimed_at, claimed_at, limit)).fetchall()
+            rows = conn.execute(query, tuple(query_params)).fetchall()
             for row in rows:
                 attempt = int(row["attempt_count"]) + 1
                 updated = conn.execute(
