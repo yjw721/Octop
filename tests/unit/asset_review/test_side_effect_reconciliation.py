@@ -30,7 +30,7 @@ def test_assessment_classifies_all_ledger_states_without_replay() -> None:
     assert result["automatic_replay_permitted"] is False
     assert result["requires_provider_adapter"] is True
     assert all(not item["automatic_replay_permitted"] for item in result["items"])
-    assert result["items"][0]["can_dispatch"] is True
+    assert result["items"][0]["can_claim_submission"] is True
     assert result["items"][1]["can_dispatch"] is False
 
 
