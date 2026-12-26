@@ -55,15 +55,15 @@ async def _run_worker(*, worker_id: str | None = None) -> None:
             enable_asset_review_notification_worker=False,
             asset_review_workflow_worker_id=normalized_worker_id,
         )
-        worker = server._asset_review_worker_service
-        if worker is None or not worker.running:
+        health = server.asset_review_workflow_worker_health
+        if health.get("status") != "running":
             raise RuntimeError(
                 "Asset Review workflow worker did not start; "
                 "check database connectivity and registered workflow handlers"
             )
         click.echo(
             "Asset Review workflow worker is running "
-            f"(worker_id={worker.worker_id}). Press Ctrl+C to stop.",
+            f"(worker_id={health.get('worker_id')}). Press Ctrl+C to stop.",
             err=True,
         )
         await _wait_for_shutdown_signal()
