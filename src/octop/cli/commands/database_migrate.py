@@ -55,9 +55,14 @@ def _append_migration_log(log_dir: Path, record: dict[str, Any]) -> None:
             os.close(directory_descriptor)
 
     try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        file_stat = os.fstat(descriptor)
+        if not stat.S_ISREG(file_stat.st_mode):
             raise OSError(errno.EINVAL, "Migration log must be a regular file", str(path))
         if os.name == "posix":
+            if file_stat.st_uid != os.geteuid():
+                raise OSError(errno.EPERM, "Migration log must be owned by the current user", str(path))
+            if file_stat.st_nlink != 1:
+                raise OSError(errno.EMLINK, "Migration log must not have hard links", str(path))
             os.fchmod(descriptor, 0o600)
         remaining = memoryview(payload)
         while remaining:
