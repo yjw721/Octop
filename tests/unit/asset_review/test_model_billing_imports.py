@@ -1433,6 +1433,22 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
             "WHERE project_id = ? AND notification_id = ?",
             (project_id, notification_id),
         )
+        conn.execute(
+            "UPDATE asset_review_billing_review_tasks SET due_at = 10001 "
+            "WHERE project_id = ? AND task_id = ?",
+            (project_id, task["task_id"]),
+        )
+    with pytest.raises(ValueError, match="deadline is no longer current"):
+        repo.replay_dead_billing_notification(
+            project_id=project_id, notification_id=notification_id,
+            actor_user_id=owner_id, rationale="任务截止时间已经变化", now=9891,
+        )
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_billing_review_tasks SET due_at = 10000 "
+            "WHERE project_id = ? AND task_id = ?",
+            (project_id, task["task_id"]),
+        )
 
     with pool.transaction() as conn:
         conn.execute(
