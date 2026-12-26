@@ -920,6 +920,10 @@ def test_bulk_assign_billing_review_tasks_is_atomic_and_idempotent(tmp_path: Pat
     assert second == {"updated": 0, "unchanged": 2, "total": 2}
     tasks = repo.list_billing_review_tasks(project_id=project_id, import_id=staged["import_id"])["items"]
     assert all(task["status"] == "assigned" and task["assigned_to"] == owner_id for task in tasks)
+    repo.update_billing_review_task(
+        project_id=project_id, task_id=task_ids[0], actor_user_id=owner_id,
+        status="cancelled", comment="取消任务以验证批量分配保护",
+    )
     with pytest.raises(ValueError, match="completed or cancelled"):
         repo.bulk_assign_billing_review_tasks(
             project_id=project_id, actor_user_id=owner_id,
