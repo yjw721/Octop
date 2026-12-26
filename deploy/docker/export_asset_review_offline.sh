@@ -84,9 +84,17 @@ rm -f "$PACKAGE_DIR/.env.example.bak"
 cat > "$PACKAGE_DIR/INSTALL.md" <<'INSTALL_EOF'
 # Asset Review offline installation
 
-## 1. Verify and load images
+## 1. Verify the transferred archive and package
 
-Run from this package directory:
+Before extraction, verify the archive sidecar from the directory containing both files:
+
+```bash
+sha256sum -c asset-review-offline-<timestamp>.tar.gz.sha256
+tar -xzf asset-review-offline-<timestamp>.tar.gz
+cd asset-review-offline-<timestamp>
+```
+
+Then verify the extracted package and load its images:
 
 ```bash
 sha256sum -c SHA256SUMS
