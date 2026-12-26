@@ -1845,6 +1845,73 @@ async def create_project_billing_file_import(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post("/projects/{project_id}/billing-imports/file/preview")
+async def preview_project_billing_file_mapping(
+    project_id: str,
+    request: Request,
+    mapping_id: str = Query(min_length=1, max_length=64),
+    filename: str = Query(min_length=1, max_length=255),
+    sheet_name: str | None = Query(default=None, max_length=128),
+    sample_limit: int = Query(default=10, ge=1, le=50),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Preview a file through a saved mapping without creating an import."""
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    profile = repo.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id)
+    if profile is None or not profile.get("enabled"):
+        raise HTTPException(status_code=404, detail="enabled billing mapping profile not found")
+    config = getattr(server.services, "config", None)
+    configured_limit = getattr(config, "max_upload_bytes", None)
+    payload_limit = (
+        configured_limit
+        if isinstance(configured_limit, int) and configured_limit > 0
+        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+    )
+    content = await request.body()
+    if len(content) > payload_limit:
+        raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
+    try:
+        records = parse_billing_file(
+            content, filename=filename, sheet_name=sheet_name, max_rows=10000,
+        )
+        field_map = profile.get("mapping", {}).get("field_map", {})
+        required_fields = {
+            "external_record_key", "model_ref", "operation",
+            "occurred_at", "currency", "amount",
+        }
+        mapped_fields = set(field_map)
+        missing_mapping_fields = sorted(required_fields - mapped_fields)
+        samples = []
+        for index, record in enumerate(records[:sample_limit]):
+            normalized = {
+                key: repo._billing_mapping_value(record, source_path)
+                for key, source_path in field_map.items()
+            }
+            missing_values = sorted(
+                key for key in required_fields & mapped_fields
+                if normalized.get(key) in (None, "")
+            )
+            samples.append({
+                "record_index": index,
+                "normalized": normalized,
+                "missing_values": missing_values,
+            })
+        return {
+            "mapping_id": mapping_id,
+            "mapping_version": profile["mapping_version"],
+            "provider_key": profile["provider_key"],
+            "total_record_count": len(records),
+            "sample_count": len(samples),
+            "missing_mapping_fields": missing_mapping_fields,
+            "samples": samples,
+            "persisted": False,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/billing-imports/{import_id}/lines")
 async def list_project_billing_import_lines(
     project_id: str,
