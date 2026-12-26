@@ -11,7 +11,7 @@ import pytest
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
 
 
-def test_asset_review_postgres_migrations_033_through_062() -> None:
+def test_asset_review_postgres_migrations_033_through_063() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -27,9 +27,9 @@ def test_asset_review_postgres_migrations_033_through_062() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 62
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 63
             ]
-            assert [version for version, _ in migrations] == list(range(33, 63))
+            assert [version for version, _ in migrations] == list(range(33, 64))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -58,7 +58,7 @@ def test_asset_review_postgres_migrations_033_through_062() -> None:
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 62
+            assert version == 63
 
             evidence_columns = {
                 row[0]
@@ -106,6 +106,35 @@ def test_asset_review_postgres_migrations_033_through_062() -> None:
                 "AND tgname = 'trg_asset_review_billing_note_evidence_no_update'"
             ).fetchone()[0]
             assert note_link_trigger == 1
+
+
+            sla_policy_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s AND table_name = 'asset_review_billing_sla_policies'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {
+                "policy_id", "project_id", "task_type", "duration_seconds",
+                "enabled", "created_by", "created_at", "updated_at",
+            }.issubset(sla_policy_columns)
+            task_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s AND table_name = 'asset_review_billing_review_tasks'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {"task_type", "sla_policy_id", "due_at"}.issubset(task_columns)
+            extension_events_trigger = conn.execute(
+                "SELECT COUNT(*) FROM pg_trigger "
+                "WHERE tgrelid = 'asset_review_billing_task_extension_events'::regclass "
+                "AND tgname = 'trg_asset_review_billing_task_extension_events_no_update'"
+            ).fetchone()[0]
+            assert extension_events_trigger == 1
 
             # A restored database can have an older watermark than its physical
             # schema; the later Asset Review migrations must be replay-safe.
