@@ -17,6 +17,7 @@ from octop.api.routers.asset_review import (
     list_project_billing_mapping_profile_events,
     validate_project_billing_mapping_profile,
     publish_project_billing_mapping_profile,
+    disable_project_billing_mapping_profile,
     list_project_billing_mapping_validations,
     list_project_billing_import_lines,
     reconcile_project_billing_import,
@@ -522,4 +523,14 @@ async def test_billing_mapping_validation_api_records_full_file_and_publish_requ
         server=server, user=_user(owner_id),
     )
     assert published["mapping"]["enabled"] is True
+    disabled = await disable_project_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping["mapping_id"],
+        server=server, user=_user(owner_id),
+    )
+    assert disabled["mapping"]["enabled"] is False
+    republished = await publish_project_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping["mapping_id"],
+        server=server, user=_user(owner_id),
+    )
+    assert republished["mapping"]["enabled"] is True
     pool.close()
