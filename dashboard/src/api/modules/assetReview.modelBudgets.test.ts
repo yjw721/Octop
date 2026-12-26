@@ -52,6 +52,36 @@ describe("assetReviewApi model budgets", () => {
     expect(result.items[0].summary.reached_thresholds).toEqual([50]);
   });
 
+  it("loads immutable budget revision history with pagination", async () => {
+    vi.mocked(request).mockResolvedValue({
+      items: [{
+        revision_id: "revision-one",
+        budget_id: "budget-one",
+        project_id: "project-one",
+        actor_user_id: 7,
+        action: "created",
+        snapshot: {
+          currency: "USD",
+          budget_amount: "100.00",
+          period_start: 100,
+          period_end: 200,
+          alert_thresholds: [50, 80],
+          enabled: true,
+        },
+        created_at: 150,
+      }],
+      limit: 10,
+      offset: 20,
+    });
+
+    const result = await assetReviewApi.listModelBudgetRevisions("project-one", "budget-one", 10, 20);
+
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/model-budgets/budget-one/revisions?limit=10&offset=20",
+    );
+    expect(result.items[0].snapshot.budget_amount).toBe("100.00");
+  });
+
   it("creates a budget with configurable period and alert thresholds", async () => {
     vi.mocked(request).mockResolvedValue({ budget: {}, summary: {} });
 
