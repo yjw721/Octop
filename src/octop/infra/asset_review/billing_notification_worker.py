@@ -167,8 +167,13 @@ class BillingNotificationWorkerService:
                 wait_seconds = max(0.0, self._channel_next_send_at.get(channel_key, now) - now)
                 if wait_seconds:
                     await asyncio.sleep(wait_seconds)
+                if not self._repository.validate_billing_notification_before_delivery(
+                    notification_id=str(item["notification_id"]), worker_id=self._worker_id,
+                ):
+                    self._metrics["cancelled_before_send"] += 1
+                    return
                 self._channel_next_send_at[channel_key] = loop.time() + interval
-        if not self._repository.validate_billing_notification_before_delivery(
+        elif not self._repository.validate_billing_notification_before_delivery(
             notification_id=str(item["notification_id"]), worker_id=self._worker_id,
         ):
             self._metrics["cancelled_before_send"] += 1
