@@ -141,6 +141,29 @@ def test_workflow_rejects_duplicate_missing_and_cyclic_dependencies() -> None:
                 {"node_id": "b", "agent_type": "b", "depends_on": ["a"]},
             ]
         )
+    with pytest.raises(ValueError, match="non-dependency"):
+        _spec(
+            [
+                {"node_id": "a", "agent_type": "a"},
+                {
+                    "node_id": "b",
+                    "agent_type": "b",
+                    "input_mapping": {"evidence": "$nodes.a.result"},
+                },
+            ]
+        )
+    with pytest.raises(ValueError, match="invalid node-output mapping"):
+        _spec(
+            [
+                {"node_id": "a", "agent_type": "a"},
+                {
+                    "node_id": "b",
+                    "agent_type": "b",
+                    "depends_on": ["a"],
+                    "input_mapping": {"evidence": "$nodes.a"},
+                },
+            ]
+        )
 
 
 def test_workflow_rejects_out_of_range_execution_controls() -> None:
