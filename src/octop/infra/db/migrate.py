@@ -2936,10 +2936,23 @@ def _apply_idempotent_asset_review_sqlite_migration(db: DatabasePool, sql: str) 
         create_table = re.match(
             r"^CREATE\s+TABLE\s+(?!IF\s+NOT\s+EXISTS)", statement, re.IGNORECASE
         )
+        create_index = re.match(
+            r"^CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?!IF\\s+NOT\\s+EXISTS)",
+            statement,
+            re.IGNORECASE,
+        )
         if create_table:
             statement = re.sub(
                 r"^CREATE\s+TABLE\s+",
                 "CREATE TABLE IF NOT EXISTS ",
+                statement,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+        if create_index:
+            statement = re.sub(
+                r"^CREATE\\s+((?:UNIQUE\\s+)?INDEX\\s+)",
+                r"CREATE \\1IF NOT EXISTS ",
                 statement,
                 count=1,
                 flags=re.IGNORECASE,
