@@ -865,3 +865,82 @@ def test_list_unbilled_model_invocations_is_project_scoped_and_filterable(tmp_pa
             project_id=project_id, created_after=20, created_before=20,
         )
     pool.close()
+
+
+def test_billing_review_task_queue_is_idempotent_assignable_and_auditable(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="task-feed",
+        model_provider_name="provider", mapping_version="v1",
+        field_map={"external_record_key": "id", "provider_request_id": "request_id",
+                   "model_ref": "model", "operation": "operation",
+                   "currency": "currency", "amount": "amount"},
+    )
+    invocation = repo.record_model_invocation(
+        project_id=project_id, report_id=None, actor_user_id=owner_id,
+        model_ref="provider/model-a", operation="generation",
+        provider_request_id="duplicate-request", status="succeeded", latency_ms=1,
+    )
+    records = [{"id": "task-row", "request_id": "duplicate-request",
+                "model": "provider/model-a", "operation": "generation",
+                "currency": "USD", "amount": "0.1"}]
+    digest = hashlib.sha256(__import__("json").dumps(
+        records, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="tasks.json", source_sha256=digest, records=records,
+    )
+    repo.reconcile_billing_import(
+        project_id=project_id, import_id=staged["import_id"], actor_user_id=owner_id,
+    )
+    first = repo.generate_billing_review_tasks(
+        project_id=project_id, actor_user_id=owner_id, import_id=staged["import_id"],
+    )
+    second = repo.generate_billing_review_tasks(
+        project_id=project_id, actor_user_id=owner_id, import_id=staged["import_id"],
+    )
+    assert first == {"created": 1, "total": 1}
+    assert second == {"created": 0, "total": 1}
+    task = repo.list_billing_review_tasks(
+        project_id=project_id, import_id=staged["import_id"],
+    )["items"][0]
+    assert task["status"] == "open"
+    assert task["match_status"] == "ambiguous"
+    with pytest.raises(ValueError, match="manually confirmed or rejected"):
+        repo.update_billing_review_task(
+            project_id=project_id, task_id=task["task_id"],
+            actor_user_id=owner_id, status="completed",
+        )
+    assigned = repo.update_billing_review_task(
+        project_id=project_id, task_id=task["task_id"],
+        actor_user_id=owner_id, assigned_to=owner_id, update_assignee=True,
+    )
+    assert assigned["status"] == "assigned"
+    reviewed = repo.review_billing_import_line(
+        project_id=project_id, import_id=staged["import_id"],
+        line_id=task["line_id"], actor_user_id=owner_id,
+        decision="confirm", invocation_id=invocation["invocation_id"],
+        rationale="核对供应商请求 ID 与平台调用记录",
+    )
+    assert reviewed["match_status"] == "matched"
+    completed = repo.update_billing_review_task(
+        project_id=project_id, task_id=task["task_id"],
+        actor_user_id=owner_id, status="completed",
+        comment="人工复核完成",
+    )
+    assert completed["status"] == "completed"
+    history = repo.list_billing_review_task_events(
+        project_id=project_id, task_id=task["task_id"],
+    )
+    assert history["total"] == 3
+    assert {event["event_type"] for event in history["items"]} == {
+        "created", "assigned", "status_changed",
+    }
+    with pool.connect() as conn:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            conn.execute(
+                "UPDATE asset_review_billing_review_task_events SET comment = 'tampered' "
+                "WHERE task_id = ?", (task["task_id"],),
+            )
+    pool.close()
