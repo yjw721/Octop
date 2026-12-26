@@ -5,7 +5,7 @@ import type { Dayjs } from "dayjs";
 import { RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
 import ModelBudgetPanel from "./ModelBudgetPanel";
-import type { AssetReviewModelCostSummary, AssetReviewReport } from "../../api/modules/assetReview";
+import type { AssetReviewModelCostSummary, AssetReviewModelInvocation, AssetReviewReport } from "../../api/modules/assetReview";
 
 type CurrencyCost = AssetReviewModelCostSummary["estimated_by_currency"][number];
 type ModelCost = AssetReviewModelCostSummary["estimated_by_model_and_pricing_version"][number];
@@ -27,6 +27,13 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
   const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null]>([null, null]);
   const [loading, setLoading] = useState(false);
   const [reportsLoading, setReportsLoading] = useState(false);
+  const [invocations, setInvocations] = useState<AssetReviewModelInvocation[]>([]);
+  const [invocationTotal, setInvocationTotal] = useState(0);
+  const [invocationLoading, setInvocationLoading] = useState(false);
+  const [invocationStatus, setInvocationStatus] = useState<AssetReviewModelInvocation["status"]>();
+  const [pricingStatus, setPricingStatus] = useState<AssetReviewModelInvocation["pricing_status"]>();
+  const [invocationPage, setInvocationPage] = useState(1);
+  const invocationPageSize = 20;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -66,6 +73,80 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
       active = false;
     };
   }, [projectId]);
+
+  const loadInvocations = useCallback(async () => {
+    setInvocationLoading(true);
+    try {
+      const [start, end] = dateRange;
+      const result = await assetReviewApi.listModelInvocations(projectId, {
+        reportId,
+        status: invocationStatus,
+        pricingStatus,
+        createdAfter: start ? start.startOf("day").unix() : undefined,
+        createdBefore: end ? end.add(1, "day").startOf("day").unix() : undefined,
+        limit: invocationPageSize,
+        offset: (invocationPage - 1) * invocationPageSize,
+      });
+      setInvocations(result.items);
+      setInvocationTotal(result.total);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "模型调用明细加载失败");
+    } finally {
+      setInvocationLoading(false);
+    }
+  }, [dateRange, invocationPage, invocationStatus, pricingStatus, projectId, reportId]);
+
+  useEffect(() => {
+    void loadInvocations();
+  }, [loadInvocations]);
+
+  const invocationColumns: ColumnsType<AssetReviewModelInvocation> = [
+    { title: "调用时间", dataIndex: "created_at", key: "created_at", width: 170, render: (value: number) => new Date(value * 1000).toLocaleString() },
+    { title: "模型", dataIndex: "model_ref", key: "model_ref", ellipsis: true, width: 160 },
+    { title: "操作", dataIndex: "operation", key: "operation", width: 140 },
+    {
+      title: "工作流 / Agent 节点",
+      key: "node",
+      width: 220,
+      render: (_, row) => row.node_execution_id
+        ? `${row.workflow_run_id ?? "—"} / ${row.node_execution_id}`
+        : row.workflow_run_id ?? "直接调用",
+    },
+    {
+      title: "调用状态",
+      dataIndex: "status",
+      key: "status",
+      render: (value: AssetReviewModelInvocation["status"]) => ({
+        succeeded: <Tag color="success">成功</Tag>,
+        failed: <Tag color="error">失败</Tag>,
+        timed_out: <Tag color="warning">超时</Tag>,
+      })[value],
+    },
+    {
+      title: "成本状态",
+      dataIndex: "pricing_status",
+      key: "pricing_status",
+      render: (value: AssetReviewModelInvocation["pricing_status"]) => (
+        <Tag color={value === "estimated" ? "success" : "default"}>{statusLabels[value] ?? value}</Tag>
+      ),
+    },
+    {
+      title: "Token（输入 / 输出）",
+      key: "tokens",
+      align: "right",
+      render: (_, row) => `${row.input_tokens ?? "—"} / ${row.output_tokens ?? "—"}`,
+    },
+    {
+      title: "估算成本",
+      key: "cost",
+      align: "right",
+      render: (_, row) => row.total_cost != null && row.pricing_currency
+        ? `${row.pricing_currency} ${row.total_cost}`
+        : "未估算",
+    },
+    { title: "耗时", dataIndex: "latency_ms", key: "latency_ms", align: "right", render: (value: number) => `${value} ms` },
+    { title: "价格版本", dataIndex: "pricing_version", key: "pricing_version", render: (value: string) => value || "—" },
+  ];
 
   const currencyColumns: ColumnsType<CurrencyCost> = [
     { title: "币种", dataIndex: "currency", key: "currency", width: 100 },
@@ -195,6 +276,51 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
           </Col>
         ))}
       </Row>
+      <Card
+        size="small"
+        title={`模型调用明细（${invocationTotal}）`}
+        style={{ marginBottom: 16 }}
+        extra={<Button size="small" icon={<RefreshCw size={13} />} onClick={() => void loadInvocations()} loading={invocationLoading}>刷新明细</Button>}
+      >
+        <Space wrap style={{ marginBottom: 12 }}>
+          <Select
+            allowClear
+            placeholder="全部调用状态"
+            style={{ width: 150 }}
+            value={invocationStatus}
+            onChange={(value) => { setInvocationPage(1); setInvocationStatus(value); }}
+            options={[
+              { value: "succeeded", label: "成功" },
+              { value: "failed", label: "失败" },
+              { value: "timed_out", label: "超时" },
+            ]}
+          />
+          <Select
+            allowClear
+            placeholder="全部成本状态"
+            style={{ width: 170 }}
+            value={pricingStatus}
+            onChange={(value) => { setInvocationPage(1); setPricingStatus(value); }}
+            options={Object.entries(statusLabels).map(([value, label]) => ({ value, label }))}
+          />
+        </Space>
+        <Table
+          rowKey="invocation_id"
+          size="small"
+          columns={invocationColumns}
+          dataSource={invocations}
+          loading={invocationLoading}
+          pagination={{
+            current: invocationPage,
+            pageSize: invocationPageSize,
+            total: invocationTotal,
+            showSizeChanger: false,
+            onChange: (page) => setInvocationPage(page),
+          }}
+          scroll={{ x: 1450 }}
+          locale={{ emptyText: <Empty description="当前筛选条件下暂无模型调用记录" /> }}
+        />
+      </Card>
       <Card size="small" title="按币种汇总" style={{ marginBottom: 16 }}>
         <Table
           rowKey="currency"
