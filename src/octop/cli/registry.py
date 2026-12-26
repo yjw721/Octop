@@ -12,6 +12,11 @@ COMMANDS: dict[str, tuple[str, str, str]] = {
         "asset_review_notification_worker",
         "Run the Asset Review notification worker without the HTTP server.",
     ),
+    "asset-review-workflow-worker": (
+        ".commands.asset_review_workflow_worker",
+        "asset_review_workflow_worker",
+        "Run the Asset Review workflow worker without the HTTP server.",
+    ),
     "service": (
         ".commands.service",
         "service",
