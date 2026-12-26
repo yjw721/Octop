@@ -9,7 +9,7 @@ PROJECT_NAME="${OCTOP_COMPOSE_PROJECT:-asset-review}"
 PG_USER="${OCTOP_PG_USER:-}"
 PG_DB="${OCTOP_PG_DB:-}"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-BACKUP_NAME="${OCTOP_BACKUP_NAME:-asset-review-${PG_DB}-${TIMESTAMP}.dump}"
+BACKUP_NAME="${OCTOP_BACKUP_NAME:-}"
 
 for command_name in docker sha256sum python3; do
     command -v "$command_name" >/dev/null 2>&1 || {
@@ -47,6 +47,7 @@ PG_USER="${PG_USER:-$(read_env_setting OCTOP_PG_USER)}"
 PG_DB="${PG_DB:-$(read_env_setting OCTOP_PG_DB)}"
 PG_USER="${PG_USER:-octop}"
 PG_DB="${PG_DB:-octop}"
+BACKUP_NAME="${BACKUP_NAME:-asset-review-${PG_DB}-${TIMESTAMP}.dump}"
 case "$BACKUP_NAME" in
     ""|.*|*[!A-Za-z0-9._-]*) echo "Invalid backup filename: $BACKUP_NAME" >&2; exit 2 ;;
 esac
