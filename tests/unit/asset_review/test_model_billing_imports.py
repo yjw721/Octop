@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -500,4 +501,18 @@ def test_billing_mapping_lifecycle_is_append_only_and_idempotent(tmp_path: Path)
     assert repo.get_billing_mapping_profile(
         project_id=project_id, mapping_id=mapping_id
     )["enabled"] is True
+    event_id = history["items"][0]["event_id"]
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        with pool.transaction() as conn:
+            conn.execute(
+                "UPDATE asset_review_billing_mapping_events SET event_type = 'created' "
+                "WHERE event_id = ?",
+                (event_id,),
+            )
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        with pool.transaction() as conn:
+            conn.execute(
+                "DELETE FROM asset_review_billing_mapping_events WHERE event_id = ?",
+                (event_id,),
+            )
     pool.close()
