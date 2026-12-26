@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from click.testing import CliRunner
 
 from octop.cli.commands import asset_review_notification_worker as command_module
@@ -38,16 +40,18 @@ def test_standalone_command_starts_runtime_and_restores_environment(monkeypatch)
     monkeypatch.setenv("OCTOP_ASSET_REVIEW_WORKER_ENABLED", "1")
     monkeypatch.delenv("OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID", raising=False)
 
-    result = CliRunner().invoke(command_module.asset_review_notification_worker, ["--worker-id", "cli-worker"])
+    result = CliRunner().invoke(
+        command_module.asset_review_notification_worker, ["--worker-id", "cli-worker"]
+    )
 
     assert result.exit_code == 0, result.output or result.exception
     server = FakeServer.instances[0]
     assert server.started and server.stopped
     assert server.start_kwargs == {"serve_background": True}
     assert "is running" in result.output
-    assert __import__("os").environ["OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED"] == "0"
-    assert __import__("os").environ["OCTOP_ASSET_REVIEW_WORKER_ENABLED"] == "1"
-    assert "OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID" not in __import__("os").environ
+    assert os.environ["OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED"] == "0"
+    assert os.environ["OCTOP_ASSET_REVIEW_WORKER_ENABLED"] == "1"
+    assert "OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID" not in os.environ
 
 
 async def _return_immediately() -> None:
@@ -57,7 +61,9 @@ async def _return_immediately() -> None:
 def test_standalone_command_rejects_blank_worker_id_before_runtime(monkeypatch) -> None:
     FakeServer.instances.clear()
     monkeypatch.setattr(command_module, "OctopServer", FakeServer)
-    result = CliRunner().invoke(command_module.asset_review_notification_worker, ["--worker-id", " "])
+    result = CliRunner().invoke(
+        command_module.asset_review_notification_worker, ["--worker-id", " "]
+    )
     assert result.exit_code != 0
     assert "must not be blank" in result.output
     assert FakeServer.instances == []
