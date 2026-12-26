@@ -458,6 +458,7 @@ async def test_worker_persists_running_heartbeats_and_graceful_stop() -> None:
     await asyncio.sleep(0.02)
     assert repository.worker_states
     assert repository.worker_states[0]["status"] == "running"
+    assert repository.worker_states[0]["metrics"]["running"] is True
     assert repository.worker_states[0]["metrics"]["worker_id"] == "durable-health-worker"
     assert repository.worker_states[0]["host_name"]
     assert repository.worker_states[0]["process_id"] > 0
@@ -465,3 +466,4 @@ async def test_worker_persists_running_heartbeats_and_graceful_stop() -> None:
     await worker.stop()
 
     assert repository.worker_states[-1]["status"] == "stopped"
+    assert repository.worker_states[-1]["metrics"]["running"] is False
