@@ -1335,9 +1335,12 @@ def test_workflow_side_effect_ledger_consumes_dispatch_once_and_tracks_unknown(
     )
     assert replay["status"] == "unknown"
     assert replay["dispatch_permitted"] is False
-    assert [event["event_type"] for event in replay["events"]] if "events" in replay else [
-        event["event_type"] for event in repo.list_workflow_side_effects(run_id=run["run_id"])[0]["events"]
-    ] == ["prepared", "submitted", "unknown"]
+    listed = repo.list_workflow_side_effects(run_id=run["run_id"])
+    assert [event["event_type"] for event in listed[0]["events"]] == [
+        "prepared",
+        "submitted",
+        "unknown",
+    ]
 
 
 def test_workflow_side_effect_ledger_rejects_non_idempotent_node(
