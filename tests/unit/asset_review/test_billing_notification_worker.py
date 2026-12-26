@@ -241,7 +241,7 @@ async def test_worker_dead_letters_permanent_provider_rejections_immediately() -
 
 @pytest.mark.asyncio
 async def test_worker_honors_provider_rate_limit_retry_after_and_exposes_metrics() -> None:
-    provider = FakeProvider(BillingNotificationRateLimited("slow down", retry_after_seconds=17))
+    provider = FakeProvider(BillingNotificationRateLimited("slow down", retry_after_seconds=45))
     repository = FakeRepository([_notification("notification-rate-limited")])
     worker = BillingNotificationWorkerService(
         repository=repository, providers=_registry(provider), worker_id="notification-worker",
@@ -252,7 +252,7 @@ async def test_worker_honors_provider_rate_limit_retry_after_and_exposes_metrics
 
     failure = repository.finished[0]
     assert failure["error_category"] == "rate_limited"
-    assert failure["retry_after_seconds"] == 17
+    assert failure["retry_after_seconds"] == 45
     assert failure["retryable"] is True
     metrics = worker.metrics
     assert metrics["claimed"] == 1
