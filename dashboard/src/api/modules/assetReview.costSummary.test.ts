@@ -22,6 +22,7 @@ describe("assetReviewApi.getModelInvocationCostSummary", () => {
         ],
         estimated_by_model_and_pricing_version: [],
         estimated_by_workflow_run_and_operation: [],
+        estimated_by_agent_node: [],
         estimated_by_operation: [],
         pricing_status_counts: {
           estimated: 3,
@@ -48,6 +49,9 @@ describe("assetReviewApi.getModelInvocationCostSummary", () => {
       summary: {
         estimated_by_currency: [],
         estimated_by_model_and_pricing_version: [],
+        estimated_by_workflow_run_and_operation: [],
+        estimated_by_agent_node: [],
+        estimated_by_operation: [],
         pricing_status_counts: {},
         filters: {},
         billing_notice: "Application estimates only.",
