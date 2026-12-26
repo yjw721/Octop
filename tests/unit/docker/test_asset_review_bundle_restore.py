@@ -203,7 +203,7 @@ def test_sealed_pre_restore_snapshot_is_a_reusable_verified_bundle(tmp_path: Pat
     assert manifest["snapshot_kind"] == "pre_restore_safety"
     assert manifest["database"]["schema_current_version"] == 67
     assert (batch / "manifest.json.sha256").read_text(encoding="ascii").endswith(
-        "  manifest.json\\n"
+        "  manifest.json\n"
     )
     assert (batch / "manifest.json").stat().st_mode & 0o777 == 0o600
     assert (batch / "manifest.json.sha256").stat().st_mode & 0o777 == 0o600
