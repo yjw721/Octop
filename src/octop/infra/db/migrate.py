@@ -3341,11 +3341,13 @@ def migration_status(db: DatabasePool) -> dict[str, Any]:
     versions = [version for version, _path in discovered]
     latest = max(versions, default=0)
     pending = [version for version in versions if version > current]
+    code_behind_database = current > latest
     return {
         "dialect": db.dialect,
         "current_version": current,
         "latest_version": latest,
         "pending_versions": pending,
         "pending_count": len(pending),
-        "up_to_date": not pending,
+        "code_behind_database": code_behind_database,
+        "up_to_date": not pending and not code_behind_database,
     }
