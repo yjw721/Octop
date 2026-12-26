@@ -593,6 +593,19 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
         reviewed_by=owner_id,
     )
     assert accepted is not None and accepted["status"] == "accepted"
+    with pytest.raises(ValueError, match="reviewed report sections cannot be overwritten"):
+        repo.create_chapter_draft(
+            report_id=report["report_id"],
+            section_code="C1",
+            content_markdown="覆盖已审核章节的内容。",
+            citations=[],
+            missing_data=[],
+            warnings=[],
+            model_ref="local/model",
+            prompt_version="chapter-v1",
+            input_snapshot={},
+            created_by=owner_id,
+        )
     reviewed_report = repo.get_report(report["report_id"])
     assert reviewed_report["sections"][0]["status"] == "reviewed"
     assert [
