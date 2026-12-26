@@ -1119,3 +1119,63 @@ def test_model_invocation_audit_rejects_invalid_status_and_latency(db, owner_id)
             status="failed",
             latency_ms=-1,
         )
+
+
+def test_manual_single_node_retry_allows_only_one_concurrent_request(db, owner_id) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Concurrent retry project",
+        project_type="configurable",
+    )
+    run = repo.create_workflow_run(
+        workflow_config={
+            "workflow_id": "concurrent-manual-retry",
+            "nodes": [{"node_id": "only-node", "agent_type": "test-agent"}],
+        },
+        input_data={},
+        created_by=owner_id,
+        project_id=str(project["project_id"]),
+    )
+    run_id = str(run["run_id"])
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_workflow_nodes SET status = 'failed', attempts = 2, "
+            "error_text = 'provider unavailable', finished_at = 100 WHERE run_id = ?",
+            (run_id,),
+        )
+        conn.execute(
+            "UPDATE asset_review_workflow_runs SET status = 'failed', finished_at = 100 "
+            "WHERE run_id = ?",
+            (run_id,),
+        )
+
+    def request_retry() -> str:
+        try:
+            repo.retry_failed_single_node_workflow_run(
+                run_id=run_id, actor_user_id=owner_id
+            )
+        except ValueError:
+            return "conflict"
+        return "retried"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(lambda _: request_retry(), range(2)))
+
+    assert sorted(outcomes) == ["conflict", "retried"]
+    recovered = repo.get_workflow_run(run_id)
+    assert recovered is not None
+    assert recovered["status"] == "queued"
+    assert len(recovered["nodes"]) == 1
+    assert recovered["nodes"][0]["status"] == "pending"
+    retry_events = [
+        event
+        for event in recovered["events"]
+        if event["event_type"] in {
+            "node_manual_retry_requested",
+            "workflow_manual_retry_requested",
+        }
+    ]
+    assert len(retry_events) == 2
