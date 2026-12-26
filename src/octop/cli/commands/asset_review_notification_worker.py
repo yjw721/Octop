@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+from typing import Any
 
 import click
 
@@ -20,14 +21,14 @@ async def _wait_for_shutdown_signal() -> None:
     """Wait for SIGINT/SIGTERM, supporting event loops without signal handlers."""
     loop = asyncio.get_running_loop()
     stopped = asyncio.Event()
-    previous_handlers: dict[signal.Signals, object] = {}
+    previous_handlers: dict[signal.Signals, Any] = {}
     installed: list[signal.Signals] = []
 
     for signum in (signal.SIGINT, signal.SIGTERM):
         try:
             loop.add_signal_handler(signum, stopped.set)
             installed.append(signum)
-        except (NotImplementedError, RuntimeError):
+        except (NotImplementedError, RuntimeError, ValueError):
             previous_handlers[signum] = signal.getsignal(signum)
 
             def _handle_signal(_signum: int, _frame: object) -> None:
