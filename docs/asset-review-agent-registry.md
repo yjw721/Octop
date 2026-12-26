@@ -80,3 +80,8 @@ await worker_service.stop()
 ```
 
 The service intentionally does not install default business handlers. The application must register the supported handler set before starting it; otherwise a worker could claim nodes that it cannot execute. This class is a lifecycle primitive and is not yet wired into `OctopServer` startup/shutdown or the chapter-generation endpoint.
+
+
+### Empty-registry startup guard
+
+`WorkflowWorkerService.start()` now refuses to start when its handler mapping is empty. The check is performed at start time (rather than construction time), so an `AgentRegistry` may be populated after service construction and before startup. This prevents an incompletely composed worker from claiming durable nodes and marking them failed solely because no handler was registered. The guard does not replace application-level handler/version validation.
