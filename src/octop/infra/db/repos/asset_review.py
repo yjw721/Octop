@@ -2507,6 +2507,7 @@ class AssetReviewRepo:
             raise ValueError("project_id is required")
         now = now_ts()
         created = 0
+        created_event_keys: list[str] = []
         with self._db.transaction() as conn:
             budgets = conn.execute(
                 "SELECT * FROM asset_review_model_budgets "
@@ -2562,12 +2563,20 @@ class AssetReviewRepo:
                             now, now, actor_user_id,
                         ),
                     )
-                    created += max(int(cursor.rowcount or 0), 0)
-            rows = conn.execute(
-                "SELECT * FROM asset_review_model_budget_alert_events "
-                "WHERE project_id = ? ORDER BY observed_at DESC, event_id DESC",
-                (project_id,),
-            ).fetchall()
+                    inserted = max(int(cursor.rowcount or 0), 0)
+                    created += inserted
+                    if inserted:
+                        created_event_keys.append(event_key)
+            if created_event_keys:
+                placeholders = ", ".join("?" for _ in created_event_keys)
+                rows = conn.execute(
+                    "SELECT * FROM asset_review_model_budget_alert_events "
+                    f"WHERE project_id = ? AND event_key IN ({placeholders}) "
+                    "ORDER BY observed_at DESC, event_id DESC",
+                    (project_id, *created_event_keys),
+                ).fetchall()
+            else:
+                rows = []
         return {"created_count": created, "items": [dict(item) for item in rows]}
 
     def list_model_budget_alert_events(
@@ -2613,11 +2622,13 @@ class AssetReviewRepo:
         if len(comment) > 4000:
             raise ValueError("comment exceeds the supported length")
         with self._db.transaction() as conn:
-            row = conn.execute(
+            event_sql = (
                 "SELECT * FROM asset_review_model_budget_alert_events "
-                "WHERE project_id = ? AND event_id = ?",
-                (project_id, event_id),
-            ).fetchone()
+                "WHERE project_id = ? AND event_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                event_sql += " FOR UPDATE"
+            row = conn.execute(event_sql, (project_id, event_id)).fetchone()
             if row is None:
                 raise LookupError("model budget alert event not found")
             previous = str(row["status"])
