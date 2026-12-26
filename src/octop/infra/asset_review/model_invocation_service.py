@@ -17,13 +17,18 @@ class ModelInvocationRequest:
     timeout_seconds: float
 
     def __post_init__(self) -> None:
-        if not self.model_ref.strip():
-            raise ValueError("model_ref must not be empty")
-        if not self.operation.strip():
-            raise ValueError("operation must not be empty")
-        if not self.messages:
-            raise ValueError("messages must not be empty")
-        if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
+        if not isinstance(self.model_ref, str) or not self.model_ref.strip():
+            raise ValueError("model_ref must be a non-empty string")
+        if not isinstance(self.operation, str) or not self.operation.strip():
+            raise ValueError("operation must be a non-empty string")
+        if not isinstance(self.messages, Sequence) or isinstance(self.messages, (str, bytes)) or not self.messages:
+            raise ValueError("messages must be a non-empty message sequence")
+        if (
+            isinstance(self.timeout_seconds, bool)
+            or not isinstance(self.timeout_seconds, (int, float))
+            or not math.isfinite(self.timeout_seconds)
+            or self.timeout_seconds <= 0
+        ):
             raise ValueError("timeout_seconds must be a finite positive number")
 
 
