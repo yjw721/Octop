@@ -106,7 +106,7 @@ finish_restore() {
         duration_seconds=$((finished_at - RESTORE_AUDIT_STARTED_AT))
         if ! python3 "$RESTORE_AUDIT_SCRIPT" finish \
             --operation-id "$RESTORE_AUDIT_OPERATION_ID" \
-            --backup-sha256 "$MANIFEST_SHA256" \\
+            --backup-sha256 "$MANIFEST_SHA256" \
             --safety-sha256 "$SAFETY_MANIFEST_SHA256" \
             --outcome "$outcome" --stage "$RESTORE_STAGE" \
             --exit-code "$restore_exit_code" --duration-seconds "$duration_seconds"; then
