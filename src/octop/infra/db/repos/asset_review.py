@@ -3711,6 +3711,17 @@ class AssetReviewRepo:
         return {"items": items, "total": int(total["total"] if total is not None else 0),
                 "limit": limit, "offset": offset}
 
+    def get_billing_review_task(self, *, project_id: str, task_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT t.*, l.match_status AS line_match_status FROM "
+                "asset_review_billing_review_tasks t JOIN asset_review_billing_import_lines l "
+                "ON l.project_id = t.project_id AND l.import_id = t.import_id AND l.line_id = t.line_id "
+                "WHERE t.project_id = ? AND t.task_id = ?",
+                (project_id, task_id),
+            ).fetchone()
+        return self._dict(row)
+
     def update_billing_review_task(
         self, *, project_id: str, task_id: str, actor_user_id: int,
         assigned_to: int | None = None, update_assignee: bool = False,
