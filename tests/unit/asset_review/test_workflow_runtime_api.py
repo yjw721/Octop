@@ -72,10 +72,41 @@ async def test_workflow_run_api_enforces_project_membership_and_creator_cancel(
         run_id = created["run"]["run_id"]
         assert created["run"]["status"] == "queued"
 
-        listed = await list_project_workflow_runs(
-            project_id, server=server, user=_user(owner_id)
+        second_run = repo.create_workflow_run(
+            workflow_config={
+                "workflow_id": "api-test-second",
+                "nodes": [{"node_id": "node-b", "agent_type": "configured-agent"}],
+            },
+            input_data={"bundle": "bundle-2"},
+            created_by=owner_id,
+            project_id=project_id,
         )
-        assert [item["run_id"] for item in listed["items"]] == [run_id]
+        listed_page_one = await list_project_workflow_runs(
+            project_id, limit=1, offset=0, server=server, user=_user(owner_id)
+        )
+        listed_page_two = await list_project_workflow_runs(
+            project_id, limit=1, offset=1, server=server, user=_user(owner_id)
+        )
+        assert len(listed_page_one["items"]) == 1
+        assert listed_page_one["has_more"] is True
+        assert listed_page_one["limit"] == 1
+        assert listed_page_one["offset"] == 0
+        assert len(listed_page_two["items"]) == 1
+        assert listed_page_two["has_more"] is False
+        assert {
+            listed_page_one["items"][0]["run_id"],
+            listed_page_two["items"][0]["run_id"],
+        } == {run_id, second_run["run_id"]}
+        with pytest.raises(HTTPException) as invalid_limit:
+            await list_project_workflow_runs(
+                project_id, limit=101, server=server, user=_user(owner_id)
+            )
+        assert invalid_limit.value.status_code == 422
+        with pytest.raises(HTTPException) as invalid_offset:
+            await list_project_workflow_runs(
+                project_id, offset=-1, server=server, user=_user(owner_id)
+            )
+        assert invalid_offset.value.status_code == 422
 
         detail = await get_workflow_run_detail(
             run_id, server=server, user=_user(owner_id)
