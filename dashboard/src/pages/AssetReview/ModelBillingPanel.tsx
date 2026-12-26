@@ -30,6 +30,11 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [lines, setLines] = useState<AssetReviewBillingImportLine[]>([]);
   const [lineTotal, setLineTotal] = useState(0);
   const [linesLoading, setLinesLoading] = useState(false);
+  const [reviewLine, setReviewLine] = useState<AssetReviewBillingImportLine>();
+  const [reviewDecision, setReviewDecision] = useState<"confirm" | "reject">("confirm");
+  const [reviewRationale, setReviewRationale] = useState("");
+  const [reviewInvocationId, setReviewInvocationId] = useState("");
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
 
   const load = useCallback(async () => {
     setMappingLoading(true);
@@ -131,6 +136,20 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
         : <Tag color="success">通过</Tag>,
     },
     { title: "匹配状态", dataIndex: "match_status", key: "match_status", render: (value: string) => <Tag>{value}</Tag> },
+    {
+      title: "人工复核",
+      key: "review",
+      render: (_, row) => row.match_status === "pending" || row.match_status === "ignored"
+        ? "—"
+        : <Button size="small" onClick={() => {
+            setReviewLine(row);
+            setReviewDecision("confirm");
+            setReviewRationale("");
+            setReviewInvocationId(
+              String((row.discrepancy.candidate_invocation_ids as string[] | undefined)?.[0] ?? row.matched_invocation_id ?? ""),
+            );
+          }}>复核</Button>,
+    },
   ];
 
   const importColumns: ColumnsType<AssetReviewBillingImport> = [
@@ -264,6 +283,71 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           }}
           locale={{ emptyText: <Empty description="当前批次没有账单明细" /> }}
         />
+      </Modal>
+      <Modal
+        title="账单匹配人工复核"
+        open={Boolean(reviewLine)}
+        confirmLoading={reviewSubmitting}
+        okText="提交复核"
+        cancelText="取消"
+        onCancel={() => setReviewLine(undefined)}
+        onOk={async () => {
+          if (!reviewLine || !activeImportId) return;
+          if (!reviewRationale.trim()) {
+            message.warning("请填写人工复核理由");
+            return;
+          }
+          if (reviewDecision === "confirm" && !reviewInvocationId.trim()) {
+            message.warning("确认匹配必须填写模型调用 ID");
+            return;
+          }
+          setReviewSubmitting(true);
+          try {
+            await assetReviewApi.reviewBillingImportLine(projectId, activeImportId, reviewLine.line_id, {
+              decision: reviewDecision,
+              rationale: reviewRationale.trim(),
+              ...(reviewDecision === "confirm" ? { invocation_id: reviewInvocationId.trim() } : {}),
+            });
+            message.success(reviewDecision === "confirm" ? "已人工确认匹配" : "已驳回该账单匹配");
+            setReviewLine(undefined);
+            await Promise.all([loadLines(activeImportId, linePage), load()]);
+          } catch (error) {
+            message.error(error instanceof Error ? error.message : "人工复核失败");
+          } finally {
+            setReviewSubmitting(false);
+          }
+        }}
+      >
+        {reviewLine && (
+          <Space direction="vertical" style={{ width: "100%" }}>
+            <Typography.Text>账单记录：{reviewLine.external_record_key}</Typography.Text>
+            <Typography.Text>当前状态：{reviewLine.match_status}</Typography.Text>
+            <Select
+              value={reviewDecision}
+              onChange={setReviewDecision}
+              style={{ width: "100%" }}
+              options={[
+                { value: "confirm", label: "确认匹配" },
+                { value: "reject", label: "驳回并忽略" },
+              ]}
+            />
+            {reviewDecision === "confirm" && (
+              <Input
+                value={reviewInvocationId}
+                onChange={(event) => setReviewInvocationId(event.target.value)}
+                placeholder="模型调用 invocation_id（可从候选依据中复制）"
+              />
+            )}
+            <TextArea
+              value={reviewRationale}
+              onChange={(event) => setReviewRationale(event.target.value)}
+              rows={4}
+              maxLength={4000}
+              showCount
+              placeholder="填写人工复核依据；该内容将进入不可变审计事件"
+            />
+          </Space>
+        )}
       </Modal>
     </>
   );
