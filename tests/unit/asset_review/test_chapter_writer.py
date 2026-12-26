@@ -1,5 +1,6 @@
 from octop.infra.asset_review.chapter_writer import (
     build_chapter_prompt,
+    build_citation_trace,
     build_evidence_manifest,
     parse_chapter_response,
     resolve_prompt_profile,
@@ -187,3 +188,44 @@ def test_evidence_manifest_deduplicates_fact_versions() -> None:
     manifest = build_evidence_manifest([fact, fact])
     assert manifest["fact_count"] == 1
     assert len(manifest["facts"]) == 1
+
+
+def test_citation_trace_resolves_source_evidence_and_flags_missing_snapshot_rows() -> None:
+    trace = build_citation_trace(
+        {
+            "draft_id": "DRAFT-1",
+            "report_id": "REPORT-1",
+            "section_code": "C1",
+            "version": 2,
+            "model_ref": "local/model-a",
+            "prompt_version": "profile-a@2",
+            "citations": [
+                {"fact_version_id": "FACT-V1", "field_code": "SUBJECT_NAME"},
+                {"fact_version_id": "FACT-MISSING", "field_code": "AMOUNT"},
+            ],
+            "input_snapshot": {
+                "prompt_sha256": "prompt-hash",
+                "prompt_profile_sha256": "profile-hash",
+                "evidence_manifest": {
+                    "sha256": "manifest-hash",
+                    "fact_count": 1,
+                    "facts": [
+                        {
+                            "fact_version_id": "FACT-V1",
+                            "field_code": "SUBJECT_NAME",
+                            "value": "测试资产组",
+                            "source_document_id": "DOC-1",
+                            "source_locator": {"page": 2},
+                        }
+                    ],
+                },
+            },
+        }
+    )
+    assert trace["traceable_citation_count"] == 1
+    assert trace["citations"][0]["evidence"]["value"] == "测试资产组"
+    assert trace["citations"][0]["evidence"]["source_locator"] == {"page": 2}
+    assert trace["unresolved_citations"] == [
+        {"fact_version_id": "FACT-MISSING", "field_code": "AMOUNT"}
+    ]
+    assert trace["prompt_sha256"] == "prompt-hash"
