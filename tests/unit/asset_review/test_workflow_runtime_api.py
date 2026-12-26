@@ -97,6 +97,17 @@ async def test_workflow_run_api_enforces_project_membership_and_creator_cancel(
             listed_page_one["items"][0]["run_id"],
             listed_page_two["items"][0]["run_id"],
         } == {run_id, second_run["run_id"]}
+        summary = next(
+            item for item in [*listed_page_one["items"], *listed_page_two["items"]]
+            if item["run_id"] == run_id
+        )
+        assert summary["node_count"] == 1
+        assert summary["pending_nodes"] == 1
+        assert summary["succeeded_nodes"] == 0
+        assert "input" not in summary
+        assert "config" not in summary
+        assert "nodes" not in summary
+        assert "events" not in summary
         with pytest.raises(HTTPException) as invalid_limit:
             await list_project_workflow_runs(
                 project_id, limit=101, server=server, user=_user(owner_id)
