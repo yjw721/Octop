@@ -26,7 +26,7 @@ def _append_migration_log(log_dir: Path, record: dict[str, Any]) -> None:
     """Append one credential-free JSONL event with owner-only file permissions."""
     log_dir.mkdir(parents=True, exist_ok=True)
     path = log_dir / "database-migrations.jsonl"
-    payload = (json.dumps(record, ensure_ascii=False, sort_keys=True) + "\\n").encode("utf-8")
+    payload = (json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
     descriptor = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
     try:
         os.write(descriptor, payload)
