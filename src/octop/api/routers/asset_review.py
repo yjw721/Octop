@@ -94,6 +94,20 @@ class ModelBudgetWrite(BaseModel):
     enabled: bool = True
 
 
+class BillingMappingWrite(BaseModel):
+    provider_key: str = Field(min_length=1, max_length=100)
+    mapping_version: str = Field(min_length=1, max_length=100)
+    field_map: dict[str, str] = Field(min_length=1)
+    enabled: bool = True
+
+
+class BillingImportWrite(BaseModel):
+    mapping_id: str = Field(min_length=1, max_length=64)
+    source_filename: str = Field(min_length=1, max_length=255)
+    source_sha256: str = Field(pattern="^[a-fA-F0-9]{64}$")
+    records: list[dict[str, Any]] = Field(min_length=1, max_length=10000)
+
+
 class ModelBudgetAlertEventStatusWrite(BaseModel):
     status: str = Field(pattern="^(open|acknowledged|closed)$")
     comment: str = Field(default="", max_length=4000)
@@ -1678,6 +1692,115 @@ async def list_project_model_invocation_summary(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"summary": summary}
+
+
+@router.get("/projects/{project_id}/billing-mapping-profiles")
+async def list_project_billing_mapping_profiles(
+    project_id: str,
+    include_disabled: bool = False,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if include_disabled:
+        _require_project_manager(repo, project_id, user)
+    return {"items": repo.list_billing_mapping_profiles(
+        project_id=project_id, include_disabled=include_disabled
+    )}
+
+
+@router.post("/projects/{project_id}/billing-mapping-profiles", status_code=201)
+async def save_project_billing_mapping_profile(
+    project_id: str,
+    body: BillingMappingWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        profile = repo.save_billing_mapping_profile(
+            project_id=project_id,
+            actor_user_id=user.id,
+            provider_key=body.provider_key,
+            mapping_version=body.mapping_version,
+            field_map=body.field_map,
+            enabled=body.enabled,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="project not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"mapping": profile}
+
+
+@router.get("/projects/{project_id}/billing-imports")
+async def list_project_billing_imports(
+    project_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    try:
+        return repo.list_billing_imports(
+            project_id=project_id, limit=limit, offset=offset
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/billing-imports", status_code=201)
+async def create_project_billing_import(
+    project_id: str,
+    body: BillingImportWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        return {"import": repo.create_billing_import(
+            project_id=project_id,
+            mapping_id=body.mapping_id,
+            imported_by=user.id,
+            source_filename=body.source_filename,
+            source_sha256=body.source_sha256,
+            records=body.records,
+        )}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="billing mapping profile not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-imports/{import_id}/lines")
+async def list_project_billing_import_lines(
+    project_id: str,
+    import_id: str,
+    match_status: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if repo.get_billing_import(project_id=project_id, import_id=import_id) is None:
+        raise HTTPException(status_code=404, detail="billing import not found")
+    try:
+        return repo.list_billing_import_lines(
+            project_id=project_id,
+            import_id=import_id,
+            match_status=match_status,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/projects/{project_id}/model-budgets")
