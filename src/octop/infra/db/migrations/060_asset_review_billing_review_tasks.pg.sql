@@ -31,11 +31,7 @@ CREATE TABLE asset_review_billing_review_task_events (
 );
 CREATE INDEX idx_asset_review_billing_review_task_events
   ON asset_review_billing_review_task_events(project_id, task_id, created_at DESC);
-CREATE FUNCTION octop_reject_billing_review_task_event_mutation() RETURNS trigger AS $$
-BEGIN
-  RAISE EXCEPTION 'billing review task events are immutable';
-END;
-$$ LANGUAGE plpgsql;
+CREATE FUNCTION octop_reject_billing_review_task_event_mutation() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'billing review task events are immutable'; END; $;
 CREATE TRIGGER trg_asset_review_billing_review_task_events_no_update
 BEFORE UPDATE OR DELETE ON asset_review_billing_review_task_events
 FOR EACH ROW EXECUTE FUNCTION octop_reject_billing_review_task_event_mutation();
