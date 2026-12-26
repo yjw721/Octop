@@ -597,7 +597,7 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
         reviewed_by=owner_id,
     )
     assert accepted is not None and accepted["status"] == "accepted"
-    with pytest.raises(ValueError, match="reviewed report sections cannot be overwritten"):
+    with pytest.raises(ValueError, match="reviewed report sections can only be revised during rectification"):
         repo.create_chapter_draft(
             report_id=report["report_id"],
             section_code="C1",
