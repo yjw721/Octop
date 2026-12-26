@@ -544,6 +544,17 @@ class OctopServer:
         )
 
     @property
+    def asset_review_workflow_worker_health(self) -> dict[str, Any]:
+        """Return a sanitized process-local workflow worker health snapshot."""
+        worker = self._asset_review_worker_service
+        if worker is None:
+            return {"status": "disabled", "worker_id": None}
+        return {
+            "status": "running" if worker.running else "stopped",
+            "worker_id": worker.worker_id,
+        }
+
+    @property
     def asset_review_notification_worker_health(self) -> dict[str, Any]:
         """Return a sanitized process-local health snapshot for operations monitoring."""
         worker = self._asset_review_notification_worker_service
