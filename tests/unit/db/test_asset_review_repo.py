@@ -1265,7 +1265,8 @@ def test_workflow_side_effect_ledger_requires_idempotent_policy_and_is_durable(
         request_sha256=request_hash,
     )
     assert prepared["status"] == "prepared"
-    assert prepared["dispatch_permitted"] is True
+    assert prepared["dispatch_permitted"] is False
+    assert prepared["ready_for_submission"] is True
 
     duplicate = repo.prepare_workflow_side_effect(
         run_id=run["run_id"],
@@ -1277,7 +1278,8 @@ def test_workflow_side_effect_ledger_requires_idempotent_policy_and_is_durable(
         request_sha256=request_hash,
     )
     assert duplicate["effect_id"] == prepared["effect_id"]
-    assert duplicate["dispatch_permitted"] is True
+    assert duplicate["dispatch_permitted"] is False
+    assert duplicate["ready_for_submission"] is True
     assert len(repo.list_workflow_side_effects(run_id=run["run_id"])[0]["events"]) == 1
 
     with pytest.raises(ValueError, match="different request contract"):
@@ -1310,7 +1312,7 @@ def test_workflow_side_effect_ledger_consumes_dispatch_once_and_tracks_unknown(
         effect_id=prepared["effect_id"], actor="worker-1"
     )
     assert submitted["status"] == "submitted"
-    assert submitted["dispatch_permitted"] is False
+    assert submitted["dispatch_permitted"] is True
 
     with pytest.raises(ValueError, match="not in prepared state"):
         repo.mark_workflow_side_effect_submitted(effect_id=prepared["effect_id"])
