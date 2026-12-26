@@ -91,6 +91,19 @@ from octop.infra.users.identity import User
 router = APIRouter(prefix="/asset-review")
 
 
+def _asset_review_max_upload_bytes(server: OctopServer) -> int:
+    """Resolve the shared upload ceiling without accepting bool as an integer."""
+    config = getattr(server.services, "config", None)
+    configured_limit = getattr(config, "max_upload_bytes", None)
+    if (
+        isinstance(configured_limit, int)
+        and not isinstance(configured_limit, bool)
+        and configured_limit > 0
+    ):
+        return configured_limit
+    return upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+
+
 async def _read_billing_request_body(request: Request, *, max_bytes: int) -> bytes:
     """Read a raw billing upload incrementally and stop before buffering an oversized body."""
     if max_bytes < 1:
@@ -1044,13 +1057,7 @@ async def import_standard_workbook(
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
-    config = getattr(server.services, "config", None)
-    configured_limit = getattr(config, "max_upload_bytes", None)
-    max_bytes = (
-        configured_limit
-        if isinstance(configured_limit, int) and configured_limit > 0
-        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
-    )
+    max_bytes = _asset_review_max_upload_bytes(server)
     try:
         import_profile = WorkbookImportProfile.from_mapping(
             getattr(config, "asset_review_workbook", None)
@@ -1901,13 +1908,7 @@ async def validate_project_billing_mapping_profile(
     _require_project_manager(repo, project_id, user)
     if repo.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id) is None:
         raise HTTPException(status_code=404, detail="billing mapping profile not found")
-    config = getattr(server.services, "config", None)
-    configured_limit = getattr(config, "max_upload_bytes", None)
-    payload_limit = (
-        configured_limit
-        if isinstance(configured_limit, int) and configured_limit > 0
-        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
-    )
+    payload_limit = _asset_review_max_upload_bytes(server)
     content = await _read_billing_request_body(request, max_bytes=payload_limit)
     if len(content) > payload_limit:
         raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
@@ -2125,13 +2126,7 @@ async def create_project_billing_import(
         canonical_payload = json.dumps(
             body.records, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         ).encode("utf-8")
-        config = getattr(server.services, "config", None)
-        configured_limit = getattr(config, "max_upload_bytes", None)
-        payload_limit = (
-            configured_limit
-            if isinstance(configured_limit, int) and configured_limit > 0
-            else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
-        )
+        payload_limit = _asset_review_max_upload_bytes(server)
         if len(canonical_payload) > payload_limit:
             raise HTTPException(status_code=413, detail="billing import payload exceeds size limit")
         payload_digest = hashlib.sha256(canonical_payload).hexdigest()
@@ -2162,13 +2157,7 @@ async def inspect_project_billing_workbook(
     _require_project_manager(repo, project_id, user)
     if Path(filename).suffix.casefold() != ".xlsx":
         raise HTTPException(status_code=422, detail="worksheet inspection requires an XLSX file")
-    config = getattr(server.services, "config", None)
-    configured_limit = getattr(config, "max_upload_bytes", None)
-    payload_limit = (
-        configured_limit
-        if isinstance(configured_limit, int) and configured_limit > 0
-        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
-    )
+    payload_limit = _asset_review_max_upload_bytes(server)
     content = await _read_billing_request_body(request, max_bytes=payload_limit)
     if len(content) > payload_limit:
         raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
@@ -2222,13 +2211,7 @@ async def create_project_billing_file_import(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     digest = ""
     try:
-        config = getattr(server.services, "config", None)
-        configured_limit = getattr(config, "max_upload_bytes", None)
-        payload_limit = (
-            configured_limit
-            if isinstance(configured_limit, int) and configured_limit > 0
-            else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
-        )
+        payload_limit = _asset_review_max_upload_bytes(server)
         content = await _read_billing_request_body(request, max_bytes=payload_limit)
         digest = hashlib.sha256(content).hexdigest()
         if len(content) > payload_limit:
@@ -2301,13 +2284,7 @@ async def preview_project_billing_file_mapping(
     profile = repo.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id)
     if profile is None or not profile.get("enabled"):
         raise HTTPException(status_code=404, detail="enabled billing mapping profile not found")
-    config = getattr(server.services, "config", None)
-    configured_limit = getattr(config, "max_upload_bytes", None)
-    payload_limit = (
-        configured_limit
-        if isinstance(configured_limit, int) and configured_limit > 0
-        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
-    )
+    payload_limit = _asset_review_max_upload_bytes(server)
     content = await _read_billing_request_body(request, max_bytes=payload_limit)
     if len(content) > payload_limit:
         raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
