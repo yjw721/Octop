@@ -121,6 +121,28 @@ export default function BillingSlaNotificationPanel({ projectId }: { projectId: 
     }
   };
 
+  const toggleRule = async (rule: AssetReviewBillingSlaNotificationRule) => {
+    try {
+      await assetReviewApi.saveBillingSlaNotificationRule(projectId, {
+        task_type: rule.task_type,
+        trigger_type: rule.trigger_type,
+        threshold_seconds: rule.threshold_seconds,
+        escalation_level: rule.escalation_level,
+        recipient_strategy: rule.recipient_strategy,
+        ...(rule.recipient_role ? { recipient_role: rule.recipient_role } : {}),
+        ...(rule.recipient_user_id ? { recipient_user_id: rule.recipient_user_id } : {}),
+        channel_key: rule.channel_key,
+        config: rule.config,
+        enabled: !rule.enabled,
+        rule_id: rule.rule_id,
+      });
+      message.success(rule.enabled ? "通知规则已停用" : "通知规则已启用");
+      await load();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "通知规则状态更新失败");
+    }
+  };
+
   const evaluate = async () => {
     setEvaluating(true);
     try {
@@ -240,7 +262,17 @@ export default function BillingSlaNotificationPanel({ projectId }: { projectId: 
           { title: "接收人", dataIndex: "recipient_strategy", key: "recipient_strategy" },
           { title: "渠道", dataIndex: "channel_key", key: "channel_key" },
           { title: "状态", dataIndex: "enabled", key: "enabled", render: (value: boolean) => <Tag color={value ? "success" : "default"}>{value ? "启用" : "停用"}</Tag> },
-          { title: "操作", key: "actions", render: (_, rule) => <Button size="small" onClick={() => editRule(rule)}>编辑</Button> },
+          {
+            title: "操作", key: "actions",
+            render: (_, rule) => (
+              <Space>
+                <Button size="small" onClick={() => editRule(rule)}>编辑</Button>
+                <Button size="small" danger={rule.enabled} onClick={() => void toggleRule(rule)}>
+                  {rule.enabled ? "停用" : "启用"}
+                </Button>
+              </Space>
+            ),
+          },
         ]}
         locale={{ emptyText: "尚未配置通知规则" }}
       />
