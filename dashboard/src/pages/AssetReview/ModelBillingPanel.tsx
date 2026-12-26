@@ -23,6 +23,9 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [sourceFilename, setSourceFilename] = useState("");
   const [recordsText, setRecordsText] = useState("");
   const [linesOpen, setLinesOpen] = useState(false);
+  const [activeImportId, setActiveImportId] = useState<string>();
+  const [linePage, setLinePage] = useState(1);
+  const linePageSize = 50;
   const [lines, setLines] = useState<AssetReviewBillingImportLine[]>([]);
   const [lineTotal, setLineTotal] = useState(0);
   const [linesLoading, setLinesLoading] = useState(false);
@@ -84,8 +87,10 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
         records,
       });
       message.success(`账单已暂存：有效 ${result.import.valid_count} 条，无效 ${result.import.invalid_count} 条`);
+      setActiveImportId(result.import.import_id);
+      setLinePage(1);
       setLinesOpen(true);
-      await Promise.all([load(), loadLines(result.import.import_id)]);
+      await Promise.all([load(), loadLines(result.import.import_id, 1)]);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "账单暂存失败");
     } finally {
@@ -93,13 +98,14 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     }
   };
 
-  const loadLines = async (importId: string) => {
+  const loadLines = async (importId: string, page = 1) => {
     setLinesLoading(true);
     try {
       const result = await assetReviewApi.listBillingImportLines(projectId, importId, {
-        limit: 50,
-        offset: 0,
+        limit: linePageSize,
+        offset: (page - 1) * linePageSize,
       });
+      setLinePage(page);
       setLines(result.items);
       setLineTotal(result.total);
     } catch (error) {
@@ -136,8 +142,10 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       title: "操作",
       key: "action",
       render: (_, row) => <Button size="small" onClick={() => {
+        setActiveImportId(row.import_id);
+        setLinePage(1);
         setLinesOpen(true);
-        void loadLines(row.import_id);
+        void loadLines(row.import_id, 1);
       }}>查看明细</Button>,
     },
   ];
@@ -214,7 +222,15 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           columns={lineColumns}
           dataSource={lines}
           loading={linesLoading}
-          pagination={false}
+          pagination={{
+            current: linePage,
+            pageSize: linePageSize,
+            total: lineTotal,
+            showSizeChanger: false,
+            onChange: (page) => {
+              if (activeImportId) void loadLines(activeImportId, page);
+            },
+          }}
           scroll={{ x: 900 }}
           expandable={{
             expandedRowRender: (row) => (
