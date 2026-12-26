@@ -136,3 +136,28 @@ async def test_billing_import_api_enforces_project_scope_and_manager_writes(
         )
     assert denied.value.status_code == 404
     pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_mapping_api_persists_explicit_model_provider_name(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "model-billing-provider-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="billing-provider-owner", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(owner_user_id=owner_id, name="Provider association", project_type="configurable")
+    result = await save_project_billing_mapping_profile(
+        project_id=str(project["project_id"]),
+        body=BillingMappingWrite(
+            provider_key="billing-export-source", model_provider_name="platform-provider",
+            mapping_version="v1",
+            field_map={
+                "external_record_key": "id", "model_ref": "model", "operation": "operation",
+                "occurred_at": "timestamp", "currency": "currency", "amount": "amount",
+            },
+        ),
+        server=SimpleNamespace(services=SimpleNamespace(db=pool)),
+        user=_user(owner_id),
+    )
+    assert result["mapping"]["mapping"]["model_provider_name"] == "platform-provider"
+    pool.close()
