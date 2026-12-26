@@ -227,3 +227,22 @@ def test_migration_log_fails_closed_when_posix_no_follow_is_unavailable(
 
     assert error.value.errno == errno.ENOTSUP
     assert not (tmp_path / "database-migrations.jsonl").exists()
+
+
+def test_migration_log_rejects_symlinked_log_directory_on_posix(tmp_path: Path) -> None:
+    import os
+
+    if os.name != "posix":
+        pytest.skip("POSIX directory no-follow behavior is platform-specific")
+
+    from octop.cli.commands.database_migrate import _append_migration_log
+
+    target_dir = tmp_path / "real-logs"
+    target_dir.mkdir()
+    log_dir = tmp_path / "logs"
+    log_dir.symlink_to(target_dir, target_is_directory=True)
+
+    with pytest.raises(OSError):
+        _append_migration_log(log_dir, {"event": "started"})
+
+    assert not (target_dir / "database-migrations.jsonl").exists()
