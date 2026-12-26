@@ -89,3 +89,28 @@ async def test_workflow_orchestrator_accepts_runtime_agent_registry() -> None:
 
     assert result.status == "succeeded"
     assert result.nodes["section"].output == {"ok": True}
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_observes_registry_replacement_after_construction() -> None:
+    registry = AgentRegistry()
+    registry.register(AgentDefinition(agent_type="custom.live", handler=_handler))
+    orchestrator = WorkflowOrchestrator(registry)
+
+    async def replacement(_context):
+        return {"handler_version": "2"}
+
+    registry.register(
+        AgentDefinition(agent_type="custom.live", handler=replacement, version="2"),
+        replace=True,
+    )
+    spec = WorkflowSpec.from_mapping(
+        {
+            "workflow_id": "config.live-registry",
+            "nodes": [{"node_id": "dynamic", "agent_type": "custom.live"}],
+        }
+    )
+    result = await orchestrator.execute(spec, {})
+
+    assert result.status == "succeeded"
+    assert result.nodes["dynamic"].output == {"handler_version": "2"}
