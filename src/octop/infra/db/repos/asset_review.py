@@ -3814,6 +3814,7 @@ class AssetReviewRepo:
             row = conn.execute(
                 "SELECT t.task_id, t.project_id, t.import_id, t.line_id, t.status, "
                 "t.assigned_to, t.created_by, t.created_at, t.updated_at, t.completed_at, "
+                "t.task_type, t.sla_policy_id, t.due_at, "
                 "u.username AS assignee_username, l.record_index, l.external_record_key, "
                 "l.provider_request_id, l.model_ref, l.operation, l.occurred_at, l.currency, "
                 "l.amount, l.input_tokens, l.output_tokens, l.match_status, l.discrepancy_json, "
