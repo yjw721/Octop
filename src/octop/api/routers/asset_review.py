@@ -150,6 +150,10 @@ class BillingSlaNotificationRuleWrite(BaseModel):
     rule_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
+class BillingNotificationReplayWrite(BaseModel):
+    rationale: str = Field(min_length=1, max_length=4000)
+
+
 class BillingTaskExtensionRequestWrite(BaseModel):
     requested_due_at: int = Field(gt=0)
     rationale: str = Field(min_length=1, max_length=4000)
@@ -2654,6 +2658,27 @@ async def list_project_billing_notifications(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/billing-notifications/{notification_id}/replay")
+async def replay_project_billing_notification(
+    project_id: str,
+    notification_id: str,
+    body: BillingNotificationReplayWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        return repo.replay_dead_billing_notification(
+            project_id=project_id, notification_id=notification_id,
+            actor_user_id=user.id, rationale=body.rationale,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/projects/{project_id}/billing-notifications/{notification_id}/events")
