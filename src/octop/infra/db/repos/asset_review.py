@@ -2547,9 +2547,12 @@ class AssetReviewRepo:
                 errors.append("provider_request_id must be at most 256 characters")
             occurred_at: int | None = None
             try:
-                if isinstance(normalized.get("occurred_at"), bool):
+                raw_timestamp = normalized.get("occurred_at")
+                if isinstance(raw_timestamp, bool) or (
+                    isinstance(raw_timestamp, float) and not raw_timestamp.is_integer()
+                ):
                     raise ValueError
-                occurred_at = int(normalized.get("occurred_at"))
+                occurred_at = int(raw_timestamp)
                 if occurred_at < 0:
                     raise ValueError
             except (TypeError, ValueError, OverflowError):
@@ -2566,6 +2569,8 @@ class AssetReviewRepo:
                 if not parsed_amount.is_finite() or parsed_amount < 0:
                     raise InvalidOperation
                 amount = format(parsed_amount, "f")
+                if len(amount) > 64:
+                    raise ValueError
             except (InvalidOperation, ValueError):
                 errors.append("amount must be a finite non-negative decimal")
             token_values: dict[str, int | None] = {}
@@ -2575,7 +2580,9 @@ class AssetReviewRepo:
                     token_values[token_name] = None
                     continue
                 try:
-                    if isinstance(raw_token, bool):
+                    if isinstance(raw_token, bool) or (
+                        isinstance(raw_token, float) and not raw_token.is_integer()
+                    ):
                         raise ValueError
                     token = int(raw_token)
                     if token < 0:
