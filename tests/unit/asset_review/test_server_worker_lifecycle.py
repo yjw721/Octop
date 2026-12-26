@@ -80,3 +80,90 @@ async def test_server_worker_start_rejects_invalid_environment_configuration(mon
 
     with pytest.raises(ValueError, match="OCTOP_ASSET_REVIEW_WORKER_LEASE_SECONDS"):
         await server.start_asset_review_worker({"test.agent": object()})
+
+
+class FakeNotificationWorkerService:
+    instances: list["FakeNotificationWorkerService"] = []
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        self.worker_id = kwargs["worker_id"]
+        self.running = False
+        self.started = False
+        self.stopped = False
+        self.instances.append(self)
+
+    async def start(self):
+        self.started = True
+        self.running = True
+
+    async def stop(self):
+        self.stopped = True
+        self.running = False
+
+
+class FakeNotificationProvider:
+    async def send(self, notification):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_server_owns_optional_notification_worker_and_uses_env(monkeypatch) -> None:
+    import octop.infra.asset_review.billing_notification_worker as worker_module
+    import octop.infra.db.repos.asset_review as repo_module
+
+    FakeNotificationWorkerService.instances.clear()
+    monkeypatch.setattr(
+        worker_module, "BillingNotificationWorkerService", FakeNotificationWorkerService,
+    )
+    monkeypatch.setattr(repo_module, "AssetReviewRepo", FakeAssetReviewRepo)
+    monkeypatch.setenv("OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID", "billing-notify-worker")
+    monkeypatch.setenv("OCTOP_ASSET_REVIEW_NOTIFICATION_LEASE_SECONDS", "90")
+    monkeypatch.setenv("OCTOP_ASSET_REVIEW_NOTIFICATION_POLL_SECONDS", "3.5")
+    monkeypatch.setenv("OCTOP_ASSET_REVIEW_NOTIFICATION_BATCH_SIZE", "15")
+
+    server = OctopServer()
+    database = object()
+    server.services = SimpleNamespace(db=database)
+    server.register_asset_review_notification_provider(
+        "internal.test", FakeNotificationProvider(),
+    )
+
+    await server.start_asset_review_notification_worker()
+
+    worker = server._asset_review_notification_worker_service
+    assert worker is FakeNotificationWorkerService.instances[0]
+    assert worker.started
+    assert worker.kwargs["worker_id"] == "billing-notify-worker"
+    assert worker.kwargs["lease_seconds"] == 90
+    assert worker.kwargs["idle_poll_seconds"] == 3.5
+    assert worker.kwargs["batch_size"] == 15
+    assert worker.kwargs["repository"].db is database
+    assert worker.kwargs["providers"].channel_keys == ("internal.test",)
+
+    await server.start_asset_review_notification_worker()
+    assert len(FakeNotificationWorkerService.instances) == 1
+
+
+@pytest.mark.asyncio
+async def test_server_notification_worker_requires_services_and_provider() -> None:
+    server = OctopServer()
+    with pytest.raises(RuntimeError, match="shared services must be ready"):
+        await server.start_asset_review_notification_worker()
+
+    server.services = SimpleNamespace(db=object())
+    with pytest.raises(ValueError, match="at least one registered provider"):
+        await server.start_asset_review_notification_worker()
+
+
+@pytest.mark.asyncio
+async def test_server_notification_worker_validates_environment(monkeypatch) -> None:
+    server = OctopServer()
+    server.services = SimpleNamespace(db=object())
+    server.register_asset_review_notification_provider(
+        "internal.test", FakeNotificationProvider(),
+    )
+    monkeypatch.setenv("OCTOP_ASSET_REVIEW_NOTIFICATION_BATCH_SIZE", "0")
+
+    with pytest.raises(ValueError, match="OCTOP_ASSET_REVIEW_NOTIFICATION_BATCH_SIZE"):
+        await server.start_asset_review_notification_worker()
