@@ -64,3 +64,20 @@ A queued task remaining queued generally indicates that no worker process is
 enabled, the process has not completed runtime boot, or the node's handler type
 is not registered. Do not interpret API acceptance (HTTP 202) as proof that a
 draft has been generated.
+
+
+## Durable execution regression coverage
+
+`tests/unit/asset_review/test_durable_worker_execution.py` exercises the
+repository-backed worker path against a migrated SQLite database:
+
+- A queued node is claimed, the registered handler receives the persisted
+  workflow/node identifiers and input, and the output plus terminal workflow
+  state and success event are persisted.
+- A one-attempt node whose worker lease expires is marked failed and is not
+  reclaimed for a second execution. This protects chapter generation's current
+  no-automatic-replay policy from silently duplicating a business write.
+
+These are regression tests committed with the implementation. They must still
+be run in the project's supported test environment and supplemented by a
+real application-startup test before declaring end-to-end acceptance.
