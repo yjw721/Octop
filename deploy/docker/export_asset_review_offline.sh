@@ -90,6 +90,8 @@ cp deploy/docker/postgres/init-vector.sql "$PACKAGE_DIR/deploy/docker/postgres/i
 cp deploy/docker/backup_asset_review_postgres.sh "$PACKAGE_DIR/deploy/docker/backup_asset_review_postgres.sh"
 cp deploy/docker/backup_asset_review_bundle.sh "$PACKAGE_DIR/deploy/docker/backup_asset_review_bundle.sh"
 cp deploy/docker/restore_asset_review_postgres.sh "$PACKAGE_DIR/deploy/docker/restore_asset_review_postgres.sh"
+cp deploy/docker/restore_asset_review_bundle.sh "$PACKAGE_DIR/deploy/docker/restore_asset_review_bundle.sh"
+cp deploy/docker/restore_asset_review_bundle.py "$PACKAGE_DIR/deploy/docker/restore_asset_review_bundle.py"
 cp deploy/docker/restore_audit.py "$PACKAGE_DIR/deploy/docker/restore_audit.py"
 cp docs/asset-review-worker-deployment.md "$PACKAGE_DIR/docs/asset-review-worker-deployment.md"
 cp deploy/docker/asset-review-offline.env.example "$PACKAGE_DIR/.env.example"
@@ -175,10 +177,10 @@ docker compose --project-name asset-review --env-file .env \
 
 Review container logs and application health before accepting business traffic.
 For a coordinated PostgreSQL + report-document snapshot, stop all Web/Worker
-writers and run `deploy/docker/backup_asset_review_bundle.sh` from the extracted
-package. The resulting batch directory is complete only when
-`manifest.json.sha256` exists and validates. A PostgreSQL-only dump does not
-include the separate report-document volume.
+writers and run `deploy/docker/backup_asset_review_bundle.sh`. For a restore,
+keep all writers stopped and use the batch restore operator described in the
+deployment guide. It requires explicit database and batch-ID confirmations,
+validates all checksums and safely extracts regular files only.
 
 ## Important deployment constraints
 
@@ -192,7 +194,7 @@ include the separate report-document volume.
   Existing database volumes are not modified by initdb scripts.
 - Perform database backup and a tested restore before applying application
   upgrades or migrations.
-- The restore operator requires Python 3 on the host and writes its protected
+- The database-only and coordinated restore operators require Python 3 on the host and write their protected
   audit trail to `$OCTOP_RESTORE_AUDIT_LOG` or the configured OCTOP home log
   directory; provision and retain that log according to local policy.
 INSTALL_EOF
