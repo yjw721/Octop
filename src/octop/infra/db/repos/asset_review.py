@@ -6564,6 +6564,9 @@ class AssetReviewRepo:
         where = [
             "r.enabled = ?", "t.due_at IS NOT NULL",
             "t.status IN ('open', 'assigned', 'in_progress')",
+            "NOT EXISTS (SELECT 1 FROM asset_review_billing_notification_outbox o "
+            "WHERE o.project_id = t.project_id AND o.task_id = t.task_id "
+            "AND o.rule_id = r.rule_id AND o.task_due_at = t.due_at)",
             "((r.trigger_type = 'before_due' AND t.due_at - r.threshold_seconds <= ? AND t.due_at > ?) "
             "OR (r.trigger_type = 'after_due' AND t.due_at + r.threshold_seconds <= ?))",
         ]
