@@ -1343,3 +1343,9 @@ coordinate external tools that ignore the lock file.
 - This preserves the existing security contract rather than silently weakening symlink protection on unsupported POSIX environments.
 - The new test is committed but has not been executed in this session; no test-pass claim is made.
 - PR #1 remains Draft, Open and unmerged.
+
+## Latest development increment — migration log directory hardening
+- POSIX migration-log writes now open the configured log directory with directory and no-follow flags, then open the log filename relative to that pinned directory descriptor. This rejects a symlink substituted for the log directory and avoids resolving the log filename through a changed parent path after the directory is opened.
+- The implementation fails closed when the required POSIX directory/no-follow or directory-relative open capability is unavailable; the existing regular-file and owner-only permission checks remain in place.
+- Added a regression test proving a symlinked log directory is rejected without creating a file in its target directory.
+- Tests are committed but have not been executed in this session; no test-pass claim is made.
