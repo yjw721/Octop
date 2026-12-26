@@ -1229,9 +1229,16 @@ OCTOP_RESTORE_CONFIRM_DB=octop \
   /opt/asset-review/backups/asset-review-octop-20261226T120000Z.dump
 ```
 
-5. Verify database migration compatibility, application startup, report
-   documents in the shared document volume, and representative report/review
-   workflows before restoring business traffic.
+5. The restore script runs the deployed OCTOP image's read-only
+   `octop database-migrate --require-up-to-date --json` check after
+   `pg_restore`. The check must confirm that the restored schema exactly
+   matches the migration set bundled in that image. If it fails, the database
+   has already been restored but Web/Worker services must remain stopped until
+   an application image/schema compatibility issue is resolved. The check
+   never applies migrations.
+6. Verify application startup, report documents in the shared document
+   volume, and representative report/review workflows before restoring
+   business traffic.
 
 Before archive preflight or database recreation, the restore script queries
 the running Compose services and refuses to continue if any configured
@@ -1320,6 +1327,19 @@ external migration tools that do not acquire the application migration lock.
 SQLite uses a separate OS-managed lock file as described below.
 
 
+### Read-only exact schema gate for recovery
+
+The operator CLI supports `octop database-migrate --require-up-to-date` as a
+read-only gate for recovery and release verification. It exits unsuccessfully
+when the database has pending migrations or when the database schema is newer
+than the migration set bundled with the running application. It cannot be
+combined with `--apply`; it does not create migration audit events or mutate
+the schema. The PostgreSQL restore script invokes this gate in a one-off
+container using the same deployed OCTOP image and service environment after
+restoring the archive. A failed gate is a post-restore stop condition, not an
+automatic rollback: keep writers stopped and resolve the version mismatch
+before restarting traffic.
+
 ### Application/database schema compatibility check
 
 The migration status command also compares the installed schema watermark with
@@ -1390,3 +1410,9 @@ coordinate external tools that ignore the lock file.
 - Added static regression assertions for service inventory validation, runtime-state inspection and preflight ordering. Tests are committed but have not been executed in this session.
 - This is a point-in-time guard, not a distributed maintenance lock. Operators must keep writers stopped until post-restore verification is complete.
 - PR #1 remains Draft, Open and unmerged.
+
+## Latest development increment — post-restore schema compatibility gate
+- Added `octop database-migrate --require-up-to-date`, a read-only CLI check that succeeds only when the restored database schema exactly matches the migration set bundled with the running OCTOP image. It rejects pending migrations and databases newer than the application; it cannot be combined with `--apply`.
+- PostgreSQL restore now runs this check in a one-off container using the same Compose service environment and deployed image after `pg_restore`. It does not apply migrations. If the check fails, restore reports that the database contents were restored but requires Web/Worker services to remain stopped.
+- Added CLI regression coverage for matching, behind and ahead schemas, plus static restore-script ordering assertions. Tests are committed but have not been executed in this session.
+- This check validates schema compatibility only; document-volume integrity and business workflow verification remain required before traffic is reopened.
