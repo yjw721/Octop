@@ -1204,7 +1204,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
               value={slaSummaryAssignee}
               onChange={setSlaSummaryAssignee}
               style={{ width: 180 }}
-              options={reviewTaskMembers.map((member) => ({ value: member.user_id, label: member.username }))}
+              options={reviewTaskMembers.map((member) => ({ value: member.user_id, label: member.display_name || member.username || String(member.user_id) }))}
             />
             <Input type="date" aria-label="SLA 统计开始日期" value={slaSummaryStartDate} onChange={(event) => setSlaSummaryStartDate(event.target.value)} style={{ width: 155 }} />
             <Input type="date" aria-label="SLA 统计结束日期" value={slaSummaryEndDate} onChange={(event) => setSlaSummaryEndDate(event.target.value)} style={{ width: 155 }} />
@@ -1220,12 +1220,14 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             }}>清除筛选</Button>
           </Space>
           <Row gutter={[12, 12]}>
-            <Col xs={12} md={4}><Statistic title="复核任务" value={slaSummary?.overall.total_tasks ?? 0} /></Col>
-            <Col xs={12} md={4}><Statistic title="已配置 SLA" value={slaSummary?.overall.sla_tasks ?? 0} /></Col>
-            <Col xs={12} md={4}><Statistic title="当前逾期" value={slaSummary?.overall.active_overdue ?? 0} /></Col>
-            <Col xs={12} md={4}><Statistic title="按时完成率" value={slaSummary?.overall.on_time_rate == null ? "—" : slaSummary.overall.on_time_rate * 100} precision={1} suffix={slaSummary?.overall.on_time_rate == null ? "" : "%"} /></Col>
-            <Col xs={12} md={4}><Statistic title="平均处理时长" value={slaSummary?.overall.average_processing_seconds == null ? "—" : Math.round(slaSummary.overall.average_processing_seconds / 60)} suffix={slaSummary?.overall.average_processing_seconds == null ? "" : "分钟"} /></Col>
-            <Col xs={12} md={4}><Statistic title="平均逾期时长" value={slaSummary?.overall.average_lateness_seconds == null ? "—" : Math.round(slaSummary.overall.average_lateness_seconds / 60)} suffix={slaSummary?.overall.average_lateness_seconds == null ? "" : "分钟"} /></Col>
+            <Col xs={12} md={6}><Statistic title="复核任务" value={slaSummary?.overall.total_tasks ?? 0} /></Col>
+            <Col xs={12} md={6}><Statistic title="已配置 SLA" value={slaSummary?.overall.sla_tasks ?? 0} /></Col>
+            <Col xs={12} md={6}><Statistic title="当前逾期" value={slaSummary?.overall.active_overdue ?? 0} /></Col>
+            <Col xs={12} md={6}><Statistic title="任务完成率" value={slaSummary?.overall.completion_rate == null ? "—" : slaSummary.overall.completion_rate * 100} precision={1} suffix={slaSummary?.overall.completion_rate == null ? "" : "%"} /></Col>
+            <Col xs={12} md={6}><Statistic title="按时完成率（SLA）" value={slaSummary?.overall.on_time_rate == null ? "—" : slaSummary.overall.on_time_rate * 100} precision={1} suffix={slaSummary?.overall.on_time_rate == null ? "" : "%"} /></Col>
+            <Col xs={12} md={6}><Statistic title="平均处理时长" value={slaSummary?.overall.average_processing_seconds == null ? "—" : Math.round(slaSummary.overall.average_processing_seconds / 60)} suffix={slaSummary?.overall.average_processing_seconds == null ? "" : "分钟"} /></Col>
+            <Col xs={12} md={6}><Statistic title="已逾期完成平均时长" value={slaSummary?.overall.average_lateness_seconds == null ? "—" : Math.round(slaSummary.overall.average_lateness_seconds / 60)} suffix={slaSummary?.overall.average_lateness_seconds == null ? "" : "分钟"} /></Col>
+            <Col xs={12} md={6}><Statistic title="当前逾期平均时长" value={slaSummary?.overall.average_active_overdue_seconds == null ? "—" : Math.round(slaSummary.overall.average_active_overdue_seconds / 60)} suffix={slaSummary?.overall.average_active_overdue_seconds == null ? "" : "分钟"} /></Col>
           </Row>
           <Alert
             type="info"
