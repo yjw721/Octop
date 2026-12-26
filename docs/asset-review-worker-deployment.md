@@ -1558,8 +1558,10 @@ for a coordinated recovery. The coordinated operator:
   same coordinated restore command to recover the pre-restore state; that
   recovery invocation creates its own additional safety bundle.
 - Appends a protected restore audit start event keyed to the manifest digest
-  before dropping the target database. It restores PostgreSQL, replaces the
-  document volume from the validated staging tree, then runs the read-only
+  before dropping the target database. Both the selected source-bundle digest
+  and the independently sealed pre-restore safety-bundle digest are recorded
+  in the start/finish events. It restores PostgreSQL, replaces the document
+  volume from the validated staging tree, then runs the read-only
   `database-migrate --require-up-to-date --json` schema gate.
 - Shares the same host-local database lock with the PostgreSQL-only backup,
   restore and coordinated backup commands.
