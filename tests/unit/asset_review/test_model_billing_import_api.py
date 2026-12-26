@@ -514,6 +514,7 @@ async def test_billing_mapping_validation_api_records_full_file_and_publish_requ
     )
     assert validation["validation"]["validation_status"] == "passed"
     assert validation["validation"]["record_count"] == 2
+    assert repo.list_billing_imports(project_id=project_id, limit=10, offset=0)["total"] == 0
     history = await list_project_billing_mapping_validations(
         project_id=project_id, mapping_id=mapping["mapping_id"], limit=10, offset=0,
         server=server, user=_user(owner_id),
