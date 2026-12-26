@@ -1376,7 +1376,9 @@ class AssetReviewRepo:
             if report is None:
                 return None
             if submitted_by != int(report["owner_user_id"]):
-                raise ValueError("only the project owner can submit a report for independent review")
+                raise ValueError(
+                    "only the project owner can submit a report for independent review"
+                )
             if reviewer_user_id in {
                 int(report["created_by"]),
                 int(report["owner_user_id"]),
@@ -1607,7 +1609,9 @@ class AssetReviewRepo:
             if reviewer_id:
                 participants.add(reviewer_id)
             if created_by not in participants:
-                raise ValueError("only report participants can create report issues")
+                raise ValueError(
+                    "only report participants can create report issues"
+                )
             if assigned_to is not None and assigned_to not in participants:
                 raise ValueError("issue assignee must be a report participant")
             if section_code is not None:
