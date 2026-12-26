@@ -51,6 +51,8 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_report_workflow_events",
         "asset_review_report_issues",
         "asset_review_report_issue_events",
+        "asset_review_project_members",
+        "asset_review_project_member_events",
     }.issubset(tables)
     assert version == 44
     with db.connect() as conn:
@@ -111,6 +113,8 @@ def test_asset_review_migrations_replay_when_watermark_lags_physical_schema(
         "asset_review_report_workflow_events",
         "asset_review_report_issues",
         "asset_review_report_issue_events",
+        "asset_review_project_members",
+        "asset_review_project_member_events",
     }.issubset(tables)
 
 
