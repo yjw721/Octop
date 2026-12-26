@@ -303,14 +303,20 @@ class BillingNotificationWorkerService:
         recorder = getattr(self._repository, "record_billing_notification_worker_state", None)
         if recorder is None:
             return
-        recorder(
-            worker_id=self._worker_id,
-            status=status,
-            metrics=self.metrics,
-            host_name=socket.gethostname(),
-            process_id=os.getpid(),
-            error_category=error_category,
-        )
+        try:
+            recorder(
+                worker_id=self._worker_id,
+                status=status,
+                metrics=self.metrics,
+                host_name=socket.gethostname(),
+                process_id=os.getpid(),
+                error_category=error_category,
+            )
+        except Exception:
+            logger.exception(
+                "Could not persist billing notification worker heartbeat (worker_id=%s)",
+                self._worker_id,
+            )
 
     async def start(self) -> None:
         if self.running:
