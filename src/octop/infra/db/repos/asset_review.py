@@ -2563,6 +2563,7 @@ class AssetReviewRepo:
     def validate_billing_mapping_profile(
         self, *, project_id: str, mapping_id: str, actor_user_id: int,
         source_filename: str, source_sha256: str, records: list[dict[str, Any]],
+        source_sheet_name: str = "",
         issue_limit: int = 100,
     ) -> dict[str, Any]:
         import re
@@ -2808,6 +2809,128 @@ class AssetReviewRepo:
                 )
         return self.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id) or {}
 
+    def create_billing_import_batch(self, *, project_id: str, mapping_id: str, created_by: int, items: list[dict[str, Any]]) -> dict[str, Any]:
+        if not isinstance(items, list) or not items or len(items) > 100:
+            raise ValueError("batch must contain between 1 and 100 files")
+        normalized = []
+        for index, item in enumerate(items):
+            filename = str(item.get("source_filename") or "").strip()
+            sheet_name = str(item.get("source_sheet_name") or "").strip()
+            if not filename or len(filename) > 255 or len(sheet_name) > 128:
+                raise ValueError("invalid batch filename or worksheet name")
+            normalized.append((new_ulid(), index, filename, sheet_name))
+        batch_id, now = new_ulid(), now_ts()
+        with self._db.transaction() as conn:
+            project_sql = "SELECT project_id FROM asset_review_projects WHERE project_id = ?"
+            if self._db.dialect == "postgresql":
+                project_sql += " FOR UPDATE"
+            if conn.execute(project_sql, (project_id,)).fetchone() is None:
+                raise LookupError("project not found")
+            mapping_sql = "SELECT enabled FROM asset_review_billing_mapping_profiles WHERE project_id = ? AND mapping_id = ?"
+            if self._db.dialect == "postgresql":
+                mapping_sql += " FOR SHARE"
+            mapping = conn.execute(mapping_sql, (project_id, mapping_id)).fetchone()
+            if mapping is None or not bool(mapping["enabled"]):
+                raise LookupError("enabled billing mapping profile not found")
+            conn.execute(
+                "INSERT INTO asset_review_billing_import_batches (batch_id, project_id, mapping_id, status, total_files, succeeded_files, failed_files, created_by, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, 0, 0, ?, ?, ?)",
+                (batch_id, project_id, mapping_id, len(normalized), created_by, now, now),
+            )
+            for item_id, index, filename, sheet_name in normalized:
+                conn.execute(
+                    "INSERT INTO asset_review_billing_import_batch_items (batch_item_id, batch_id, project_id, item_index, source_filename, source_sheet_name, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+                    (item_id, batch_id, project_id, index, filename, sheet_name, now, now),
+                )
+        return self.get_billing_import_batch(project_id=project_id, batch_id=batch_id) or {}
+
+    def get_billing_import_batch_item(self, *, project_id: str, batch_id: str, batch_item_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_billing_import_batch_items WHERE project_id = ? AND batch_id = ? AND batch_item_id = ?",
+                (project_id, batch_id, batch_item_id),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def update_billing_import_batch_item(self, *, project_id: str, batch_id: str, batch_item_id: str, status: str, source_sha256: str | None = None, import_id: str | None = None, parsed_record_count: int | None = None, error_message: str = "") -> dict[str, Any]:
+        if status not in {"processing", "succeeded", "failed"}:
+            raise ValueError("unsupported billing batch item status")
+        if source_sha256 is not None:
+            import re
+            if not re.fullmatch(r"[a-fA-F0-9]{64}", source_sha256):
+                raise ValueError("source_sha256 must be a 64-character hexadecimal digest")
+        if parsed_record_count is not None and parsed_record_count < 0:
+            raise ValueError("parsed_record_count must be non-negative")
+        error_message = error_message[:4000]
+        now = now_ts()
+        with self._db.transaction() as conn:
+            batch_sql = "SELECT batch_id FROM asset_review_billing_import_batches WHERE project_id = ? AND batch_id = ?"
+            if self._db.dialect == "postgresql":
+                batch_sql += " FOR UPDATE"
+            if conn.execute(batch_sql, (project_id, batch_id)).fetchone() is None:
+                raise LookupError("billing import batch not found")
+            item_sql = "SELECT status FROM asset_review_billing_import_batch_items WHERE project_id = ? AND batch_id = ? AND batch_item_id = ?"
+            if self._db.dialect == "postgresql":
+                item_sql += " FOR UPDATE"
+            current = conn.execute(item_sql, (project_id, batch_id, batch_item_id)).fetchone()
+            if current is None:
+                raise LookupError("billing import batch item not found")
+            old_status = str(current["status"])
+            if old_status in {"succeeded", "failed"} and status == "processing":
+                raise ValueError("completed batch items cannot be restarted in-place")
+            attempt_delta = 1 if status == "processing" and old_status != "processing" else 0
+            conn.execute(
+                "UPDATE asset_review_billing_import_batch_items SET status = ?, source_sha256 = COALESCE(?, source_sha256), import_id = COALESCE(?, import_id), parsed_record_count = COALESCE(?, parsed_record_count), error_message = ?, attempt_count = attempt_count + ?, updated_at = ? WHERE project_id = ? AND batch_id = ? AND batch_item_id = ?",
+                (status, source_sha256.lower() if source_sha256 else None, import_id, parsed_record_count, error_message, attempt_delta, now, project_id, batch_id, batch_item_id),
+            )
+            counts = conn.execute(
+                "SELECT SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS succeeded, SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed, SUM(CASE WHEN status IN ('pending', 'processing') THEN 1 ELSE 0 END) AS active FROM asset_review_billing_import_batch_items WHERE project_id = ? AND batch_id = ?",
+                (project_id, batch_id),
+            ).fetchone()
+            succeeded, failed, active = int(counts["succeeded"] or 0), int(counts["failed"] or 0), int(counts["active"] or 0)
+            if active:
+                batch_status = "processing" if succeeded or failed or status == "processing" else "pending"
+            elif failed == 0:
+                batch_status = "completed"
+            elif succeeded:
+                batch_status = "partial"
+            else:
+                batch_status = "failed"
+            conn.execute(
+                "UPDATE asset_review_billing_import_batches SET status = ?, succeeded_files = ?, failed_files = ?, updated_at = ? WHERE project_id = ? AND batch_id = ?",
+                (batch_status, succeeded, failed, now, project_id, batch_id),
+            )
+        return self.get_billing_import_batch(project_id=project_id, batch_id=batch_id) or {}
+
+    def get_billing_import_batch(self, *, project_id: str, batch_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_billing_import_batches WHERE project_id = ? AND batch_id = ?",
+                (project_id, batch_id),
+            ).fetchone()
+            if row is None:
+                return None
+            item_rows = conn.execute(
+                "SELECT * FROM asset_review_billing_import_batch_items WHERE project_id = ? AND batch_id = ? ORDER BY item_index",
+                (project_id, batch_id),
+            ).fetchall()
+        result = dict(row)
+        result["items"] = [dict(item) for item in item_rows]
+        return result
+
+    def list_billing_import_batches(self, *, project_id: str, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid billing batch pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_import_batches WHERE project_id = ? ORDER BY created_at DESC, batch_id DESC LIMIT ? OFFSET ?",
+                (project_id, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_import_batches WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+        return {"items": [self.get_billing_import_batch(project_id=project_id, batch_id=str(row["batch_id"])) for row in rows], "total": int(total["total"] if total is not None else 0), "limit": limit, "offset": offset}
+
     def create_billing_import(
         self, *, project_id: str, mapping_id: str, imported_by: int,
         source_filename: str, source_sha256: str, records: list[dict[str, Any]],
@@ -2950,8 +3073,9 @@ class AssetReviewRepo:
                 raise LookupError("enabled billing mapping profile not found")
             existing = conn.execute(
                 "SELECT import_id FROM asset_review_billing_imports WHERE project_id = ? "
-                "AND provider_key = ? AND source_sha256 = ? AND mapping_version = ?",
-                (project_id, provider_key, source_sha256.lower(), mapping_version),
+                "AND provider_key = ? AND source_sha256 = ? AND mapping_version = ? "
+                "AND source_sheet_name = ?",
+                (project_id, provider_key, source_sha256.lower(), mapping_version, source_sheet_name),
             ).fetchone()
             if existing is not None:
                 import_id = str(existing["import_id"])
@@ -2959,11 +3083,11 @@ class AssetReviewRepo:
                 conn.execute(
                     "INSERT INTO asset_review_billing_imports "
                     "(import_id, project_id, mapping_id, provider_key, mapping_version, "
-                    "source_filename, source_sha256, status, record_count, valid_count, "
+                    "source_filename, source_sha256, source_sheet_name, status, record_count, valid_count, "
                     "invalid_count, imported_by, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, 'staged', ?, ?, ?, ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'staged', ?, ?, ?, ?, ?, ?)",
                     (import_id, project_id, mapping_id, provider_key, mapping_version,
-                     source_filename, source_sha256.lower(), len(staged), valid_count,
+                     source_filename, source_sha256.lower(), source_sheet_name, len(staged), valid_count,
                      len(staged) - valid_count, imported_by, now, now),
                 )
                 for item in staged:
