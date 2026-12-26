@@ -834,3 +834,34 @@ def test_billing_analytics_is_project_scoped_currency_safe_and_filterable(
             project_id=project_id, created_after=10, created_before=10
         )
     pool.close()
+
+
+def test_list_unbilled_model_invocations_is_project_scoped_and_filterable(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    first = repo.record_model_invocation(
+        project_id=project_id, report_id=None, actor_user_id=owner_id,
+        model_ref="provider/model-a", operation="generation",
+        provider_request_id="request-a", status="succeeded", latency_ms=12,
+        input_tokens=10, output_tokens=20, pricing_status="estimated",
+        pricing_currency="USD", total_cost="0.005",
+    )
+    repo.record_model_invocation(
+        project_id=project_id, report_id=None, actor_user_id=owner_id,
+        model_ref="provider/model-b", operation="embedding",
+        provider_request_id="request-b", status="succeeded", latency_ms=8,
+        created_at=1800000100,
+    )
+    result = repo.list_unbilled_model_invocations(
+        project_id=project_id, model_ref="provider/model-a",
+        created_after=0, created_before=2000000000, limit=10,
+    )
+    assert result["total"] == 1
+    assert result["items"][0]["model_ref"] == "provider/model-a"
+    assert result["items"][0]["provider_request_id"] == "request-a"
+    assert result["items"][0]["pricing_status"] == "estimated"
+    assert result["scope"] == "project"
+    with pytest.raises(ValueError, match="earlier"):
+        repo.list_unbilled_model_invocations(
+            project_id=project_id, created_after=20, created_before=20,
+        )
+    pool.close()
