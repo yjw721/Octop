@@ -573,6 +573,22 @@ def test_billing_mapping_must_pass_full_file_validation_before_publish(tmp_path:
     )
     assert passed["validation_status"] == "passed"
     assert passed["valid_count"] == 2
+    stale_failure = repo.validate_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id,
+        source_filename="later-invalid.csv", source_sha256=hashlib.sha256(b"later-invalid").hexdigest(),
+        records=invalid_records,
+    )
+    assert stale_failure["validation_status"] == "failed"
+    with pytest.raises(ValueError, match="latest full-file validation"):
+        repo.publish_billing_mapping_profile(
+            project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id
+        )
+    latest_pass = repo.validate_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id,
+        source_filename="latest-valid.csv", source_sha256=hashlib.sha256(b"latest-valid").hexdigest(),
+        records=valid_records,
+    )
+    assert latest_pass["validation_status"] == "passed"
     published = repo.publish_billing_mapping_profile(
         project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id
     )
@@ -586,9 +602,10 @@ def test_billing_mapping_must_pass_full_file_validation_before_publish(tmp_path:
     validations = repo.list_billing_mapping_validations(
         project_id=project_id, mapping_id=mapping_id, limit=10
     )
-    assert validations["total"] == 2
-    assert validations["items"][0]["validation_status"] == "passed"
-    assert validations["items"][1]["validation_status"] == "failed"
+    assert validations["total"] == 4
+    assert [item["validation_status"] for item in validations["items"]] == [
+        "passed", "failed", "passed", "failed"
+    ]
     validation_id = validations["items"][0]["validation_id"]
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
         with pool.transaction() as conn:
