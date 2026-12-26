@@ -138,7 +138,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     return () => { active = false; };
   }, [projectId]);
 
-  const loadReviewTasks = async (page = 1, status = reviewTaskStatus) => {
+  const loadReviewTasks = useCallback(async (page = 1, status = reviewTaskStatus) => {
     setReviewTaskLoading(true);
     try {
       const [taskResult, memberResult] = await Promise.all([
@@ -156,7 +156,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     } finally {
       setReviewTaskLoading(false);
     }
-  };
+  }, [projectId, reviewTaskStatus]);
 
   const generateReviewTasks = async () => {
     setReviewTaskGenerating(true);
@@ -257,7 +257,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   }, [projectId, selectedMapping]);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { void loadReviewTasks(1, undefined); }, [projectId]);
+  useEffect(() => { void loadReviewTasks(1, undefined); }, [loadReviewTasks]);
 
   const saveMapping = async () => {
     try {
