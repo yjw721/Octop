@@ -3614,6 +3614,34 @@ async def download_project_report(
     )
 
 
+@router.get("/projects/{project_id}/unmatched-model-invocations")
+async def list_project_unmatched_model_invocations(
+    project_id: str,
+    model_ref: str | None = None,
+    pricing_status: str | None = None,
+    created_after: int | None = Query(default=None, ge=0),
+    created_before: int | None = Query(default=None, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    try:
+        return repo.list_unbilled_model_invocations(
+            project_id=project_id,
+            model_ref=model_ref,
+            pricing_status=pricing_status,
+            created_after=created_after,
+            created_before=created_before,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/billing-analytics")
 async def summarize_project_billing_analytics(
     project_id: str,
