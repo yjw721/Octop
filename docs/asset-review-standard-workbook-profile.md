@@ -1,0 +1,83 @@
+# 机构前置数据工作簿导入配置
+
+## 目的
+
+工作簿结构识别与具体机构表格布局分离。导入器通过 `WorkbookImportProfile` 读取配置，不应在解析流程中为某家机构或某种评估业务增加专属分支。
+
+机构工作簿 V2.2 的工作表别名是默认初始化配置，不构成系统允许的唯一工作表名称。机构可通过部署配置覆盖角色名称、列别名和资源限制。
+
+## 配置项
+
+| 配置项 | 用途 |
+|---|---|
+| `sheet_roles` | 工作表业务角色及其名称别名 |
+| `required_sheet_roles` | 当前导入场景要求存在的业务角色 |
+| `metadata_sheet_tokens` | 需要排除的说明、总览和样例工作表标识 |
+| `field_code_columns` | 标准字段编码列别名 |
+| `mapping_target_columns` | 映射目标字段编码列别名 |
+| `field_name_columns` | 字段名称列别名 |
+| `chapter_field_code_columns` | 报告章节引用字段列别名 |
+| `role_key_columns` | 各业务角色的记录身份列，按角色分别配置 |
+| `status_column_priority` | 源文件状态列的识别优先级 |
+| `key_column_tokens` | 未配置角色身份列时使用的通用候选标识 |
+| `max_workbook_bytes` | 工作簿原始字节数上限 |
+| `max_sheets` | 工作表数量上限 |
+| `max_rows_per_sheet` | 单工作表数据行上限 |
+| `max_total_items` | 单工作簿总记录上限 |
+
+所有限制值必须为正整数。布尔值、浮点数和数字字符串不视为整数配置。未知业务角色、未知角色身份列配置或错误类型均应在导入前拒绝。
+
+## 记录身份与字段编码
+
+`映射ID` 和标准字段编码具有不同业务含义，不得混用：
+
+- 字典角色以标准字段编码作为字段定义的稳定身份。
+- 字段映射角色优先使用映射ID作为映射记录身份。
+- 映射记录的目标字段编码仍通过 `mapping_target_columns` 引用字典中的标准字段编码。
+- 其他角色可通过 `role_key_columns` 为每种角色指定稳定身份列。
+- 未配置角色身份列时，才使用通用标识列候选和回退列策略。
+
+重复列名会造成源列覆盖和字段映射歧义，因此导入器按不区分大小写的方式拒绝重复列名，而不是静默覆盖。
+
+## 配置示例
+
+以下示例只展示配置结构。部署时应根据机构实际工作簿填写，不应将示例角色或字段编码当作生产数据。
+
+```yaml
+asset_review_workbook:
+  sheet_roles:
+    dictionary:
+      - "Institution Field Catalog"
+      - "Field Dictionary"
+    field_mapping:
+      - "Mapping Register"
+  required_sheet_roles:
+    - dictionary
+  field_code_columns:
+    - "Canonical Code"
+    - "Field Code"
+  mapping_target_columns:
+    - "Target Canonical Code"
+  role_key_columns:
+    dictionary:
+      - "Canonical Code"
+    field_mapping:
+      - "Mapping ID"
+  metadata_sheet_tokens:
+    - "Readme"
+    - "Examples"
+  max_workbook_bytes: 20971520
+  max_sheets: 80
+  max_rows_per_sheet: 20000
+  max_total_items: 50000
+```
+
+显式配置 `sheet_roles` 时，该角色表是权威配置，不会自动继承未声明的默认工作表别名。未提供 `role_key_columns` 时，只会为当前已配置角色保留可适用的默认身份列，不会因为自定义角色集合较小而引入不存在角色的默认配置。
+
+## 导入状态与专业确认
+
+导入结果始终是待审核草稿。源工作簿中的“已确认”等状态仅作为来源信息保留，不会自动变成系统内部的确认状态。字段、映射和规则必须经过授权人员审核后才能进入后续发布流程。
+
+## 版本管理要求
+
+工作簿原始文件摘要、解析配置版本、导入结果和审核状态应在后续配置发布体系中关联保存。修改解析配置不得改写既有导入批次；重新解析应形成新的导入结果，并保留来源文件及配置版本的可追溯关系。
