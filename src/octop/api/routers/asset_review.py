@@ -124,6 +124,18 @@ class BillingImportBatchWrite(BaseModel):
     items: list[BillingImportBatchItemWrite] = Field(min_length=1, max_length=100)
 
 
+class BillingReviewTaskGenerate(BaseModel):
+    import_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class BillingReviewTaskWrite(BaseModel):
+    assigned_to: int | None = Field(default=None, ge=1)
+    status: str | None = Field(
+        default=None, pattern="^(open|assigned|in_progress|completed|cancelled)$"
+    )
+    comment: str = Field(default="", max_length=4000)
+
+
 class BillingLineReviewWrite(BaseModel):
     decision: str = Field(pattern="^(confirm|reject)$")
     rationale: str = Field(min_length=1, max_length=4000)
@@ -2381,6 +2393,109 @@ async def review_project_billing_import_line(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/billing-review-tasks/generate")
+async def generate_project_billing_review_tasks(
+    project_id: str, body: BillingReviewTaskGenerate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        return repo.generate_billing_review_tasks(
+            project_id=project_id, actor_user_id=user.id, import_id=body.import_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-review-tasks")
+async def list_project_billing_review_tasks(
+    project_id: str,
+    status: str | None = None,
+    assigned_to: int | None = Query(default=None, ge=1),
+    import_id: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if import_id is not None and repo.get_billing_import(project_id=project_id, import_id=import_id) is None:
+        raise HTTPException(status_code=404, detail="billing import not found")
+    try:
+        return repo.list_billing_review_tasks(
+            project_id=project_id, status=status, assigned_to=assigned_to,
+            import_id=import_id, limit=limit, offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.patch("/projects/{project_id}/billing-review-tasks/{task_id}")
+async def update_project_billing_review_task(
+    project_id: str, task_id: str, body: BillingReviewTaskWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    update_assignee = "assigned_to" in body.model_fields_set
+    if update_assignee:
+        _require_project_manager(repo, project_id, user)
+        if body.assigned_to is not None:
+            member = repo.get_project_member(project_id, body.assigned_to)
+            if member is None:
+                raise HTTPException(status_code=422, detail="assignee must be an active project member")
+            members = {int(item["user_id"]): item for item in repo.list_project_members(project_id)}
+            if body.assigned_to not in members or members[body.assigned_to].get("disabled"):
+                raise HTTPException(status_code=422, detail="assignee must be an active project member")
+    try:
+        current = next(
+            (item for item in repo.list_billing_review_tasks(
+                project_id=project_id, limit=200, offset=0
+            )["items"] if str(item["task_id"]) == task_id),
+            None,
+        )
+        if current is None:
+            raise HTTPException(status_code=404, detail="billing review task not found")
+        if not user.is_admin and not update_assignee and current.get("assigned_to") != user.id:
+            raise HTTPException(status_code=403, detail="only the assignee or project owner can update this task")
+        return repo.update_billing_review_task(
+            project_id=project_id, task_id=task_id, actor_user_id=user.id,
+            assigned_to=body.assigned_to, update_assignee=update_assignee,
+            status=body.status, comment=body.comment,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-review-tasks/{task_id}/events")
+async def list_project_billing_review_task_events(
+    project_id: str, task_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    task = next(
+        (item for item in repo.list_billing_review_tasks(
+            project_id=project_id, limit=200, offset=0
+        )["items"] if str(item["task_id"]) == task_id),
+        None,
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="billing review task not found")
+    return repo.list_billing_review_task_events(
+        project_id=project_id, task_id=task_id, limit=limit, offset=offset,
+    )
 
 
 @router.get("/projects/{project_id}/billing-imports/{import_id}/reconciliation-events")
