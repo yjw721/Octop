@@ -8,6 +8,7 @@ import type {
   AssetReviewBillingReviewTask,
   AssetReviewBillingReviewTaskEvent,
   AssetReviewBillingReviewTaskDetail,
+  AssetReviewBillingReviewTaskEvidence,
   AssetReviewProjectMember,
   AssetReviewBillingImport,
   AssetReviewBillingImportBatch,
@@ -100,6 +101,10 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [reviewTaskDetailOpen, setReviewTaskDetailOpen] = useState(false);
   const [reviewTaskDetailLoading, setReviewTaskDetailLoading] = useState(false);
   const [reviewTaskDetail, setReviewTaskDetail] = useState<AssetReviewBillingReviewTaskDetail>();
+  const [reviewTaskEvidence, setReviewTaskEvidence] = useState<AssetReviewBillingReviewTaskEvidence[]>([]);
+  const [reviewTaskEvidenceLoading, setReviewTaskEvidenceLoading] = useState(false);
+  const [reviewTaskEvidenceUploading, setReviewTaskEvidenceUploading] = useState(false);
+  const [reviewTaskEvidenceDescription, setReviewTaskEvidenceDescription] = useState("");
   const [reviewTaskHistoryOpen, setReviewTaskHistoryOpen] = useState(false);
   const [reviewTaskHistory, setReviewTaskHistory] = useState<AssetReviewBillingReviewTaskEvent[]>([]);
   const [reviewTaskHistoryLoading, setReviewTaskHistoryLoading] = useState(false);
@@ -217,12 +222,46 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     setReviewTaskDetailLoading(true);
     try {
       const detail = await assetReviewApi.getBillingReviewTaskDetail(projectId, task.task_id);
+      setReviewTaskEvidenceLoading(true);
+      const evidence = await assetReviewApi.listBillingReviewTaskEvidence(projectId, task.task_id);
+      setReviewTaskEvidence(evidence.items);
       setReviewTaskDetail(detail);
       setReviewTaskDetailOpen(true);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "复核任务详情加载失败");
     } finally {
       setReviewTaskDetailLoading(false);
+    }
+  };
+
+  const uploadReviewTaskEvidence = async (file: File, taskId: string) => {
+    setReviewTaskEvidenceUploading(true);
+    try {
+      await assetReviewApi.uploadBillingReviewTaskEvidence(projectId, taskId, file, reviewTaskEvidenceDescription);
+      const result = await assetReviewApi.listBillingReviewTaskEvidence(projectId, taskId);
+      setReviewTaskEvidence(result.items);
+      setReviewTaskEvidenceDescription("");
+      message.success("复核证据已上传并留存 SHA-256 摘要");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "复核证据上传失败");
+    } finally {
+      setReviewTaskEvidenceUploading(false);
+      setReviewTaskEvidenceLoading(false);
+    }
+  };
+
+  const downloadReviewTaskEvidence = async (evidence: AssetReviewBillingReviewTaskEvidence) => {
+    if (!reviewTaskDetail) return;
+    try {
+      const blob = await assetReviewApi.downloadBillingReviewTaskEvidence(projectId, reviewTaskDetail.task_id, evidence.evidence_id);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = evidence.filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "复核证据下载失败");
     }
   };
 
@@ -1363,6 +1402,31 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
               ]}
               locale={{ emptyText: <Empty description="没有可展示的候选调用" /> }}
               scroll={{ x: 800 }}
+            />
+            <Typography.Title level={5}>复核证据附件</Typography.Title>
+            <Space wrap>
+              <Input placeholder="证据说明（可选）" value={reviewTaskEvidenceDescription} onChange={(event) => setReviewTaskEvidenceDescription(event.target.value)} maxLength={2000} style={{ width: 280 }} />
+              <label>
+                <input type="file" disabled={reviewTaskEvidenceUploading} onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  if (file) void uploadReviewTaskEvidence(file, reviewTaskDetail.task_id);
+                  event.currentTarget.value = "";
+                }} />
+              </label>
+              {reviewTaskEvidenceUploading && <Typography.Text type="secondary">正在上传…</Typography.Text>}
+            </Space>
+            <Table<AssetReviewBillingReviewTaskEvidence>
+              rowKey="evidence_id" size="small" pagination={false} loading={reviewTaskEvidenceLoading} dataSource={reviewTaskEvidence}
+              columns={[
+                { title: "文件", dataIndex: "filename", key: "filename", ellipsis: true },
+                { title: "大小", dataIndex: "byte_size", key: "byte_size", render: (value: number) => (value / 1024).toFixed(1) + " KB" },
+                { title: "SHA-256", dataIndex: "sha256", key: "sha256", ellipsis: true },
+                { title: "上传人", dataIndex: "uploaded_by", key: "uploaded_by" },
+                { title: "上传时间", dataIndex: "created_at", key: "created_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+                { title: "说明", dataIndex: "description", key: "description", ellipsis: true },
+                { title: "操作", key: "download", render: (_, item) => <Button size="small" onClick={() => void downloadReviewTaskEvidence(item)}>下载</Button> },
+              ]}
+              locale={{ emptyText: <Empty description="尚无复核证据附件" /> }} scroll={{ x: 900 }}
             />
           </Space>
         )}
