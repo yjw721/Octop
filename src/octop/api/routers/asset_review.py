@@ -2518,6 +2518,28 @@ async def list_project_billing_sla_policy_revisions(
     )
 
 
+@router.get("/projects/{project_id}/billing-review-tasks/sla-summary")
+async def summarize_project_billing_review_sla(
+    project_id: str,
+    assigned_to: int | None = Query(default=None, ge=1),
+    task_type: str | None = Query(default=None, min_length=1, max_length=128),
+    created_after: int | None = Query(default=None, ge=0),
+    created_before: int | None = Query(default=None, ge=0),
+    as_of: int | None = Query(default=None, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    try:
+        return repo.summarize_billing_review_sla(
+            project_id=project_id, assigned_to=assigned_to, task_type=task_type,
+            created_after=created_after, created_before=created_before, as_of=as_of,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/billing-review-tasks/overdue")
 async def list_project_overdue_billing_review_tasks(
     project_id: str,
