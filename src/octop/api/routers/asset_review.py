@@ -108,6 +108,12 @@ class BillingImportWrite(BaseModel):
     records: list[dict[str, Any]] = Field(min_length=1, max_length=10000)
 
 
+class BillingLineReviewWrite(BaseModel):
+    decision: str = Field(pattern="^(confirm|reject)$")
+    rationale: str = Field(min_length=1, max_length=4000)
+    invocation_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 class ModelBudgetAlertEventStatusWrite(BaseModel):
     status: str = Field(pattern="^(open|acknowledged|closed)$")
     comment: str = Field(default="", max_length=4000)
@@ -1832,6 +1838,26 @@ async def reconcile_project_billing_import(
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/billing-imports/{import_id}/lines/{line_id}/review")
+async def review_project_billing_import_line(
+    project_id: str, import_id: str, line_id: str, body: BillingLineReviewWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        return repo.review_billing_import_line(
+            project_id=project_id, import_id=import_id, line_id=line_id,
+            actor_user_id=user.id, decision=body.decision,
+            rationale=body.rationale, invocation_id=body.invocation_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/projects/{project_id}/billing-imports/{import_id}/reconciliation-events")
