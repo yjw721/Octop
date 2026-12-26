@@ -767,3 +767,67 @@ def test_billing_import_batch_retry_and_stale_recovery(tmp_path: Path) -> None:
     assert refreshed["items"][0]["attempt_count"] == 2
     assert "lease timeout" in refreshed["items"][0]["error_message"]
     pool.close()
+
+
+
+def test_billing_analytics_is_project_scoped_currency_safe_and_filterable(
+    tmp_path: Path,
+) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        provider_key="provider.analytics",
+        mapping_version="analytics-v1",
+        field_map={
+            "external_record_key": "id",
+            "model_ref": "model",
+            "operation": "operation",
+            "occurred_at": "timestamp",
+            "currency": "currency",
+            "amount": "amount",
+        },
+        enabled=True,
+    )
+    records = [
+        {"id": "usd-1", "model": "model-a", "operation": "generate",
+         "timestamp": 1800000000, "currency": "USD", "amount": "12.50"},
+        {"id": "eur-1", "model": "model-a", "operation": "generate",
+         "timestamp": 1800000001, "currency": "EUR", "amount": "7.25"},
+        {"id": "usd-2", "model": "model-b", "operation": "embed",
+         "timestamp": 1800000002, "currency": "USD", "amount": "2.00"},
+    ]
+    imported = repo.create_billing_import(
+        project_id=project_id,
+        mapping_id=mapping["mapping_id"],
+        imported_by=owner_id,
+        source_filename="analytics.csv",
+        source_sha256=hashlib.sha256(b"analytics").hexdigest(),
+        records=records,
+    )
+
+    summary = repo.summarize_billing_imports(project_id=project_id)
+    assert summary["total_lines"] == 3
+    assert summary["match_status_counts"]["pending"] == 3
+    assert summary["billing_only_line_count"] == 0
+    assert [item["currency"] for item in summary["by_currency"]] == ["EUR", "USD"]
+    assert summary["by_currency"][0]["billed_amount"] == "7.25"
+    assert summary["by_currency"][1]["billed_amount"] == "14.50"
+    assert summary["comparison_policy"]["currency_isolation"] is True
+    assert summary["comparison_policy"]["missing_cost_is_not_zero"] is True
+
+    filtered = repo.summarize_billing_imports(
+        project_id=project_id,
+        import_id=imported["import_id"],
+        model_ref="model-a",
+        currency="USD",
+        created_after=1799999999,
+        created_before=1800000001,
+    )
+    assert filtered["total_lines"] == 1
+    assert filtered["by_provider_model_currency"][0]["billed_amount"] == "12.50"
+    with pytest.raises(ValueError, match="earlier"):
+        repo.summarize_billing_imports(
+            project_id=project_id, created_after=10, created_before=10
+        )
+    pool.close()
