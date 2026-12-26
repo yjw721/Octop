@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { request } from "../request";
+import { request, requestBlob } from "../request";
 import { assetReviewApi } from "./assetReview";
 
 vi.mock("../request", () => ({
@@ -288,6 +288,19 @@ describe("assetReviewApi billing import contracts", () => {
     );
     expect(result.by_currency[0].billed_amount).toBe("10.00");
     expect(result.comparison_policy.missing_cost_is_not_zero).toBe(true);
+  });
+
+
+  it("downloads raw, normalized, and reconciliation CSV exports", async () => {
+    const blob = new Blob(["csv"]);
+    vi.mocked(requestBlob).mockResolvedValue(blob);
+    const result = await assetReviewApi.exportBillingImport(
+      "project one", "import/one", "normalized",
+    );
+    expect(requestBlob).toHaveBeenCalledWith(
+      "/asset-review/projects/project%20one/billing-imports/import%2Fone/export?export_type=normalized",
+    );
+    expect(result).toBe(blob);
   });
 
 });
