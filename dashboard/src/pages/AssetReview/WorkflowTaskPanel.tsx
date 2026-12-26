@@ -275,6 +275,15 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
                         不受影响节点：
                         {recoveryAnalyses[detail.run_id].unaffected_node_ids.join("、") || "无"}
                       </Typography.Text>
+                      <Typography.Text>
+                        副作用策略阻断节点：
+                        {recoveryAnalyses[detail.run_id].policy_blocked_node_ids.join("、") || "无"}
+                      </Typography.Text>
+                      {recoveryAnalyses[detail.run_id].node_recovery_policies.map((policy) => (
+                        <Typography.Text key={policy.node_id} type="secondary">
+                          {policy.node_id}：{policy.side_effect_class} / {policy.replay_assessment}
+                        </Typography.Text>
+                      ))}
                       <Typography.Text type="warning">
                         必须经过人工审批；系统不会自动重放或重置节点。
                       </Typography.Text>
