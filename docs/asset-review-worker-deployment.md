@@ -1382,3 +1382,11 @@ coordinate external tools that ignore the lock file.
 - The checksum sidecar is parsed strictly: its digest must be 64 hexadecimal characters, its separator must match the generated SHA-256 format, and its embedded filename must exactly match the requested backup basename. The script computes SHA-256 over the exact requested backup path rather than allowing the sidecar to select another file.
 - Restore attempts for the same Compose project/database on the same host are serialized with an atomic lock-directory creation. The lock identifier is a fixed-length digest of the configured project/database pair, avoiding path injection from configuration values. The lock is released on normal shell exit; after an unclean host/process failure, operators must verify no restore remains active before removing a stale lock directory.
 - Added static regression assertions for exact checksum binding and restore serialization. Tests are committed but have not been executed in this session.
+
+## Latest development increment — PostgreSQL restore writer-service preflight
+- The restore script now resolves the Compose service inventory and verifies that every configured application-writer service exists before checking runtime state.
+- The default writer set covers the Web/API service and the Workflow and Notification Workers. Deployments can override the space-separated service list through `OCTOP_RESTORE_WRITER_SERVICES`; an empty list or unknown service fails closed.
+- The script queries running Compose services and refuses to proceed while any configured writer is active. PostgreSQL remains running as the restore target. A failed Compose status query also aborts under strict shell error handling.
+- Added static regression assertions for service inventory validation, runtime-state inspection and preflight ordering. Tests are committed but have not been executed in this session.
+- This is a point-in-time guard, not a distributed maintenance lock. Operators must keep writers stopped until post-restore verification is complete.
+- PR #1 remains Draft, Open and unmerged.
