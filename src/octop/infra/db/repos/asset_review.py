@@ -2524,15 +2524,24 @@ class AssetReviewRepo:
         from decimal import Decimal
         with self._db.connect() as conn:
             rows = conn.execute(
-                "SELECT model_ref, pricing_version, pricing_currency, pricing_status, total_cost, "
-                "workflow_run_id, operation FROM asset_review_model_invocations WHERE "
-                + " AND ".join(where)
-                + " ORDER BY pricing_currency, model_ref, pricing_version, workflow_run_id, operation",
+                "SELECT i.model_ref, i.pricing_version, i.pricing_currency, i.pricing_status, "
+                "i.total_cost, i.workflow_run_id, i.node_execution_id, i.operation, "
+                "n.node_id, n.agent_type FROM asset_review_model_invocations i "
+                "LEFT JOIN asset_review_workflow_nodes n "
+                "ON n.node_execution_id = i.node_execution_id "
+                "AND n.run_id = i.workflow_run_id WHERE "
+                + " AND ".join(where).replace("project_id = ?", "i.project_id = ?")
+                    .replace("report_id = ?", "i.report_id = ?")
+                    .replace("created_at >= ?", "i.created_at >= ?")
+                    .replace("created_at < ?", "i.created_at < ?")
+                + " ORDER BY i.pricing_currency, i.model_ref, i.pricing_version, "
+                "i.workflow_run_id, n.node_id, i.operation",
                 tuple(params),
             ).fetchall()
         currencies: dict[str, dict[str, Any]] = {}
         model_groups: dict[tuple[str, str, str], dict[str, Any]] = {}
         workflow_groups: dict[tuple[str, str | None, str], dict[str, Any]] = {}
+        agent_node_groups: dict[tuple[str, str | None, str | None, str | None, str | None, str, str, str], dict[str, Any]] = {}
         operation_groups: dict[tuple[str, str], dict[str, Any]] = {}
         statuses = {"estimated": 0, "usage_incomplete": 0, "pricing_unavailable": 0, "not_estimated": 0}
         for row in rows:
@@ -2573,6 +2582,30 @@ class AssetReviewRepo:
             operation_group["invocation_count"] += 1
             operation_group["total_cost"] += amount
 
+            node_execution_id = (
+                str(item["node_execution_id"]) if item["node_execution_id"] else None
+            )
+            node_id = str(item["node_id"]) if item["node_id"] else None
+            agent_type = str(item["agent_type"]) if item["agent_type"] else None
+            agent_node_key = (
+                currency, workflow_run_id, node_execution_id, node_id, agent_type,
+                str(item["model_ref"]), str(item["pricing_version"]), operation,
+            )
+            agent_node_group = agent_node_groups.setdefault(agent_node_key, {
+                "currency": currency,
+                "workflow_run_id": workflow_run_id,
+                "node_execution_id": node_execution_id,
+                "node_id": node_id,
+                "agent_type": agent_type,
+                "model_ref": str(item["model_ref"]),
+                "pricing_version": str(item["pricing_version"]),
+                "operation": operation,
+                "invocation_count": 0,
+                "total_cost": Decimal(0),
+            })
+            agent_node_group["invocation_count"] += 1
+            agent_node_group["total_cost"] += amount
+
         def serialize(items: dict[Any, dict[str, Any]]) -> list[dict[str, Any]]:
             return [
                 {**item, "total_cost": format(item["total_cost"].quantize(Decimal("0.00000001")), "f")}
@@ -2583,6 +2616,7 @@ class AssetReviewRepo:
             "estimated_by_currency": serialize(currencies),
             "estimated_by_model_and_pricing_version": serialize(model_groups),
             "estimated_by_workflow_run_and_operation": serialize(workflow_groups),
+            "estimated_by_agent_node": serialize(agent_node_groups),
             "estimated_by_operation": serialize(operation_groups),
             "pricing_status_counts": statuses,
             "filters": {"report_id": report_id, "created_after": created_after, "created_before": created_before},
