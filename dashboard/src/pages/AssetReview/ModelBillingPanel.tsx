@@ -1,0 +1,242 @@
+import { useCallback, useEffect, useState } from "react";
+import { Alert, Button, Card, Empty, Input, Modal, Select, Space, Table, Tag, Typography, message } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { RefreshCw } from "lucide-react";
+import { assetReviewApi } from "../../api/modules/assetReview";
+import type {
+  AssetReviewBillingImport,
+  AssetReviewBillingImportLine,
+  AssetReviewBillingMapping,
+} from "../../api/modules/assetReview";
+
+const { TextArea } = Input;
+
+export default function ModelBillingPanel({ projectId }: { projectId: string }) {
+  const [mappings, setMappings] = useState<AssetReviewBillingMapping[]>([]);
+  const [imports, setImports] = useState<AssetReviewBillingImport[]>([]);
+  const [mappingLoading, setMappingLoading] = useState(false);
+  const [importLoading, setImportLoading] = useState(false);
+  const [providerKey, setProviderKey] = useState("");
+  const [mappingVersion, setMappingVersion] = useState("");
+  const [fieldMapText, setFieldMapText] = useState("");
+  const [selectedMapping, setSelectedMapping] = useState<string>();
+  const [sourceFilename, setSourceFilename] = useState("");
+  const [recordsText, setRecordsText] = useState("");
+  const [linesOpen, setLinesOpen] = useState(false);
+  const [selectedImport, setSelectedImport] = useState<string>();
+  const [lines, setLines] = useState<AssetReviewBillingImportLine[]>([]);
+  const [lineTotal, setLineTotal] = useState(0);
+  const [linesLoading, setLinesLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setMappingLoading(true);
+    try {
+      const [mappingResult, importResult] = await Promise.all([
+        assetReviewApi.listBillingMappingProfiles(projectId),
+        assetReviewApi.listBillingImports(projectId, 50, 0),
+      ]);
+      setMappings(mappingResult.items);
+      setImports(importResult.items);
+      setSelectedMapping((current) =>
+        current && mappingResult.items.some((item) => item.mapping_id === current)
+          ? current
+          : mappingResult.items[0]?.mapping_id,
+      );
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "账单导入配置加载失败");
+    } finally {
+      setMappingLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const saveMapping = async () => {
+    try {
+      const fieldMap = JSON.parse(fieldMapText) as Record<string, string>;
+      const result = await assetReviewApi.saveBillingMappingProfile(projectId, {
+        provider_key: providerKey.trim(),
+        mapping_version: mappingVersion.trim(),
+        field_map: fieldMap,
+        enabled: true,
+      });
+      message.success("账单字段映射版本已保存");
+      setSelectedMapping(result.mapping.mapping_id);
+      await load();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "字段映射 JSON 或配置无效");
+    }
+  };
+
+  const stageImport = async () => {
+    if (!selectedMapping) {
+      message.warning("请先选择账单字段映射");
+      return;
+    }
+    setImportLoading(true);
+    try {
+      const records = JSON.parse(recordsText) as Array<Record<string, unknown>>;
+      if (!Array.isArray(records) || records.length === 0) {
+        throw new Error("账单记录必须是非空 JSON 数组");
+      }
+      const serialized = JSON.stringify(records);
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(serialized));
+      const sourceSha256 = Array.from(new Uint8Array(digest))
+        .map((value) => value.toString(16).padStart(2, "0"))
+        .join("");
+      const result = await assetReviewApi.createBillingImport(projectId, {
+        mapping_id: selectedMapping,
+        source_filename: sourceFilename.trim() || "billing-records.json",
+        source_sha256: sourceSha256,
+        records,
+      });
+      message.success(`账单已暂存：有效 ${result.import.valid_count} 条，无效 ${result.import.invalid_count} 条`);
+      setSelectedImport(result.import.import_id);
+      setLinesOpen(true);
+      await Promise.all([load(), loadLines(result.import.import_id)]);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "账单暂存失败");
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
+  const loadLines = async (importId: string) => {
+    setLinesLoading(true);
+    try {
+      const result = await assetReviewApi.listBillingImportLines(projectId, importId, {
+        limit: 50,
+        offset: 0,
+      });
+      setLines(result.items);
+      setLineTotal(result.total);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "账单明细加载失败");
+    } finally {
+      setLinesLoading(false);
+    }
+  };
+
+  const lineColumns: ColumnsType<AssetReviewBillingImportLine> = [
+    { title: "账单记录键", dataIndex: "external_record_key", key: "external_record_key", ellipsis: true },
+    { title: "模型", dataIndex: "model_ref", key: "model_ref", ellipsis: true },
+    { title: "操作", dataIndex: "operation", key: "operation" },
+    { title: "发生时间", dataIndex: "occurred_at", key: "occurred_at", render: (value?: number) => value ? new Date(value * 1000).toLocaleString() : "—" },
+    { title: "金额", key: "amount", render: (_, row) => row.amount != null ? `${row.currency ?? ""} ${row.amount}` : "—" },
+    {
+      title: "校验",
+      key: "validation",
+      render: (_, row) => row.validation_errors.length
+        ? <Tag color="error">{row.validation_errors.length} 项错误</Tag>
+        : <Tag color="success">通过</Tag>,
+    },
+    { title: "匹配状态", dataIndex: "match_status", key: "match_status", render: (value: string) => <Tag>{value}</Tag> },
+  ];
+
+  const importColumns: ColumnsType<AssetReviewBillingImport> = [
+    { title: "供应商标识", dataIndex: "provider_key", key: "provider_key" },
+    { title: "映射版本", dataIndex: "mapping_version", key: "mapping_version" },
+    { title: "来源文件", dataIndex: "source_filename", key: "source_filename", ellipsis: true },
+    { title: "记录数", dataIndex: "record_count", key: "record_count", align: "right" },
+    { title: "有效 / 无效", key: "validity", align: "right", render: (_, row) => `${row.valid_count} / ${row.invalid_count}` },
+    { title: "状态", dataIndex: "status", key: "status", render: (value: string) => <Tag>{value}</Tag> },
+    {
+      title: "操作",
+      key: "action",
+      render: (_, row) => <Button size="small" onClick={() => {
+        setSelectedImport(row.import_id);
+        setLinesOpen(true);
+        void loadLines(row.import_id);
+      }}>查看明细</Button>,
+    },
+  ];
+
+  return (
+    <>
+      <Card
+        title="供应商账单导入与字段映射"
+        style={{ marginBottom: 16 }}
+        extra={<Button icon={<RefreshCw size={14} />} onClick={() => void load()} loading={mappingLoading}>刷新</Button>}
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="当前阶段仅完成通用字段映射、账单暂存和格式校验。尚未执行模型调用自动匹配、差异判定或财务确认；原始账单记录按项目权限保存。"
+        />
+        <Typography.Text strong>配置供应商字段映射</Typography.Text>
+        <Space wrap style={{ display: "flex", margin: "8px 0 12px" }}>
+          <Input placeholder="供应商标识（自定义）" value={providerKey} onChange={(event) => setProviderKey(event.target.value)} style={{ width: 220 }} />
+          <Input placeholder="映射版本" value={mappingVersion} onChange={(event) => setMappingVersion(event.target.value)} style={{ width: 160 }} />
+          <Button onClick={() => void saveMapping()} disabled={!providerKey.trim() || !mappingVersion.trim() || !fieldMapText.trim()}>保存映射版本</Button>
+        </Space>
+        <TextArea
+          value={fieldMapText}
+          onChange={(event) => setFieldMapText(event.target.value)}
+          rows={4}
+          placeholder={'JSON 字段映射示例：{"external_record_key":"record.id","model_ref":"model","operation":"usage.operation","occurred_at":"timestamp","currency":"billing.currency","amount":"billing.amount"}'}
+        />
+        <Typography.Text strong style={{ display: "block", marginTop: 16 }}>暂存账单记录</Typography.Text>
+        <Space wrap style={{ display: "flex", margin: "8px 0 12px" }}>
+          <Select
+            placeholder="选择字段映射版本"
+            style={{ minWidth: 280 }}
+            value={selectedMapping}
+            onChange={setSelectedMapping}
+            options={mappings.map((item) => ({
+              value: item.mapping_id,
+              label: `${item.provider_key} · ${item.mapping_version}`,
+            }))}
+          />
+          <Input placeholder="来源文件名" value={sourceFilename} onChange={(event) => setSourceFilename(event.target.value)} style={{ width: 240 }} />
+          <Button type="primary" onClick={() => void stageImport()} loading={importLoading} disabled={!recordsText.trim() || !selectedMapping}>暂存账单 JSON</Button>
+        </Space>
+        <TextArea
+          value={recordsText}
+          onChange={(event) => setRecordsText(event.target.value)}
+          rows={5}
+          placeholder={'粘贴供应商账单 JSON 数组，例如：[{"record":{"id":"row-1"},"model":"model-ref","usage":{"operation":"generation"},"timestamp":1800000000,"billing":{"currency":"USD","amount":"0.12"}}]'}
+        />
+        <Card size="small" title="导入批次" style={{ marginTop: 16 }}>
+          <Table
+            rowKey="import_id"
+            size="small"
+            columns={importColumns}
+            dataSource={imports}
+            loading={mappingLoading}
+            pagination={false}
+            scroll={{ x: 850 }}
+            locale={{ emptyText: <Empty description="暂无账单导入批次" /> }}
+          />
+        </Card>
+      </Card>
+      <Modal
+        title={`账单导入明细（${lineTotal}）`}
+        open={linesOpen}
+        onCancel={() => setLinesOpen(false)}
+        footer={<Button onClick={() => setLinesOpen(false)}>关闭</Button>}
+        width={1000}
+      >
+        <Table
+          rowKey="line_id"
+          size="small"
+          columns={lineColumns}
+          dataSource={lines}
+          loading={linesLoading}
+          pagination={false}
+          scroll={{ x: 900 }}
+          expandable={{
+            expandedRowRender: (row) => (
+              <Space direction="vertical" style={{ width: "100%" }}>
+                {row.validation_errors.map((error) => <Typography.Text type="danger" key={error}>{error}</Typography.Text>)}
+                <Typography.Text type="secondary">原始记录</Typography.Text>
+                <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(row.raw_record, null, 2)}</pre>
+              </Space>
+            ),
+          }}
+          locale={{ emptyText: <Empty description="当前批次没有账单明细" /> }}
+        />
+      </Modal>
+    </>
+  );
+}
