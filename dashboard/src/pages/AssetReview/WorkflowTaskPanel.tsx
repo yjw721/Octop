@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button, Card, Select, Space, Table, Tag, Typography, message } from "antd";
+import { Button, Card, Input, Select, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 
 import {
   assetReviewApi,
   type AssetReviewWorkflowRecoveryAnalysis,
+  type AssetReviewWorkflowRecoveryApproval,
   type AssetReviewWorkflowRun,
   type AssetReviewWorkflowRunSummary,
 } from "../../api/modules/assetReview";
@@ -37,6 +38,13 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
   const [details, setDetails] = useState<Record<string, AssetReviewWorkflowRun>>({});
   const [recoveryAnalyses, setRecoveryAnalyses] = useState<
     Record<string, AssetReviewWorkflowRecoveryAnalysis>
+  >({});
+  const [recoveryApprovals, setRecoveryApprovals] = useState<
+    Record<string, AssetReviewWorkflowRecoveryApproval[]>
+  >({});
+  const [recoveryRationales, setRecoveryRationales] = useState<Record<string, string>>({});
+  const [recoveryDecisionComments, setRecoveryDecisionComments] = useState<
+    Record<string, string>
   >({});
   const [expanded, setExpanded] = useState<string[]>([]);
   const [status, setStatus] = useState<string>();
@@ -91,12 +99,58 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
     }
   };
 
+  const loadRecoveryApprovals = async (runId: string) => {
+    const result = await assetReviewApi.listWorkflowRecoveryApprovals(runId);
+    setRecoveryApprovals((current) => ({ ...current, [runId]: result.items }));
+  };
+
   const analyzeRecovery = async (runId: string) => {
     try {
       const result = await assetReviewApi.analyzeWorkflowRunRecovery(runId);
       setRecoveryAnalyses((current) => ({ ...current, [runId]: result.analysis }));
+      await loadRecoveryApprovals(runId);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "恢复影响分析失败");
+    }
+  };
+
+  const requestRecoveryApproval = async (runId: string) => {
+    try {
+      const rationale = (recoveryRationales[runId] ?? "").trim();
+      const result = await assetReviewApi.requestWorkflowRecoveryApproval(runId, rationale);
+      setRecoveryApprovals((current) => ({
+        ...current,
+        [runId]: [result.approval, ...(current[runId] ?? [])],
+      }));
+      setRecoveryRationales((current) => ({ ...current, [runId]: "" }));
+      message.success("人工复核申请已提交；工作流不会自动重放");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "提交人工复核申请失败");
+    }
+  };
+
+  const decideRecoveryApproval = async (
+    runId: string,
+    approvalId: string,
+    decision: "approved" | "rejected",
+  ) => {
+    try {
+      const comment = (recoveryDecisionComments[approvalId] ?? "").trim();
+      const result = await assetReviewApi.decideWorkflowRecoveryApproval(
+        approvalId,
+        decision,
+        comment,
+      );
+      setRecoveryApprovals((current) => ({
+        ...current,
+        [runId]: (current[runId] ?? []).map((item) =>
+          item.approval_id === approvalId ? result.approval : item,
+        ),
+      }));
+      setRecoveryDecisionComments((current) => ({ ...current, [approvalId]: "" }));
+      message.success(decision === "approved" ? "已记录人工审批结论" : "已记录驳回结论");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "审批操作失败");
     }
   };
 
@@ -218,6 +272,110 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
                         必须经过人工审批；系统不会自动重放或重置节点。
                       </Typography.Text>
                     </Space>
+                    <Typography.Text strong>人工复核与审批记录</Typography.Text>
+                    <Input.TextArea
+                      rows={2}
+                      maxLength={4000}
+                      value={recoveryRationales[detail.run_id] ?? ""}
+                      onChange={(event) =>
+                        setRecoveryRationales((current) => ({
+                          ...current,
+                          [detail.run_id]: event.target.value,
+                        }))
+                      }
+                      placeholder="说明需要人工核查的恢复原因与业务影响"
+                    />
+                    <Button
+                      size="small"
+                      disabled={
+                        !(recoveryRationales[detail.run_id] ?? "").trim()
+                        || (recoveryApprovals[detail.run_id] ?? []).some(
+                          (item) => item.status === "pending",
+                        )
+                      }
+                      onClick={() => void requestRecoveryApproval(detail.run_id)}
+                    >
+                      提交人工复核申请
+                    </Button>
+                    {(recoveryApprovals[detail.run_id] ?? []).map((approval) => (
+                      <Card key={approval.approval_id} size="small">
+                        <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                          <Space wrap>
+                            <Tag color={
+                              approval.status === "approved"
+                                ? "success"
+                                : approval.status === "rejected"
+                                  ? "error"
+                                  : "processing"
+                            }>
+                              {approval.status === "approved"
+                                ? "已审批"
+                                : approval.status === "rejected"
+                                  ? "已驳回"
+                                  : "待审批"}
+                            </Tag>
+                            <Typography.Text type="secondary">
+                              申请人 ID：{approval.requested_by}
+                            </Typography.Text>
+                          </Space>
+                          <Typography.Text>{approval.rationale}</Typography.Text>
+                          {approval.decision_comment && (
+                            <Typography.Text type="secondary">
+                              审批意见：{approval.decision_comment}
+                            </Typography.Text>
+                          )}
+                          {approval.status === "pending" && (
+                            <>
+                              <Input
+                                value={recoveryDecisionComments[approval.approval_id] ?? ""}
+                                maxLength={4000}
+                                onChange={(event) =>
+                                  setRecoveryDecisionComments((current) => ({
+                                    ...current,
+                                    [approval.approval_id]: event.target.value,
+                                  }))
+                                }
+                                placeholder="填写审批意见；驳回时必填"
+                              />
+                              <Space>
+                                <Button
+                                  size="small"
+                                  type="primary"
+                                  onClick={() =>
+                                    void decideRecoveryApproval(
+                                      detail.run_id,
+                                      approval.approval_id,
+                                      "approved",
+                                    )
+                                  }
+                                >
+                                  同意并记录
+                                </Button>
+                                <Button
+                                  size="small"
+                                  danger
+                                  disabled={
+                                    !(recoveryDecisionComments[approval.approval_id] ?? "").trim()
+                                  }
+                                  onClick={() =>
+                                    void decideRecoveryApproval(
+                                      detail.run_id,
+                                      approval.approval_id,
+                                      "rejected",
+                                    )
+                                  }
+                                >
+                                  驳回
+                                </Button>
+                              </Space>
+                            </>
+                          )}
+                        </Space>
+                      </Card>
+                    ))}
+                    <Typography.Text type="warning">
+                      审批只记录人工复核结论，不构成节点重放授权，也不会触发任务执行。
+                    </Typography.Text>
                   </Card>
                 )}
                 <Table
