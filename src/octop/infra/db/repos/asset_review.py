@@ -2537,9 +2537,18 @@ class AssetReviewRepo:
                 errors.append("external_record_key is required")
             model_ref = str(normalized.get("model_ref") or "").strip()
             operation = str(normalized.get("operation") or "").strip()
+            provider_request_id = str(normalized.get("provider_request_id") or "").strip() or None
             currency = str(normalized.get("currency") or "").strip().upper()
+            if len(model_ref) > 256:
+                errors.append("model_ref must be at most 256 characters")
+            if len(operation) > 128:
+                errors.append("operation must be at most 128 characters")
+            if provider_request_id is not None and len(provider_request_id) > 256:
+                errors.append("provider_request_id must be at most 256 characters")
             occurred_at: int | None = None
             try:
+                if isinstance(normalized.get("occurred_at"), bool):
+                    raise ValueError
                 occurred_at = int(normalized.get("occurred_at"))
                 if occurred_at < 0:
                     raise ValueError
@@ -2566,6 +2575,8 @@ class AssetReviewRepo:
                     token_values[token_name] = None
                     continue
                 try:
+                    if isinstance(raw_token, bool):
+                        raise ValueError
                     token = int(raw_token)
                     if token < 0:
                         raise ValueError
@@ -2583,7 +2594,7 @@ class AssetReviewRepo:
             staged.append({
                 "line_id": new_ulid(), "record_index": index,
                 "external_record_key": external_key,
-                "provider_request_id": str(normalized.get("provider_request_id") or "") or None,
+                "provider_request_id": provider_request_id,
                 "model_ref": model_ref or None, "operation": operation or None,
                 "occurred_at": occurred_at, "currency": currency or None,
                 "amount": amount, "input_tokens": token_values["input_tokens"],
