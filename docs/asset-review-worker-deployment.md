@@ -1562,11 +1562,11 @@ for a coordinated recovery. The coordinated operator:
 Example:
 
 ```bash
-OCTOP_COMPOSE_ENV_FILE=/opt/asset-review/.env \\
-OCTOP_RESTORE_ALLOW_DESTRUCTIVE=YES \\
-OCTOP_RESTORE_CONFIRM_DB=octop \\
-OCTOP_RESTORE_CONFIRM_BATCH_ID=asset-review-20261226T120000Z-ab12cd34ef56 \\
-  bash deploy/docker/restore_asset_review_bundle.sh \\
+OCTOP_COMPOSE_ENV_FILE=/opt/asset-review/.env \
+OCTOP_RESTORE_ALLOW_DESTRUCTIVE=YES \
+OCTOP_RESTORE_CONFIRM_DB=octop \
+OCTOP_RESTORE_CONFIRM_BATCH_ID=asset-review-20261226T120000Z-ab12cd34ef56 \
+  bash deploy/docker/restore_asset_review_bundle.sh \
   /opt/asset-review/backups/asset-review-20261226T120000Z-ab12cd34ef56
 ```
 
