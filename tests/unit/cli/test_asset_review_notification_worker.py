@@ -48,7 +48,12 @@ def test_standalone_command_starts_runtime_and_restores_environment(monkeypatch)
     assert result.exit_code == 0, result.output or result.exception
     server = FakeServer.instances[0]
     assert server.started and server.stopped
-    assert server.start_kwargs == {"serve_background": True}
+    assert server.start_kwargs == {
+        "serve_background": True,
+        "enable_asset_review_workflow_worker": False,
+        "enable_asset_review_notification_worker": True,
+        "asset_review_notification_worker_id": "cli-worker",
+    }
     assert "is running" in result.output
     assert os.environ["OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED"] == "0"
     assert os.environ["OCTOP_ASSET_REVIEW_WORKER_ENABLED"] == "1"
