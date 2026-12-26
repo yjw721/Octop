@@ -235,3 +235,19 @@ Migration 063 为账单复核任务增加可配置时限基础：
 - 延期申请记录原截止时间、申请截止时间、申请理由、申请人及审批状态；同一任务同一时间只允许一条待审批延期申请。
 - 延期事件保留申请、批准或驳回的操作人、前后截止时间、意见和时间戳；事件记录禁止更新和删除。
 - 此迁移只建立数据模型，不会自动为既有任务分配 SLA、不自动计算或改变账单复核结论，也不发送外部通知。后续 API/运营面板将负责策略维护、申请审批及逾期派生查询。
+
+
+### SLA 策略与延期审批 API（Migration 064）
+
+当前已实现的后端接口：
+- `GET /api/asset-review/projects/{project_id}/billing-sla-policies`：项目成员读取 SLA 策略。
+- `POST /api/asset-review/projects/{project_id}/billing-sla-policies`：项目负责人/管理员创建、更新或停用策略；按项目内 task_type 唯一定位。
+- `GET /api/asset-review/projects/{project_id}/billing-sla-policies/{policy_id}/revisions`：读取不可变策略修订历史。
+- 生成复核任务时可显式传入 task_type；仅在存在启用策略时计算 due_at = 创建时间 + duration_seconds。未指定 task_type 的既有调用保持无 SLA 行为。
+- `GET /api/asset-review/projects/{project_id}/billing-review-tasks/overdue`：按 as_of 时点派生查询逾期任务，不持久化或自动改变任务状态。
+- `POST /api/asset-review/projects/{project_id}/billing-review-tasks/{task_id}/extension-requests`：任务负责人或项目负责人申请延期。
+- `GET /api/asset-review/projects/{project_id}/billing-task-extension-requests`：项目成员查询延期申请。
+- `POST /api/asset-review/projects/{project_id}/billing-task-extension-requests/{request_id}/decision`：项目负责人/管理员批准或驳回。
+- `GET /api/asset-review/projects/{project_id}/billing-review-tasks/{task_id}/extension-events`：读取延期事件审计记录。
+
+延期批准时会校验任务截止时间未被并发修改；只有批准才更新任务 due_at。延期申请、审批事件和 SLA 策略修订保留审计记录。停用策略不追溯修改已生成任务的截止时间。逾期仅为派生运营状态，不自动完成、取消或阻断复核任务。
