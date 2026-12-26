@@ -6938,6 +6938,9 @@ class AssetReviewRepo:
             "failed", "dead", "cancelled",
         ):
             result[key] = int(result.get(key) or 0)
+        for metric in ("average_delivery_seconds", "average_attempts_for_delivery"):
+            if result.get(metric) is not None:
+                result[metric] = float(result[metric])
         terminal = result["sent"] + result["dead"]
         result["delivery_success_rate"] = (
             result["sent"] / terminal if terminal else None
