@@ -142,7 +142,12 @@ def database_migrate(apply_changes: bool, json_output: bool) -> None:
             )
             click.echo(f"Execution log: {log_dir / 'database-migrations.jsonl'}")
     except Exception as exc:
-        raise click.ClickException(str(exc)) from exc
+        # Driver exceptions may embed DSNs, usernames, passwords, or SQL parameters.
+        # Keep terminal output safe; the JSONL event records only the exception type.
+        raise click.ClickException(
+            f"Database migration command failed ({type(exc).__name__}); "
+            "inspect the protected migration log and database server logs."
+        ) from exc
     finally:
         if db is not None:
             db.close()
