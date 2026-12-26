@@ -2924,6 +2924,7 @@ def _apply_idempotent_asset_review_sqlite_migration(db: DatabasePool, sql: str) 
     """
     statements = [statement.strip() for statement in sql.split(";") if statement.strip()]
     for statement in statements:
+        statement = re.sub(r"^(?:\\s*--[^\\n]*\\n)+\\s*", "", statement)
         alter = re.match(
             r"^ALTER\s+TABLE\s+([A-Za-z_][A-Za-z0-9_]*)\s+ADD\s+COLUMN\s+"
             r"([A-Za-z_][A-Za-z0-9_]*)\b",
