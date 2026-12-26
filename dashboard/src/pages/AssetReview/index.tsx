@@ -34,6 +34,7 @@ import ReportTemplatesPanel from "./ReportTemplatesPanel";
 import ReportsPanel from "./ReportsPanel";
 import ProjectMembersPanel from "./ProjectMembersPanel";
 import WorkflowRunsPanel from "./WorkflowRunsPanel";
+import ModelUsagePanel from "./ModelUsagePanel";
 
 type ProjectForm = {
   name: string;
@@ -609,6 +610,7 @@ export default function AssetReviewPage() {
             projectId={selected.project_id}
             canCancel={selected.member_role === "project_owner" || selected.member_role === "admin"}
           />
+          <ModelUsagePanel projectId={selected.project_id} />
           <ReportTemplatesPanel
             projectId={selected.project_id}
             businessType={selected.project_type}
