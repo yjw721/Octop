@@ -1127,3 +1127,91 @@ def test_billing_review_sla_schema_is_configurable_and_extension_events_are_immu
                 (project_id, owner_id),
             )
     pool.close()
+
+
+def test_billing_review_sla_policy_deadline_extension_and_overdue_queue(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="sla-test-feed",
+        model_provider_name="provider", mapping_version="v1",
+        field_map={"external_record_key": "id", "provider_request_id": "request_id",
+                   "model_ref": "model", "operation": "operation",
+                   "currency": "currency", "amount": "amount"},
+    )
+    for latency in (1, 2):
+        repo.record_model_invocation(
+            project_id=project_id, report_id=None, actor_user_id=owner_id,
+            model_ref="provider/model-a", operation="generation",
+            provider_request_id="sla-ambiguous-request", status="succeeded", latency_ms=latency,
+        )
+    records = [{"id": "sla-task-row", "request_id": "sla-ambiguous-request",
+                "model": "provider/model-a", "operation": "generation",
+                "currency": "USD", "amount": "0.1"}]
+    digest = hashlib.sha256(__import__("json").dumps(
+        records, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="sla-tasks.json", source_sha256=digest, records=records,
+    )
+    repo.reconcile_billing_import(
+        project_id=project_id, import_id=staged["import_id"], actor_user_id=owner_id,
+    )
+    policy = repo.save_billing_sla_policy(
+        project_id=project_id, actor_user_id=owner_id,
+        task_type="custom-review", duration_seconds=60,
+    )
+    generated = repo.generate_billing_review_tasks(
+        project_id=project_id, actor_user_id=owner_id,
+        import_id=staged["import_id"], task_type="custom-review",
+    )
+    assert generated == {"created": 1, "total": 1, "sla_assigned": 1}
+    task = repo.list_billing_review_tasks(
+        project_id=project_id, import_id=staged["import_id"],
+    )["items"][0]
+    assert task["task_type"] == "custom-review"
+    assert task["sla_policy_id"] == policy["policy_id"]
+    assert task["due_at"] is not None
+    overdue = repo.list_overdue_billing_review_tasks(
+        project_id=project_id, as_of=int(task["due_at"]) + 1,
+    )
+    assert overdue["total"] == 1
+    assert overdue["items"][0]["sla_state"] == "overdue"
+    extension = repo.create_billing_task_extension_request(
+        project_id=project_id, task_id=task["task_id"], requested_by=owner_id,
+        requested_due_at=int(task["due_at"]) + 3600, rationale="补充核验所需资料",
+    )
+    assert extension["status"] == "pending"
+    with pytest.raises(Exception, match="UNIQUE constraint failed"):
+        repo.create_billing_task_extension_request(
+            project_id=project_id, task_id=task["task_id"], requested_by=owner_id,
+            requested_due_at=int(task["due_at"]) + 7200, rationale="重复申请",
+        )
+    decided = repo.decide_billing_task_extension_request(
+        project_id=project_id, request_id=extension["request_id"],
+        decided_by=owner_id, decision="approved", comment="同意延期",
+    )
+    assert decided["status"] == "approved"
+    updated_task = repo.get_billing_review_task(
+        project_id=project_id, task_id=task["task_id"],
+    )
+    assert updated_task["due_at"] == int(task["due_at"]) + 3600
+    assert repo.list_billing_task_extension_events(
+        project_id=project_id, task_id=task["task_id"],
+    )["total"] == 2
+    revised = repo.save_billing_sla_policy(
+        project_id=project_id, actor_user_id=owner_id,
+        task_type="custom-review", duration_seconds=120, enabled=False,
+    )
+    assert revised["policy_id"] == policy["policy_id"]
+    revisions = repo.list_billing_sla_policy_revisions(
+        project_id=project_id, policy_id=policy["policy_id"],
+    )
+    assert revisions["total"] == 2
+    with pool.connect() as conn:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            conn.execute(
+                "UPDATE asset_review_billing_sla_policy_revisions SET duration_seconds = 1 "
+                "WHERE policy_id = ?", (policy["policy_id"],),
+            )
+    pool.close()
