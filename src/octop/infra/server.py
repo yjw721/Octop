@@ -630,6 +630,7 @@ class OctopServer:
         enable_asset_review_workflow_worker: bool | None = None,
         enable_asset_review_notification_worker: bool | None = None,
         asset_review_notification_worker_id: str | None = None,
+        asset_review_workflow_worker_id: str | None = None,
     ) -> None:
         if self._started:
             return
@@ -984,7 +985,9 @@ class OctopServer:
 
             asset_review_agents = AgentRegistry()
             register_chapter_generation_agent(asset_review_agents, self)
-            await self.start_asset_review_worker(asset_review_agents)
+            await self.start_asset_review_worker(
+                asset_review_agents, worker_id=asset_review_workflow_worker_id,
+            )
 
         notification_worker_enabled = (
             enable_asset_review_notification_worker
