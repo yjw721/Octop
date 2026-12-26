@@ -1375,6 +1375,8 @@ class AssetReviewRepo:
             report = conn.execute(query, (report_id,)).fetchone()
             if report is None:
                 return None
+            if submitted_by != int(report["owner_user_id"]):
+                raise ValueError("only the project owner can submit a report for independent review")
             if reviewer_user_id in {
                 int(report["created_by"]),
                 int(report["owner_user_id"]),
@@ -1584,20 +1586,30 @@ class AssetReviewRepo:
         issue_id = new_ulid()
         ts = now_ts()
         with self._db.transaction() as conn:
-            report_query = "SELECT workflow_status FROM asset_review_reports WHERE report_id = ?"
+            report_query = (
+                "SELECT r.workflow_status, r.created_by, r.reviewer_user_id, p.owner_user_id "
+                "FROM asset_review_reports r "
+                "JOIN asset_review_projects p ON p.project_id = r.project_id "
+                "WHERE r.report_id = ?"
+            )
             if self._db.dialect == "postgresql":
-                report_query += " FOR UPDATE"
+                report_query += " FOR UPDATE OF r, p"
             report = conn.execute(report_query, (report_id,)).fetchone()
             if report is None:
                 raise ValueError("report not found")
             if str(report["workflow_status"]) in {"approved", "finalized"}:
                 raise ValueError("approved or finalized reports cannot accept new issues")
-            if assigned_to is not None:
-                assignee = conn.execute(
-                    "SELECT id FROM users WHERE id = ?", (assigned_to,)
-                ).fetchone()
-                if assignee is None:
-                    raise ValueError("assigned issue user does not exist")
+            participants = {
+                int(report["created_by"]),
+                int(report["owner_user_id"]),
+            }
+            reviewer_id = int(report["reviewer_user_id"] or 0)
+            if reviewer_id:
+                participants.add(reviewer_id)
+            if created_by not in participants:
+                raise ValueError("only report participants can create report issues")
+            if assigned_to is not None and assigned_to not in participants:
+                raise ValueError("issue assignee must be a report participant")
             if section_code is not None:
                 section = conn.execute(
                     "SELECT 1 FROM asset_review_report_sections WHERE report_id = ? AND section_code = ?",
