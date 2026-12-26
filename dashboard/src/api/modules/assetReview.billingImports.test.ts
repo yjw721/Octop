@@ -176,4 +176,14 @@ describe("assetReviewApi billing import contracts", () => {
     );
     expect(validation.validation.validation_status).toBe("passed");
   });
+
+  it("disables a published mapping through the audited lifecycle endpoint", async () => {
+    vi.mocked(request).mockResolvedValue({ mapping: { mapping_id: "mapping-one", enabled: false } });
+    const result = await assetReviewApi.disableBillingMappingProfile("project-one", "mapping-one");
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/billing-mapping-profiles/mapping-one/disable",
+      { method: "POST" },
+    );
+    expect(result.mapping.enabled).toBe(false);
+  });
 });
