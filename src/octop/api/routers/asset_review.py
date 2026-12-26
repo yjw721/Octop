@@ -584,7 +584,9 @@ async def review_fact(
     fact = repo.get_fact_version(fact_version_id)
     if fact is None:
         raise HTTPException(status_code=404, detail="fact not found")
-    _project_or_404(repo, str(fact["project_id"]), user)
+    _require_project_roles(
+        repo, str(fact["project_id"]), user, {"project_owner", "professional_reviewer"}
+    )
     current_ids = {
         row["fact_version_id"] for row in repo.list_current_facts(str(fact["project_id"]))
     }
@@ -830,7 +832,7 @@ async def register_report_template(
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
-    _project_or_404(repo, project_id, user)
+    _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
     document = repo.get_document(body.source_document_id)
     if document is None or str(document["project_id"]) != project_id:
         raise HTTPException(status_code=404, detail="template source document not found")
@@ -1077,7 +1079,7 @@ async def generate_report_draft(
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
-    project = _project_or_404(repo, project_id, user)
+    project = _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
     template = repo.get_report_template(body.template_id)
     if template is None or str(template["project_id"]) != project_id:
         raise HTTPException(status_code=404, detail="report template not found")
@@ -1319,7 +1321,9 @@ async def generate_report_section(
     report = repo.get_report(report_id)
     if report is None:
         raise HTTPException(status_code=404, detail="report not found")
-    project = _project_or_404(repo, str(report["project_id"]), user)
+    project = _require_project_roles(
+        repo, str(report["project_id"]), user, {"project_owner", "preparer"}
+    )
     if report.get("status") != "draft":
         raise HTTPException(
             status_code=409, detail="only draft reports can generate chapter content"
@@ -1472,7 +1476,9 @@ async def revise_chapter_draft(
     report = repo.get_report(str(original["report_id"]))
     if report is None:
         raise HTTPException(status_code=404, detail="report not found")
-    _project_or_404(repo, str(report["project_id"]), user)
+    _require_project_roles(
+        repo, str(report["project_id"]), user, {"project_owner", "preparer"}
+    )
     if report.get("status") != "draft":
         raise HTTPException(status_code=409, detail="only draft reports can be edited")
     if original.get("status") == "accepted":
@@ -1515,7 +1521,9 @@ async def review_chapter_draft(
     report = repo.get_report(str(draft["report_id"]))
     if report is None:
         raise HTTPException(status_code=404, detail="report not found")
-    _project_or_404(repo, str(report["project_id"]), user)
+    _require_project_roles(
+        repo, str(report["project_id"]), user, {"project_owner", "professional_reviewer"}
+    )
     if report.get("status") != "draft":
         raise HTTPException(status_code=409, detail="only draft reports can be reviewed")
     if (
@@ -1578,9 +1586,7 @@ async def submit_report_for_review(
     report = repo.get_report(report_id)
     if report is None:
         raise HTTPException(status_code=404, detail="report not found")
-    project = repo.get_project(str(report["project_id"]))
-    if project is None or (not user.is_admin and int(project["owner_user_id"]) != user.id):
-        raise HTTPException(status_code=404, detail="report not found")
+    _require_project_manager(repo, str(report["project_id"]), user)
     try:
         submitted = repo.submit_report_for_review(
             report_id=report_id,
@@ -1603,7 +1609,10 @@ async def review_report_submission(
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
-    _report_or_404(repo, report_id, user)
+    report = _report_or_404(repo, report_id, user)
+    _require_project_roles(
+        repo, str(report["project_id"]), user, {"independent_reviewer"}
+    )
     try:
         reviewed = repo.review_report_submission(
             report_id=report_id,
@@ -1673,7 +1682,10 @@ async def create_report_issue(
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
-    _report_or_404(repo, report_id, user)
+    report = _report_or_404(repo, report_id, user)
+    _require_project_roles(
+        repo, str(report["project_id"]), user, {"independent_reviewer", "professional_reviewer"}
+    )
     try:
         issue = repo.create_report_issue(
             report_id=report_id,
