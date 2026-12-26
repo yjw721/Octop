@@ -268,6 +268,41 @@ async def test_durable_worker_executes_dependency_chain_from_persisted_state(wor
 
 
 @pytest.mark.asyncio
+async def test_worker_service_loop_stops_gracefully(workflow_repo) -> None:
+    _pool, repo, owner_id, project_id = workflow_repo
+    repo.create_workflow_run(
+        workflow_config={
+            "workflow_id": "worker-service-loop",
+            "nodes": [{"node_id": "single", "agent_type": "single_agent"}],
+        },
+        input_data={},
+        created_by=owner_id,
+        project_id=project_id,
+    )
+    import asyncio
+
+    stop_event = asyncio.Event()
+    handled = []
+
+    async def handler(context):
+        handled.append(context["node_id"])
+        stop_event.set()
+        return {"completed": True}
+
+    worker = WorkflowWorker(
+        repository=repo,
+        handlers={"single_agent": handler},
+        worker_id="service-loop-worker",
+        lease_seconds=9,
+    )
+    await asyncio.wait_for(
+        worker.run_forever(stop_event=stop_event, idle_poll_seconds=0.05),
+        timeout=1,
+    )
+    assert handled == ["single"]
+
+
+@pytest.mark.asyncio
 async def test_durable_worker_applies_persisted_timeout_and_retry_policy(workflow_repo) -> None:
     _pool, repo, owner_id, project_id = workflow_repo
     run = repo.create_workflow_run(
