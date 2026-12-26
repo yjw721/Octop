@@ -993,3 +993,18 @@ leader-election mechanism. Worker IDs must remain unique among simultaneously
 running processes. A restarted process may reuse an ID after the previous
 process has stopped or its heartbeat has gone stale; orchestration should still
 prefer distinct stable IDs per replica to preserve attribution.
+
+
+### Operations API
+
+OCTOP administrators can query the persisted worker registry at
+`GET /api/asset-review/notification-workers/health`. The response includes
+worker identity, host/process attribution, lifecycle state, last heartbeat,
+metrics snapshot and a derived `health_status`. A running worker whose last
+heartbeat is older than the configured threshold is reported as `stale`.
+The threshold is controlled by
+`OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_STALE_AFTER_SECONDS` (default 180,
+range 5–86400 seconds). Non-administrator users receive HTTP 403. The existing
+`GET /api/asset-review/notification-worker/health` endpoint remains the
+current OCTOP process-local view; the plural `notification-workers` endpoint
+is the persisted cross-process registry view.
