@@ -303,4 +303,17 @@ describe("assetReviewApi billing import contracts", () => {
     expect(result).toBe(blob);
   });
 
+
+  it("lists project unlinked model invocations with filters and pagination", async () => {
+    vi.mocked(request).mockResolvedValue({ items: [], total: 0, limit: 25, offset: 25 });
+    const result = await assetReviewApi.listUnbilledModelInvocations("project one", {
+      modelRef: "provider/model-a", pricingStatus: "estimated",
+      createdAfter: 100, createdBefore: 200, limit: 25, offset: 25,
+    });
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project%20one/unmatched-model-invocations?model_ref=provider%2Fmodel-a&pricing_status=estimated&created_after=100&created_before=200&limit=25&offset=25",
+    );
+    expect(result.total).toBe(0);
+  });
+
 });
