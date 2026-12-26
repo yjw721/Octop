@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, Col, Empty, Input, InputNumber, Modal, Row, Select, Space, Statistic, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Col, Divider, Empty, Input, InputNumber, Modal, Row, Select, Space, Statistic, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
@@ -254,7 +254,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     }
   };
 
-  const loadBillingTaskExtensionRequests = async (status = extensionRequestStatus) => {
+  const loadBillingTaskExtensionRequests = useCallback(async (status = extensionRequestStatus) => {
     setExtensionRequestsLoading(true);
     try {
       const result = await assetReviewApi.listBillingTaskExtensionRequests(projectId, {
@@ -266,11 +266,11 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     } finally {
       setExtensionRequestsLoading(false);
     }
-  };
+  }, [extensionRequestStatus, projectId]);
 
   useEffect(() => {
     void loadBillingTaskExtensionRequests();
-  }, [projectId, extensionRequestStatus]);
+  }, [loadBillingTaskExtensionRequests]);
 
   const submitBillingTaskExtensionRequest = async () => {
     if (!reviewTaskDetail) return;
