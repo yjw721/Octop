@@ -54,6 +54,7 @@ from octop.api.routers.asset_review import (
     list_project_billing_sla_policies,
     list_project_billing_sla_policy_revisions,
     list_project_overdue_billing_review_tasks,
+    summarize_project_billing_review_sla,
     create_project_billing_task_extension_request,
     list_project_billing_task_extension_requests,
     decide_project_billing_task_extension_request,
@@ -1080,6 +1081,20 @@ async def test_billing_sla_api_enforces_manager_configuration_and_extension_appr
         server=server, user=_user(assignee_id),
     )
     assert overdue["total"] == 1
+    summary = await summarize_project_billing_review_sla(
+        project_id=project_id, assigned_to=assignee_id,
+        as_of=int(task["due_at"]) + 1,
+        server=server, user=_user(assignee_id),
+    )
+    assert summary["overall"]["total_tasks"] == 1
+    assert summary["overall"]["active_overdue"] == 1
+    assert summary["by_assignee"][0]["key"] == str(assignee_id)
+    with pytest.raises(HTTPException) as invalid_sla_range:
+        await summarize_project_billing_review_sla(
+            project_id=project_id, created_after=200, created_before=100,
+            server=server, user=_user(assignee_id),
+        )
+    assert invalid_sla_range.value.status_code == 422
     request = await create_project_billing_task_extension_request(
         project_id=project_id, task_id=task["task_id"],
         body=BillingTaskExtensionRequestWrite(
