@@ -11,6 +11,7 @@ from octop.api.routers.asset_review import (
     BillingMappingWrite,
     create_project_billing_import,
     list_project_billing_import_lines,
+    save_project_billing_mapping_profile,
 )
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
@@ -49,20 +50,44 @@ async def test_billing_import_api_enforces_project_scope_and_manager_writes(
     )
     project_id = str(project["project_id"])
     server = SimpleNamespace(services=SimpleNamespace(db=pool))
-    mapping = repo.save_billing_mapping_profile(
+    mapping_result = await save_project_billing_mapping_profile(
         project_id=project_id,
-        actor_user_id=owner_id,
-        provider_key="provider.custom",
-        mapping_version="v1",
-        field_map={
-            "external_record_key": "id",
-            "model_ref": "model",
-            "operation": "operation",
-            "occurred_at": "timestamp",
-            "currency": "currency",
-            "amount": "amount",
-        },
+        body=BillingMappingWrite(
+            provider_key="provider.custom",
+            mapping_version="v1",
+            field_map={
+                "external_record_key": "id",
+                "model_ref": "model",
+                "operation": "operation",
+                "occurred_at": "timestamp",
+                "currency": "currency",
+                "amount": "amount",
+            },
+        ),
+        server=server,
+        user=_user(owner_id),
     )
+    mapping = mapping_result["mapping"]
+    with pytest.raises(HTTPException) as mapping_denied:
+        await save_project_billing_mapping_profile(
+            project_id=project_id,
+            body=BillingMappingWrite(
+                provider_key="provider.custom",
+                mapping_version="v2",
+                field_map={
+                    "external_record_key": "id",
+                    "model_ref": "model",
+                    "operation": "operation",
+                    "occurred_at": "timestamp",
+                    "currency": "currency",
+                    "amount": "amount",
+                },
+            ),
+            server=server,
+            user=_user(outsider_id),
+        )
+    assert mapping_denied.value.status_code == 404
+
     body = BillingImportWrite(
         mapping_id=mapping["mapping_id"],
         source_filename="billing.json",
