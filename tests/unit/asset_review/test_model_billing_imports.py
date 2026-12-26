@@ -1043,6 +1043,31 @@ def test_billing_review_task_queue_is_idempotent_assignable_and_auditable(tmp_pa
     assert repo.get_billing_review_task_evidence(
         project_id=project_id, task_id=task["task_id"], evidence_id=evidence_id,
     )["storage_key"] == f"{evidence_id}/source.bin"
+    note = repo.create_billing_review_task_note(
+        project_id=project_id, task_id=task["task_id"], note_id="note-1",
+        created_by=owner_id, note_type="review", content="请核对账单金额与调用记录",
+        evidence_ids=[evidence_id],
+    )
+    assert note["content"] == "请核对账单金额与调用记录"
+    assert note["evidence"][0]["evidence_id"] == evidence_id
+    reply = repo.create_billing_review_task_note(
+        project_id=project_id, task_id=task["task_id"], note_id="note-2",
+        created_by=owner_id, note_type="reply", content="已核对，金额存在差异",
+        parent_note_id="note-1",
+    )
+    assert reply["parent_note_id"] == "note-1"
+    notes = repo.list_billing_review_task_notes(
+        project_id=project_id, task_id=task["task_id"],
+    )
+    assert notes["total"] == 2
+    assert {item["note_id"] for item in notes["items"]} == {"note-1", "note-2"}
+    assert next(item for item in notes["items"] if item["note_id"] == "note-1")["evidence"][0]["filename"] == "provider-invoice.pdf"
+    with pytest.raises(LookupError, match="evidence files"):
+        repo.create_billing_review_task_note(
+            project_id=project_id, task_id=task["task_id"], note_id="note-cross",
+            created_by=owner_id, note_type="review", content="引用其他任务证据",
+            evidence_ids=["missing-evidence"],
+        )
     with pool.connect() as conn:
         with pytest.raises(sqlite3.IntegrityError, match="immutable"):
             conn.execute(
