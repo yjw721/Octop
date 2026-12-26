@@ -196,7 +196,11 @@ export default function ProjectMembersPanel({ projectId, canManage }: Props) {
                 void assetReviewApi.searchProjectUserDirectory(projectId, query)
                   .then((result) => setUserOptions(result.items.map((item) => ({
                     value: item.user_id,
-                    label: (item.display_name || item.username) + " · " + item.username + " · ID " + item.user_id + (item.email ? " · " + item.email : ""),
+                    label:
+                      (item.display_name || item.username) +
+                      " · " + item.username +
+                      " · ID " + item.user_id +
+                      (item.email ? " · " + item.email : ""),
                   }))))
                   .catch((error) => message.error(error instanceof Error ? error.message : "用户检索失败"))
                   .finally(() => setSearchingUsers(false));
