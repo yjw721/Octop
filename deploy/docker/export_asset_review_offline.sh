@@ -49,6 +49,20 @@ done
 
 APP_IMAGE_INFO="$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}} {{.Created}}' "$APP_IMAGE_REF")"
 POSTGRES_IMAGE_INFO="$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}} {{.Created}}' "$POSTGRES_IMAGE_REF")"
+APP_PLATFORM="${APP_IMAGE_INFO%% *}"
+POSTGRES_PLATFORM="${POSTGRES_IMAGE_INFO%% *}"
+if [ "$APP_PLATFORM" != "$POSTGRES_PLATFORM" ]; then
+    echo "Image platform mismatch: application=$APP_PLATFORM database=$POSTGRES_PLATFORM" >&2
+    echo "Build or import both images for the same target architecture." >&2
+    exit 1
+fi
+case "$APP_PLATFORM" in
+    linux/*) ;;
+    *)
+        echo "Unsupported offline image platform: $APP_PLATFORM (expected linux/*)." >&2
+        exit 1
+        ;;
+esac
 
 mkdir -p "$OUTPUT_DIR"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
