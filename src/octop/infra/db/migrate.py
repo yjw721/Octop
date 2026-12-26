@@ -2925,18 +2925,19 @@ def _apply_idempotent_asset_review_sqlite_migration(db: DatabasePool, sql: str) 
     statements = [statement.strip() for statement in sql.split(";") if statement.strip()]
     for statement in statements:
         alter = re.match(
-            r"^ALTER\\s+TABLE\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+ADD\\s+COLUMN\\s+"
-            r"([A-Za-z_][A-Za-z0-9_]*)\\b",
+            r"^ALTER\s+TABLE\s+([A-Za-z_][A-Za-z0-9_]*)\s+ADD\s+COLUMN\s+"
+            r"([A-Za-z_][A-Za-z0-9_]*)\b",
             statement,
             re.IGNORECASE,
         )
         if alter and alter.group(2) in _table_columns(db, alter.group(1)):
             continue
-        create_table = re.match(r"^CREATE\\s+TABLE\\s+(?!IF\\s+NOT\\s+EXISTS)",
-                                statement, re.IGNORECASE)
+        create_table = re.match(
+            r"^CREATE\s+TABLE\s+(?!IF\s+NOT\s+EXISTS)", statement, re.IGNORECASE
+        )
         if create_table:
             statement = re.sub(
-                r"^CREATE\\s+TABLE\\s+",
+                r"^CREATE\s+TABLE\s+",
                 "CREATE TABLE IF NOT EXISTS ",
                 statement,
                 count=1,
