@@ -594,3 +594,14 @@ does not report the canonical cached-token count, the invocation is marked
 `usage_incomplete` and no total is estimated. The system does not assume that
 all input tokens were uncached. Invalid cached-token counts are likewise
 excluded from estimation rather than being silently clamped.
+
+
+## Project model cost dashboard
+
+- The project workspace exposes a cost summary panel backed by `GET /api/asset-review/projects/{project_id}/model-invocation-cost-summary`.
+- The panel displays pricing-status counts, currency-separated estimated totals, and model/pricing-version breakdowns.
+- Currency totals are never combined. No exchange-rate conversion is implied.
+- Amounts are application-side estimates based on captured token usage and the effective deployment pricing configuration; they are not provider invoices or settled charges.
+- The dashboard does not expose prompt or response content. Project membership checks remain enforced by the summary API.
+- Optional API filters support report ID and an exclusive time window (`created_after`, `created_before`); invalid time windows return validation errors.
+- Pricing administration remains deployment-owned through the versioned JSON configuration file. The dashboard is read-only and does not mutate pricing files or historical invocation snapshots.
