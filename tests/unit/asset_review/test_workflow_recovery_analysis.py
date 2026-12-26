@@ -216,6 +216,31 @@ def test_recovery_analysis_fails_closed_on_runtime_policy_mismatch() -> None:
         analyze_workflow_recovery(run)
 
 
+def test_workflow_spec_rejects_malformed_recovery_policy_values() -> None:
+    for policy in ([], "read_only"):
+        with pytest.raises(ValueError, match="recovery_policy must be an object"):
+            WorkflowSpec.from_mapping(
+                {
+                    "workflow_id": "malformed-recovery-policy",
+                    "nodes": [
+                        {
+                            "node_id": "node",
+                            "agent_type": "agent",
+                            "recovery_policy": policy,
+                        }
+                    ],
+                }
+            )
+    with pytest.raises(ValueError, match="idempotency_strategy must be a string"):
+        NodeRecoveryPolicy.from_mapping(
+            {
+                "side_effect_class": "idempotent_write",
+                "idempotency_strategy": 123,
+                "idempotency_scope": "report-section",
+            }
+        )
+
+
 def test_workflow_spec_rejects_unsupported_side_effect_class() -> None:
     with pytest.raises(ValueError, match="unsupported node recovery side_effect_class"):
         WorkflowSpec.from_mapping(
