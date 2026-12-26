@@ -143,6 +143,7 @@ def test_postgres_backup_script_validates_dump_before_publishing() -> None:
     assert '(cd "$OUTPUT_DIR" && sha256sum "$BACKUP_NAME")' in script
     assert 'ln "$CHECKSUM_TMP_PATH" "$BACKUP_PATH.sha256"' in script
     assert "Refusing to overwrite existing backup" in script
+    assert "read_env_setting OCTOP_PG_DB" in script
     assert 'LOCK_DIR="$LOCK_ROOT/octop-restore-$LOCK_KEY.lock"' in script
     assert 'mkdir "$LOCK_DIR"' in script
 
@@ -151,6 +152,7 @@ def test_postgres_restore_requires_explicit_confirmation_and_checks_archive_firs
     script = (DOCKER_DIR / "restore_asset_review_postgres.sh").read_text(encoding="utf-8")
     assert 'OCTOP_RESTORE_ALLOW_DESTRUCTIVE:-' in script
     assert 'OCTOP_RESTORE_CONFIRM_DB:-' in script
+    assert "read_env_setting OCTOP_PG_DB" in script
     assert 'CHECKSUM_PATH="$BACKUP_PATH.sha256"' in script
     assert 'EXPECTED_NAME="${CHECKSUM_LINE:66}"' in script
     assert '[ "$EXPECTED_NAME" = "$BACKUP_NAME" ]' in script
