@@ -189,7 +189,7 @@ export default function ProjectMembersPanel({ projectId }: Props) {
         <Select
           value={role}
           options={roleOptions}
-          onChange={setRole}
+          onChange={(value: Exclude<AssetReviewProjectRole, "project_owner">) => setRole(value)}
           style={{ width: 170 }}
         />
         <Button type="primary" onClick={() => void addMember()} loading={saving}>
