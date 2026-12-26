@@ -614,3 +614,15 @@ excluded from estimation rather than being silently clamped.
 - Grouping remains currency-specific. A workflow that used more than one currency produces separate rows; no cross-currency total is calculated.
 - Only invocations with `pricing_status=estimated` and a persisted total cost contribute to amount totals. Incomplete usage, unavailable pricing and unestimated calls remain visible in the pricing-status counters but are not treated as zero-cost estimates.
 - The grouping uses existing invocation attribution columns from migration 046; no schema migration or prompt/response retention was introduced.
+
+
+## Project model budgets and threshold status
+
+- Migration 051 introduces project-scoped model budgets for both SQLite and PostgreSQL deployments.
+- A budget defines a three-letter currency code, a positive decimal amount, a half-open Unix timestamp period `[period_start, period_end)`, an enabled flag, and a configurable list of percentage thresholds.
+- Enabled budget periods for the same project and currency cannot overlap. Different currencies have independent budget periods. Project-row locking serializes concurrent budget writes before the overlap check.
+- Budget writes are restricted to project owners and administrators. Project members can read budget status subject to the existing project visibility checks.
+- Consumption includes only model invocations with `pricing_status=estimated`, a persisted total cost, matching currency, and a call timestamp inside the configured period. Other pricing statuses are not interpreted as zero-cost estimates.
+- Thresholds are currently informational state in the API and Dashboard. Reached thresholds are calculated from estimated consumption; this increment does not send email/webhook notifications, block model calls, or enforce hard spending limits.
+- No default currency, amount, period length, or threshold policy is imposed by the backend. The Dashboard supplies an editable threshold list as a user-selected configuration value.
+- Amounts are stored as decimal strings and aggregated with Decimal arithmetic. Different currencies are never converted or combined.
