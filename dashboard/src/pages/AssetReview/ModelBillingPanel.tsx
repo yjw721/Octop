@@ -229,6 +229,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       setReviewTaskDetail(detail);
       setReviewTaskDetailOpen(true);
     } catch (error) {
+      setReviewTaskEvidenceLoading(false);
       message.error(error instanceof Error ? error.message : "复核任务详情加载失败");
     } finally {
       setReviewTaskDetailLoading(false);
