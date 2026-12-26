@@ -198,8 +198,9 @@ export interface AssetReviewBillingMapping {
   mapping_id: string;
   project_id: string;
   provider_key: string;
+  model_provider_name?: string;
   mapping_version: string;
-  mapping: { field_map: Record<string, string> };
+  mapping: { field_map: Record<string, string>; model_provider_name?: string };
   enabled: boolean;
   created_by: number;
   created_at: number;
@@ -646,6 +647,7 @@ export const assetReviewApi = {
     projectId: string,
     body: {
       provider_key: string;
+      model_provider_name?: string;
       mapping_version: string;
       field_map: Record<string, string>;
       enabled?: boolean;
