@@ -290,11 +290,11 @@ Migration 065 新增项目级通知规则、规则不可变修订历史、通知
 - 规则创建、修改、启用和停用可保留版本快照；修订记录禁止更新和删除。
 - Outbox 保存项目、任务、规则、接收人、渠道、载荷、幂等键、重试时间、租约及发送状态。幂等键唯一，避免重复调度产生重复通知。
 - 通知执行事件记录排队、领取、送达、失败、重试和进入死信队列等状态，事件禁止更新和删除。
-- Outbox 使用租约字段支持多 Worker 竞争领取；仓储层已实现幂等入队、租约领取、成功/失败回写、重试时间和死信状态，领取与发送结果均追加执行事件。
+- Outbox 使用租约字段支持多 Worker 竞争领取；仓储层已实现幂等入队、租约领取、成功/失败回写、重试时间和死信状态，领取与发送结果均追加执行事件。 新增独立的 `BillingNotificationWorkerService`、异步 Provider 协议和进程内 Registry；Worker 只领取已注册渠道，采用有界指数退避、发送超时、租约回收和死信状态。
 - Worker 领取前会再次核对任务状态和截止时间；任务已完成/取消或截止时间已因延期审批变化时，未发送的旧通知会转为 cancelled 并追加事件，避免发送过期提醒。
 - 新增 API：`GET/POST /billing-sla-notification-rules` 配置规则，`GET /billing-sla-notification-rules/{rule_id}/revisions` 查询版本，`POST /billing-sla-notifications/evaluate` 手动扫描并生成待发送记录，`GET /billing-notifications` 查询队列，`GET /billing-notifications/{notification_id}/events` 查询执行历史。写入和手动扫描仅项目负责人/管理员可执行。
 - Dashboard 已提供规则新增、编辑、启停、手动扫描、待发送队列和事件历史查看。规则配置需要关联项目中已存在的 SLA 任务类型；指定用户必须是当前项目成员。
-- 当前扫描由用户手动触发；后台定时调度、真实渠道 Provider、凭据管理、发送限流和端到端投递确认仍未完成。仓储层 Worker 接口不会自行发送消息。
+- 当前规则扫描仍由用户手动触发；通知投递 Worker 已接入 `OctopServer` 生命周期，但必须显式设置 `OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED=1`，默认关闭。Provider 必须由启动扩展显式注册；未注册的渠道保持待发送，不会被消费。当前仓库未内置真实外部渠道适配器，凭据管理、发送限流和端到端投递确认仍未完成。投递语义为 at-least-once，Provider 应使用 `notification_id` 或 `dedupe_key` 实现远端幂等。
 - 本迁移只建立持久化结构，不自动生成通知、不发送邮件/短信/企业微信等消息，也不改变任务状态。通知系统失败不得阻断报告生成、报告审核或账单复核流程。
 
 规则的接收人、渠道、触发阈值和升级级别均为项目配置；不得在页面或调度代码中写死机构、角色、渠道和时间阈值。正式启用外部通知前，仍需完成渠道凭据安全存储、发送权限、退订/静默时段、重试上限及失败告警等部署配置。
