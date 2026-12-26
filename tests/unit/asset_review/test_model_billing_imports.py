@@ -593,11 +593,26 @@ def test_billing_mapping_must_pass_full_file_validation_before_publish(tmp_path:
         project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id
     )
     assert published["enabled"] is True
+    disabled = repo.disable_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id
+    )
+    assert disabled["enabled"] is False
+    republished = repo.publish_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id
+    )
+    assert republished["enabled"] is True
+    with pytest.raises(ValueError, match="published mapping profiles cannot be revalidated"):
+        repo.validate_billing_mapping_profile(
+            project_id=project_id, mapping_id=mapping_id, actor_user_id=owner_id,
+            source_filename="after-publish.csv",
+            source_sha256=hashlib.sha256(b"after-publish").hexdigest(),
+            records=valid_records,
+        )
     history = repo.list_billing_mapping_profile_events(
         project_id=project_id, mapping_id=mapping_id, limit=10
     )
     assert [item["event_type"] for item in reversed(history["items"])] == [
-        "created", "enabled"
+        "created", "enabled", "disabled", "enabled"
     ]
     validations = repo.list_billing_mapping_validations(
         project_id=project_id, mapping_id=mapping_id, limit=10
