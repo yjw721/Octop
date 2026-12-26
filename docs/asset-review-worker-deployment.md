@@ -896,7 +896,9 @@ Only a project owner or OCTOP administrator may perform this operation, and a
 1–4000 character rationale is required. The repository rechecks that the task
 is still active and that its current deadline matches the deadline captured by
 the notification; stale notifications cannot be replayed. The operation resets
-the current retry counter and makes the notification immediately eligible,
-while retaining all prior delivery events. An immutable `retried` event records
-the actor, rationale and previous attempt count. A notification that is no
+the current retry counter and makes the notification immediately eligible.
+It also rotates the provider-facing deduplication key for the new delivery cycle,
+while retaining all prior delivery events; retries within that cycle keep the
+new key stable. An immutable `retried` event records the actor, rationale,
+previous attempt count and old/new deduplication keys. A notification that is no
 longer in `dead` state cannot be replayed again.
