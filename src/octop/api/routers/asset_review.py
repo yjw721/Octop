@@ -136,6 +136,20 @@ class BillingSlaPolicyWrite(BaseModel):
     policy_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
+class BillingSlaNotificationRuleWrite(BaseModel):
+    task_type: str = Field(min_length=1, max_length=128)
+    trigger_type: str = Field(pattern="^(before_due|after_due)$")
+    threshold_seconds: int = Field(ge=0)
+    escalation_level: int = Field(default=0, ge=0)
+    recipient_strategy: str = Field(pattern="^(assignee|project_owner|project_role|explicit_user)$")
+    recipient_role: str | None = Field(default=None, min_length=1, max_length=64)
+    recipient_user_id: int | None = Field(default=None, ge=1)
+    channel_key: str = Field(min_length=1, max_length=128)
+    config: dict[str, Any] = Field(default_factory=dict)
+    enabled: bool = True
+    rule_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 class BillingTaskExtensionRequestWrite(BaseModel):
     requested_due_at: int = Field(gt=0)
     rationale: str = Field(min_length=1, max_length=4000)
@@ -2515,6 +2529,134 @@ async def list_project_billing_sla_policy_revisions(
         raise HTTPException(status_code=404, detail="billing SLA policy not found")
     return repo.list_billing_sla_policy_revisions(
         project_id=project_id, policy_id=policy_id, limit=limit, offset=offset,
+    )
+
+
+@router.get("/projects/{project_id}/billing-sla-notification-rules")
+async def list_project_billing_sla_notification_rules(
+    project_id: str,
+    task_type: str | None = Query(default=None, min_length=1, max_length=128),
+    enabled: bool | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    try:
+        return repo.list_billing_sla_notification_rules(
+            project_id=project_id, task_type=task_type, enabled=enabled,
+            limit=limit, offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/billing-sla-notification-rules", status_code=201)
+async def save_project_billing_sla_notification_rule(
+    project_id: str,
+    body: BillingSlaNotificationRuleWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        return repo.save_billing_sla_notification_rule(
+            project_id=project_id, actor_user_id=user.id, task_type=body.task_type,
+            trigger_type=body.trigger_type, threshold_seconds=body.threshold_seconds,
+            escalation_level=body.escalation_level,
+            recipient_strategy=body.recipient_strategy, recipient_role=body.recipient_role,
+            recipient_user_id=body.recipient_user_id, channel_key=body.channel_key,
+            config=body.config, enabled=body.enabled, rule_id=body.rule_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-sla-notification-rules/{rule_id}/revisions")
+async def list_project_billing_sla_notification_rule_revisions(
+    project_id: str,
+    rule_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if not any(item["rule_id"] == rule_id for item in repo.list_billing_sla_notification_rules(project_id=project_id)["items"]):
+        raise HTTPException(status_code=404, detail="SLA notification rule not found")
+    return repo.list_billing_sla_notification_rule_revisions(
+        project_id=project_id, rule_id=rule_id, limit=limit, offset=offset,
+    )
+
+
+@router.post("/projects/{project_id}/billing-sla-notifications/evaluate")
+async def evaluate_project_billing_sla_notifications(
+    project_id: str,
+    as_of: int | None = Query(default=None, ge=0),
+    limit: int = Query(default=500, ge=1, le=5000),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        return repo.enqueue_due_billing_sla_notifications(
+            project_id=project_id, as_of=as_of, limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-notifications")
+async def list_project_billing_notifications(
+    project_id: str,
+    task_id: str | None = None,
+    status: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    try:
+        return repo.list_billing_notifications(
+            project_id=project_id, task_id=task_id, status=status,
+            limit=limit, offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/billing-notifications/{notification_id}/events")
+async def list_project_billing_notification_events(
+    project_id: str,
+    notification_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if repo.list_billing_notifications(
+        project_id=project_id, limit=200,
+    )["total"] < 0:
+        raise HTTPException(status_code=404, detail="billing notification not found")
+    notification = repo.list_billing_notifications(
+        project_id=project_id, limit=200,
+    )
+    if not any(item["notification_id"] == notification_id for item in notification["items"]):
+        raise HTTPException(status_code=404, detail="billing notification not found")
+    return repo.list_billing_notification_events(
+        project_id=project_id, notification_id=notification_id,
+        limit=limit, offset=offset,
     )
 
 
