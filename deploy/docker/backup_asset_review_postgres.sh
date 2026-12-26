@@ -80,7 +80,6 @@ ln "$CHECKSUM_TMP_PATH" "$BACKUP_PATH.sha256" || {
 }
 rm "$CHECKSUM_TMP_PATH"
 CHECKSUM_TMP_PATH=""
-trap - EXIT
 
 echo "Backup created: $BACKUP_PATH"
 echo "Checksum: $BACKUP_PATH.sha256"
