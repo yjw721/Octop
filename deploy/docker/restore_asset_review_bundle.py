@@ -18,21 +18,40 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _BATCH_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
-def _regular_file(path: Path) -> os.stat_result:
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or path.is_symlink() or info.st_nlink != 1:
+def _open_regular(path: Path) -> tuple[int, os.stat_result]:
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    if nofollow is None:
+        raise ValueError("safe recovery input requires O_NOFOLLOW support")
+    flags = os.O_RDONLY | nofollow | getattr(os, "O_CLOEXEC", 0)
+    descriptor = os.open(path, flags)
+    info = os.fstat(descriptor)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        os.close(descriptor)
         raise ValueError(f"recovery artifact is not a singly-linked regular file: {path.name}")
+    return descriptor, info
+
+
+def _regular_file(path: Path) -> os.stat_result:
+    descriptor, info = _open_regular(path)
+    os.close(descriptor)
     return info
 
 
 def _digest(path: Path) -> tuple[str, int]:
+    descriptor, _ = _open_regular(path)
     hasher = hashlib.sha256()
     size = 0
-    with path.open("rb") as stream:
+    with os.fdopen(descriptor, "rb") as stream:
         while chunk := stream.read(1024 * 1024):
             hasher.update(chunk)
             size += len(chunk)
     return hasher.hexdigest(), size
+
+
+def _read_text(path: Path, encoding: str) -> str:
+    descriptor, _ = _open_regular(path)
+    with os.fdopen(descriptor, "r", encoding=encoding) as stream:
+        return stream.read()
 
 
 def _safe_basename(value: Any, expected: str) -> str:
@@ -170,7 +189,7 @@ def verify(args: argparse.Namespace) -> int:
     checksum_path = batch_dir / "manifest.json.sha256"
     _regular_file(manifest_path)
     _regular_file(checksum_path)
-    checksum_line = checksum_path.read_text(encoding="ascii")
+    checksum_line = _read_text(checksum_path, "ascii")
     match = re.fullmatch(r"([0-9a-f]{64})  manifest\.json\n?", checksum_line)
     if not match:
         raise ValueError("manifest checksum sidecar format is invalid")
@@ -179,7 +198,7 @@ def verify(args: argparse.Namespace) -> int:
         raise ValueError("manifest SHA-256 verification failed")
 
     manifest = json.loads(
-        manifest_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object
+        _read_text(manifest_path, "utf-8"), object_pairs_hook=_unique_object
     )
     if (
         not isinstance(manifest, dict)
