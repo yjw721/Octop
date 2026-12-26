@@ -288,10 +288,20 @@ export const assetReviewApi = {
       `/asset-review/standards/packages/${encodeURIComponent(packageId)}/activate`,
       { method: "POST" },
     ),
-  listWorkflowRuns: (projectId: string, status?: string) =>
-    request<{ items: AssetReviewWorkflowRun[] }>(
-      `/asset-review/projects/${encodeURIComponent(projectId)}/workflow-runs${status ? `?status=${encodeURIComponent(status)}` : ""}`,
-    ),
+  listWorkflowRuns: (projectId: string, status?: string, limit = 50, offset = 0) => {
+    const query = new URLSearchParams();
+    if (status) query.set("status", status);
+    query.set("limit", String(limit));
+    query.set("offset", String(offset));
+    return request<{
+      items: AssetReviewWorkflowRun[];
+      has_more: boolean;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/workflow-runs?${query.toString()}`,
+    );
+  },
   getWorkflowRun: (runId: string) =>
     request<{ run: AssetReviewWorkflowRun }>(
       `/asset-review/workflow-runs/${encodeURIComponent(runId)}`,
