@@ -67,7 +67,7 @@ esac
 mkdir -p "$OUTPUT_DIR"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
 ARCHIVE_PATH="$OUTPUT_DIR/$PACKAGE_NAME.tar.gz"
-if [ -e "$ARCHIVE_PATH" ]; then
+if [ -e "$ARCHIVE_PATH" ] || [ -e "$ARCHIVE_PATH.sha256" ]; then
     echo "Refusing to overwrite existing archive: $ARCHIVE_PATH" >&2
     exit 1
 fi
