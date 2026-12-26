@@ -78,6 +78,8 @@ def test_model_invocation_service_propagates_cancellation() -> None:
         {"model_ref": "p/m", "operation": "", "messages": ["x"], "timeout_seconds": 1},
         {"model_ref": "p/m", "operation": "op", "messages": [], "timeout_seconds": 1},
         {"model_ref": "p/m", "operation": "op", "messages": ["x"], "timeout_seconds": 0},
+        {"model_ref": "p/m", "operation": "op", "messages": ["x"], "timeout_seconds": float("nan")},
+        {"model_ref": "p/m", "operation": "op", "messages": ["x"], "timeout_seconds": float("inf")},
     ],
 )
 def test_model_invocation_request_rejects_invalid_contract(kwargs) -> None:
