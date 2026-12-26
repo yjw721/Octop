@@ -82,6 +82,38 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     assert upgraded_table is not None
 
 
+def test_asset_review_migrations_replay_when_watermark_lags_physical_schema(
+    db: SqlitePool,
+) -> None:
+    with db.connect() as conn:
+        conn.execute("UPDATE _schema_version SET version = 40")
+
+    run_migrations(db)
+
+    with db.connect() as conn:
+        version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
+        report_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(asset_review_reports)")
+        }
+        tables = {
+            row["name"]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+    assert version == 43
+    assert {
+        "workflow_status",
+        "reviewer_user_id",
+        "submitted_by",
+        "finalized_by",
+    }.issubset(report_columns)
+    assert {
+        "asset_review_standard_package_events",
+        "asset_review_report_workflow_events",
+        "asset_review_report_issues",
+        "asset_review_report_issue_events",
+    }.issubset(tables)
+
+
 def test_project_fact_versioning_and_review_history(db: SqlitePool, owner_id: int) -> None:
     repo = AssetReviewRepo(db)
     project = repo.create_project(
