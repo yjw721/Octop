@@ -350,7 +350,7 @@ async def test_billing_file_mapping_preview_does_not_persist_import(tmp_path: Pa
             "currency": "Currency", "amount": "Amount",
         },
     )
-    payload = b"Record ID,Model,Operation,Timestamp,Currency,Amount\\nr-1,m/model,generate,1800000000,USD,0.1\\n"
+    payload = b"Record ID,Model,Operation,Timestamp,Currency,Amount\nr-1,m/model,generate,1800000000,USD,0.1\n"
     delivered = False
 
     async def receive():
