@@ -1370,6 +1370,7 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
         worker_id="notification-worker-a",
         succeeded=False,
         error="provider temporarily unavailable",
+        error_category="rate_limited",
         retry_after_seconds=5,
         max_attempts=2,
         now=9882,
@@ -1395,6 +1396,11 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
     assert [item["event_type"] for item in events["items"]] == [
         "queued", "claimed", "failed", "retried", "dead_lettered",
     ]
+    assert events["items"][2]["detail"] == {
+        "error": "provider temporarily unavailable",
+        "error_category": "rate_limited",
+        "retryable": True,
+    }
 
     replayed = repo.replay_dead_billing_notification(
         project_id=project_id, notification_id=notification_id,
@@ -1417,6 +1423,25 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
         "previous_dedupe_key": claimed[0]["dedupe_key"],
         "dedupe_key": replayed["dedupe_key"],
         "rationale": "渠道凭据已更新并完成连通性检查",
+    }
+    replay_claim = repo.claim_billing_notifications(
+        worker_id="notification-worker-d", now=9889, lease_seconds=30,
+    )
+    assert len(replay_claim) == 1
+    permanent = repo.finish_billing_notification(
+        notification_id=notification_id, worker_id="notification-worker-d",
+        succeeded=False, error="recipient address rejected",
+        error_category="invalid_recipient", retryable=False,
+        retry_after_seconds=0, max_attempts=5, now=9890,
+    )
+    assert permanent["status"] == "dead"
+    permanent_events = repo.list_billing_notification_events(
+        project_id=project_id, notification_id=notification_id,
+    )
+    assert permanent_events["items"][-1]["detail"] == {
+        "error": "recipient address rejected",
+        "error_category": "invalid_recipient",
+        "retryable": False,
     }
     with pytest.raises(ValueError, match="only dead-letter"):
         repo.replay_dead_billing_notification(
