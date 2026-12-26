@@ -236,6 +236,8 @@ with open(sys.argv[1], encoding="utf-8") as stream:
 PY
 )"
 docker run --rm --network none --entrypoint tar "$POSTGRES_IMAGE_REF" --version >/dev/null
+RESTORE_STAGE=postgres_archive_preflight
+compose exec -T postgres pg_restore --list < "$DATABASE_PATH" >/dev/null
 
 # Capture a separate, retained pre-restore snapshot before any destructive write.
 SAFETY_ROOT="${OCTOP_RESTORE_SAFETY_DIR:-$REPO_ROOT/restore-safety}"
