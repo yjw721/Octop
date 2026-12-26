@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Button,
   Card,
-  InputNumber,
   Popconfirm,
   Select,
   Space,
@@ -42,7 +41,9 @@ const roleLabels: Record<AssetReviewProjectRole, string> = {
 export default function ProjectMembersPanel({ projectId, canManage }: Props) {
   const [members, setMembers] = useState<AssetReviewProjectMember[]>([]);
   const [events, setEvents] = useState<AssetReviewProjectMemberEvent[]>([]);
-  const [userId, setUserId] = useState<number | null>(null);
+  const [userId, setUserId] = useState<number | undefined>(undefined);
+  const [userOptions, setUserOptions] = useState<Array<{ value: number; label: string }>>([]);
+  const [searchingUsers, setSearchingUsers] = useState(false);
   const [role, setRole] = useState<Exclude<AssetReviewProjectRole, "project_owner">>("preparer");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -69,13 +70,14 @@ export default function ProjectMembersPanel({ projectId, canManage }: Props) {
 
   const addMember = async () => {
     if (!userId || userId <= 0) {
-      message.warning("请输入有效的用户 ID。");
+      message.warning("请先检索并选择一个有效用户。");
       return;
     }
     setSaving(true);
     try {
       await assetReviewApi.addProjectMember(projectId, { user_id: userId, role });
-      setUserId(null);
+      setUserId(undefined);
+      setUserOptions([]);
       await load();
       message.success("项目成员已添加");
     } catch (error) {
@@ -182,13 +184,27 @@ export default function ProjectMembersPanel({ projectId, canManage }: Props) {
       {canManage ? (
         <>
           <Space wrap style={{ marginBottom: 12 }}>
-            <InputNumber
-              min={1}
-              precision={0}
+            <Select
+              showSearch
+              filterOption={false}
               value={userId}
-              placeholder="用户 ID"
+              placeholder="搜索姓名、账号或邮箱"
+              notFoundContent={searchingUsers ? "搜索中…" : "输入至少 2 个字符检索用户"}
+              onSearch={(query) => {
+                if (query.trim().length < 2) { setUserOptions([]); return; }
+                setSearchingUsers(true);
+                void assetReviewApi.searchProjectUserDirectory(projectId, query)
+                  .then((result) => setUserOptions(result.items.map((item) => ({
+                    value: item.user_id,
+                    label: (item.display_name || item.username) + " · " + item.username + " · ID " + item.user_id + (item.email ? " · " + item.email : ""),
+                  }))))
+                  .catch((error) => message.error(error instanceof Error ? error.message : "用户检索失败"))
+                  .finally(() => setSearchingUsers(false));
+              }}
               onChange={setUserId}
-              style={{ width: 150 }}
+              options={userOptions}
+              loading={searchingUsers}
+              style={{ width: 320 }}
             />
             <Select
               value={role}
@@ -201,7 +217,7 @@ export default function ProjectMembersPanel({ projectId, canManage }: Props) {
             </Button>
           </Space>
           <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-            当前通过用户 ID 添加成员；后续接入企业用户目录后可改为姓名/账号检索。
+            仅检索启用状态的 OCTOP 账号；已加入本项目的成员不会重复显示。每次最多返回 20 条匹配结果。
           </Typography.Paragraph>
         </>
       ) : null}
