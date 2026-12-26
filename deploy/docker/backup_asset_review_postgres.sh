@@ -36,15 +36,27 @@ compose() {
         -f "$REPO_ROOT/deploy/docker/docker-compose.asset-review-offline.yml" "$@"
 }
 
+# Share the same same-host lock with coordinated backups and restore.
+LOCK_ROOT="${TMPDIR:-/tmp}"
+LOCK_KEY="$(printf %s "$PROJECT_NAME-$PG_DB" | sha256sum)"
+LOCK_KEY="${LOCK_KEY:0:24}"
+LOCK_DIR="$LOCK_ROOT/octop-restore-$LOCK_KEY.lock"
+mkdir "$LOCK_DIR" 2>/dev/null || {
+    echo "A database backup or restore may already be running (lock: $LOCK_DIR)." >&2
+    exit 1
+}
+
 # Use unpredictable, owner-only temporary files in the destination directory.
 # Hard-link publication is atomic and fails rather than replacing an existing name.
-TMP_PATH="$(mktemp "$OUTPUT_DIR/.$BACKUP_NAME.tmp.XXXXXXXX")"
+TMP_PATH=""
 CHECKSUM_TMP_PATH=""
 cleanup() {
-    rm -f "$TMP_PATH"
+    if [ -n "$TMP_PATH" ]; then rm -f "$TMP_PATH"; fi
     if [ -n "$CHECKSUM_TMP_PATH" ]; then rm -f "$CHECKSUM_TMP_PATH"; fi
+    rmdir "$LOCK_DIR" 2>/dev/null || true
 }
 trap cleanup EXIT
+TMP_PATH="$(mktemp "$OUTPUT_DIR/.$BACKUP_NAME.tmp.XXXXXXXX")"
 chmod 600 "$TMP_PATH"
 
 compose exec -T postgres pg_dump --format=custom --no-owner --no-acl \
