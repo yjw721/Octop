@@ -4,7 +4,7 @@ CREATE TABLE asset_review_billing_sla_notification_rules (
   project_id TEXT NOT NULL REFERENCES asset_review_projects(project_id) ON DELETE CASCADE,
   task_type TEXT NOT NULL CHECK (length(trim(task_type)) > 0),
   trigger_type TEXT NOT NULL CHECK (trigger_type IN ('before_due', 'after_due')),
-  threshold_seconds BIGINT NOT NULL CHECK (threshold_seconds >= 0),
+  threshold_seconds BIGINT NOT NULL CHECK ((trigger_type = 'before_due' AND threshold_seconds > 0) OR (trigger_type = 'after_due' AND threshold_seconds >= 0)),
   escalation_level INTEGER NOT NULL DEFAULT 0 CHECK (escalation_level >= 0),
   recipient_strategy TEXT NOT NULL CHECK (recipient_strategy IN ('assignee', 'project_owner', 'project_role', 'explicit_user')),
   recipient_role TEXT,
