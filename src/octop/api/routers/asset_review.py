@@ -1766,6 +1766,15 @@ async def create_project_billing_import(
         canonical_payload = json.dumps(
             body.records, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         ).encode("utf-8")
+        config = getattr(server.services, "config", None)
+        configured_limit = getattr(config, "max_upload_bytes", None)
+        payload_limit = (
+            configured_limit
+            if isinstance(configured_limit, int) and configured_limit > 0
+            else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+        )
+        if len(canonical_payload) > payload_limit:
+            raise HTTPException(status_code=413, detail="billing import payload exceeds size limit")
         payload_digest = hashlib.sha256(canonical_payload).hexdigest()
         return {"import": repo.create_billing_import(
             project_id=project_id,
