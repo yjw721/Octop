@@ -2875,6 +2875,8 @@ class AssetReviewRepo:
             if current is None:
                 raise LookupError("billing import batch item not found")
             old_status = str(current["status"])
+            if old_status == "processing" and status == "processing":
+                raise ValueError("billing batch item is already being processed")
             if old_status in {"succeeded", "failed"} and status == "processing":
                 raise ValueError("completed batch items cannot be restarted in-place")
             attempt_delta = 1 if status == "processing" and old_status != "processing" else 0
