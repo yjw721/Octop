@@ -544,6 +544,9 @@ export interface AssetReviewBillingReviewTask {
   created_at: number;
   updated_at: number;
   completed_at?: number | null;
+  task_type?: string | null;
+  sla_policy_id?: string | null;
+  due_at?: number | null;
   record_index: number;
   external_record_key: string;
   provider_request_id?: string | null;
@@ -558,6 +561,57 @@ export interface AssetReviewBillingReviewTask {
   discrepancy: Record<string, unknown>;
   provider_key: string;
   source_filename: string;
+}
+
+
+export interface AssetReviewBillingSlaPolicy {
+  policy_id: string;
+  project_id: string;
+  task_type: string;
+  duration_seconds: number;
+  enabled: boolean;
+  created_by: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AssetReviewBillingSlaPolicyRevision {
+  revision_id: string;
+  project_id: string;
+  policy_id: string;
+  task_type: string;
+  duration_seconds: number;
+  enabled: boolean;
+  action: "created" | "updated" | "enabled" | "disabled";
+  actor_user_id: number;
+  created_at: number;
+}
+
+export interface AssetReviewBillingTaskExtensionRequest {
+  request_id: string;
+  project_id: string;
+  task_id: string;
+  requested_by: number;
+  current_due_at?: number | null;
+  requested_due_at: number;
+  rationale: string;
+  status: "pending" | "approved" | "rejected";
+  decided_by?: number | null;
+  decision_comment: string;
+  created_at: number;
+  decided_at?: number | null;
+}
+
+export interface AssetReviewBillingOverdueTask extends Pick<
+  AssetReviewBillingReviewTask,
+  "task_id" | "project_id" | "task_type" | "sla_policy_id" | "due_at" | "status" | "assigned_to" | "created_at" | "updated_at"
+> {
+  overdue_seconds: number;
+  sla_state: "overdue";
+  assignee_username?: string | null;
+  line_id: string;
+  import_id: string;
+  match_status: AssetReviewBillingReviewTask["match_status"];
 }
 
 export interface AssetReviewBillingReviewTaskDetail extends AssetReviewBillingReviewTask {
@@ -1395,10 +1449,72 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/unmatched-model-invocations${query ? `?${query}` : ""}`,
     );
   },
-  generateBillingReviewTasks: (projectId: string, importId?: string) =>
-    request<{ created: number; total: number }>(
+  generateBillingReviewTasks: (projectId: string, importId?: string, taskType?: string) =>
+    request<{ created: number; total: number; sla_assigned?: number }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/generate`,
-      { method: "POST", body: JSON.stringify(importId ? { import_id: importId } : {}) },
+      { method: "POST", body: JSON.stringify({
+        ...(importId ? { import_id: importId } : {}),
+        ...(taskType ? { task_type: taskType } : {}),
+      }) },
+    ),
+  listBillingSlaPolicies: (projectId: string, enabled?: boolean) => {
+    const query = enabled === undefined ? "" : `?enabled=${enabled}`;
+    return request<{ items: AssetReviewBillingSlaPolicy[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-sla-policies${query}`,
+    );
+  },
+  saveBillingSlaPolicy: (
+    projectId: string,
+    body: { task_type: string; duration_seconds: number; enabled?: boolean; policy_id?: string },
+  ) => request<AssetReviewBillingSlaPolicy>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-sla-policies`,
+    { method: "POST", body: JSON.stringify(body) },
+  ),
+  listBillingSlaPolicyRevisions: (projectId: string, policyId: string, limit = 50, offset = 0) =>
+    request<{ items: AssetReviewBillingSlaPolicyRevision[]; total: number; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-sla-policies/${encodeURIComponent(policyId)}/revisions?limit=${limit}&offset=${offset}`,
+    ),
+  listOverdueBillingReviewTasks: (
+    projectId: string, filters: { assignedTo?: number; asOf?: number; limit?: number; offset?: number } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (filters.assignedTo !== undefined) params.set("assigned_to", String(filters.assignedTo));
+    if (filters.asOf !== undefined) params.set("as_of", String(filters.asOf));
+    if (filters.limit !== undefined) params.set("limit", String(filters.limit));
+    if (filters.offset !== undefined) params.set("offset", String(filters.offset));
+    const query = params.toString();
+    return request<{ items: AssetReviewBillingOverdueTask[]; total: number; as_of: number; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/overdue${query ? `?${query}` : ""}`,
+    );
+  },
+  createBillingTaskExtensionRequest: (
+    projectId: string, taskId: string, body: { requested_due_at: number; rationale: string },
+  ) => request<AssetReviewBillingTaskExtensionRequest>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}/extension-requests`,
+    { method: "POST", body: JSON.stringify(body) },
+  ),
+  listBillingTaskExtensionRequests: (
+    projectId: string, filters: { taskId?: string; status?: "pending" | "approved" | "rejected"; limit?: number; offset?: number } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (filters.taskId) params.set("task_id", filters.taskId);
+    if (filters.status) params.set("status", filters.status);
+    if (filters.limit !== undefined) params.set("limit", String(filters.limit));
+    if (filters.offset !== undefined) params.set("offset", String(filters.offset));
+    const query = params.toString();
+    return request<{ items: AssetReviewBillingTaskExtensionRequest[]; total: number; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-task-extension-requests${query ? `?${query}` : ""}`,
+    );
+  },
+  decideBillingTaskExtensionRequest: (
+    projectId: string, requestId: string, body: { decision: "approved" | "rejected"; comment?: string },
+  ) => request<AssetReviewBillingTaskExtensionRequest>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-task-extension-requests/${encodeURIComponent(requestId)}/decision`,
+    { method: "POST", body: JSON.stringify(body) },
+  ),
+  listBillingTaskExtensionEvents: (projectId: string, taskId: string, limit = 50, offset = 0) =>
+    request<{ items: Array<Record<string, unknown>>; total: number; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}/extension-events?limit=${limit}&offset=${offset}`,
     ),
   listBillingReviewTasks: (
     projectId: string,
