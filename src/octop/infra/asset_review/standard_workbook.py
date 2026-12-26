@@ -82,6 +82,12 @@ class WorkbookImportProfile:
         "状态",
     )
     key_column_tokens: tuple[str, ...] = ("id", "编码", "编号", "code")
+    role_key_columns: dict[str, tuple[str, ...]] = field(
+        default_factory=lambda: {
+            "dictionary": ("标准字段编码（Field Code）", "标准字段编码", "字段编码", "Field Code"),
+            "field_mapping": ("映射ID", "Mapping ID", "Mapping Key"),
+        }
+    )
     header_scan_rows: int = 8
     minimum_header_columns: int = 3
     minimum_data_columns: int = 2
@@ -152,6 +158,35 @@ class WorkbookImportProfile:
                 roles[role_name] = tuple(normalized_aliases)
             else:
                 roles.pop(role_name, None)
+        role_key_columns_raw = raw.get("role_key_columns", defaults.role_key_columns)
+        if not isinstance(role_key_columns_raw, dict):
+            raise ValueError("asset_review_workbook.role_key_columns must be an object")
+        role_key_columns: dict[str, tuple[str, ...]] = {}
+        for role, columns in role_key_columns_raw.items():
+            if not isinstance(role, str) or not role.strip():
+                raise ValueError("asset_review_workbook.role_key_columns names must be non-empty strings")
+            role_name = role.strip()
+            if role_name not in roles:
+                raise ValueError(
+                    f"asset_review_workbook.role_key_columns references unknown role: {role_name}"
+                )
+            if isinstance(columns, str):
+                columns = [columns]
+            if not isinstance(columns, (list, tuple)):
+                raise ValueError(
+                    f"asset_review_workbook.role_key_columns.{role_name} must be a string or list"
+                )
+            normalized_columns: list[str] = []
+            for column in columns:
+                if not isinstance(column, str):
+                    raise ValueError(
+                        f"asset_review_workbook.role_key_columns.{role_name} entries must be strings"
+                    )
+                column = column.strip()
+                if column:
+                    normalized_columns.append(column)
+            if normalized_columns:
+                role_key_columns[role_name] = tuple(normalized_columns)
         limits: dict[str, int] = {}
         for name in (
             "header_scan_rows",
@@ -203,6 +238,7 @@ class WorkbookImportProfile:
                 "status_column_priority", defaults.status_column_priority
             ),
             key_column_tokens=strings("key_column_tokens", defaults.key_column_tokens),
+            role_key_columns=role_key_columns,
             **limits,
         )
 
@@ -259,8 +295,18 @@ def _header_row_index(
 
 
 def _key_column_indices(
-    headers: list[str], data_rows: list[tuple[Any, ...]], profile: WorkbookImportProfile
+    headers: list[str],
+    data_rows: list[tuple[Any, ...]],
+    profile: WorkbookImportProfile,
+    *,
+    role: str | None = None,
 ) -> list[int]:
+    preferred = profile.role_key_columns.get(role or "", ())
+    preferred_indices = [
+        index for index, header in enumerate(headers) if header in preferred
+    ]
+    if preferred_indices:
+        return preferred_indices[:1]
     candidates = [
         index
         for index, header in enumerate(headers)
@@ -358,6 +404,9 @@ def parse_standard_workbook(
             headers = [_text(value) for value in rows[header_index]]
             while headers and not headers[-1]:
                 headers.pop()
+            normalized_headers = [header.casefold() for header in headers if header]
+            if len(normalized_headers) != len(set(normalized_headers)):
+                raise ValueError(f"工作表 {title} 存在重复列名，无法安全建立字段映射")
             if (
                 not headers
                 or sum(bool(header) for header in headers) < import_profile.minimum_data_columns
@@ -388,7 +437,10 @@ def parse_standard_workbook(
 
             sheet_count = 0
             data_rows = rows[first_data_index:]
-            key_indices = _key_column_indices(headers, data_rows, import_profile)
+            role = sheet_roles.get(worksheet.title)
+            key_indices = _key_column_indices(
+                headers, data_rows, import_profile, role=role
+            )
             if len(rows) - first_data_index > import_profile.max_rows_per_sheet:
                 raise ValueError(f"工作表 {title} 数据行超过配置的限制")
 
@@ -403,7 +455,6 @@ def parse_standard_workbook(
                     if header
                 }
                 key = _item_key(headers, payload, row_index + 1, key_indices)
-                role = sheet_roles.get(worksheet.title)
                 canonical_field_code = ""
                 if role == "dictionary":
                     canonical_field_code = next(
