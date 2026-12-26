@@ -2563,7 +2563,7 @@ async def create_project_billing_review_task_note(
         note = repo.create_billing_review_task_note(
             project_id=project_id,
             task_id=task_id,
-            note_id=new_ulid(),
+            note_id=allocate_document_id(),
             created_by=user.id,
             note_type=body.note_type,
             content=body.content,
