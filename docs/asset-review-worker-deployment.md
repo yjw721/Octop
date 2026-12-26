@@ -294,9 +294,9 @@ Regression tests cover transitive dependency closure (including a diamond
 DAG), preservation of unrelated/succeeded nodes, blockers for succeeded and
 running descendants, and fail-closed handling of config/runtime node-set
 mismatches and duplicate runtime IDs. These tests are committed but have not
-been executed in this development session. The analysis is not yet exposed as
-an API or Dashboard action; those are separate authorization and presentation
-steps.
+been executed in this development session. The analysis API and Dashboard entry
+point are now implemented; the separate human approval workflow is documented
+below.
 
 
 ## 多节点失败恢复影响分析 API
