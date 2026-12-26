@@ -15,6 +15,9 @@ from octop.api.routers.asset_review import (
     create_project_billing_file_import,
     preview_project_billing_file_mapping,
     list_project_billing_mapping_profile_events,
+    validate_project_billing_mapping_profile,
+    publish_project_billing_mapping_profile,
+    list_project_billing_mapping_validations,
     list_project_billing_import_lines,
     reconcile_project_billing_import,
     save_project_billing_mapping_profile,
@@ -428,4 +431,67 @@ async def test_billing_mapping_lifecycle_history_is_project_scoped(tmp_path: Pat
             user=_user(outsider_id),
         )
     assert denied.value.status_code == 404
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_mapping_validation_api_records_full_file_and_publish_requires_pass(
+    tmp_path: Path,
+) -> None:
+    from starlette.requests import Request
+
+    pool = SqlitePool(tmp_path / "billing-mapping-validation-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(
+        username="billing-mapping-validation-owner", password_hash="hash", role="user"
+    )
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="Mapping validation API", project_type="configurable"
+    )
+    project_id = str(project["project_id"])
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="provider.api-validation",
+        mapping_version="v1",
+        field_map={
+            "external_record_key": "id", "model_ref": "model", "operation": "operation",
+            "occurred_at": "timestamp", "currency": "currency", "amount": "amount",
+        },
+        enabled=False,
+    )
+    payload = (
+        b"id,model,operation,timestamp,currency,amount\n"
+        b"row-1,model/a,generation,1800000000,USD,0.12\n"
+        b"row-2,model/b,generation,1800000001,USD,0.23\n"
+    )
+    delivered = False
+
+    async def receive():
+        nonlocal delivered
+        if delivered:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        delivered = True
+        return {"type": "http.request", "body": payload, "more_body": False}
+
+    request = Request(
+        {"type": "http", "method": "POST", "path": "/", "headers": []}, receive,
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    validation = await validate_project_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping["mapping_id"], request=request,
+        filename="provider.csv", sheet_name=None, server=server, user=_user(owner_id),
+    )
+    assert validation["validation"]["validation_status"] == "passed"
+    assert validation["validation"]["record_count"] == 2
+    history = await list_project_billing_mapping_validations(
+        project_id=project_id, mapping_id=mapping["mapping_id"], limit=10, offset=0,
+        server=server, user=_user(owner_id),
+    )
+    assert history["total"] == 1
+    published = await publish_project_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping["mapping_id"],
+        server=server, user=_user(owner_id),
+    )
+    assert published["mapping"]["enabled"] is True
     pool.close()
