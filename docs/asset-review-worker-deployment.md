@@ -403,3 +403,19 @@ identity returns `invalid_lookup_contract` without calling the adapter. This
 prevents a provider adapter from accidentally performing a broad or ambiguous
 lookup. Neither timeout nor missing identity proves that the provider did not
 execute the original operation; the effect remains pending external verification.
+
+
+## Chapter-generation cancellation and ambiguous provider outcomes
+
+A local coroutine cancellation (including Worker shutdown or lease-loss
+cancellation) does not establish that a remote model provider stopped processing
+the request. Chapter generation now writes a model-invocation audit record before
+propagating cancellation, using the existing `timed_out` storage status and the
+explicit error category `cancelled_outcome_unknown`. Provider timeout is
+similarly tagged `timeout_outcome_unknown`. These labels mean the remote outcome
+is ambiguous; they are not proof of provider-side cancellation or failure.
+
+The cancellation path does not retry the model call, does not create a chapter
+draft, and does not mark an external side effect as failed. The invocation audit
+contains only prompt/response digests and metadata, never raw prompt or response
+content.
