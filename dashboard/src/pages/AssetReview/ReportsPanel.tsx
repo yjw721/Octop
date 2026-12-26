@@ -408,7 +408,7 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                           })();
                         }}
                       >
-                        提交独立审核
+                        {detail.workflow_status === "rectification" ? "重新报送审核" : "提交独立审核"}
                       </Button>
                     </>
                   ) : null}
