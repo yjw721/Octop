@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+
+from octop.infra.asset_review.billing_notification_providers import (
+    BillingNotificationProviderRegistry,
+)
+from octop.infra.asset_review.billing_notification_worker import (
+    BillingNotificationWorkerService,
+)
+
+
+class FakeProvider:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+        self.sent: list[dict[str, Any]] = []
+
+    async def send(self, notification):
+        if self.error is not None:
+            raise self.error
+        self.sent.append(dict(notification))
+
+
+class FakeRepository:
+    def __init__(self, items: list[dict[str, Any]]) -> None:
+        self.items = list(items)
+        self.claim_calls: list[dict[str, Any]] = []
+        self.finished: list[dict[str, Any]] = []
+
+    def claim_billing_notifications(self, **kwargs):
+        self.claim_calls.append(kwargs)
+        available = [
+            item for item in self.items
+            if item["channel_key"] in kwargs["channel_keys"]
+        ][:kwargs["limit"]]
+        self.items = [item for item in self.items if item not in available]
+        return available
+
+    def finish_billing_notification(self, **kwargs):
+        self.finished.append(kwargs)
+        return kwargs
+
+
+def _notification(notification_id: str, channel_key: str = "internal.test") -> dict[str, Any]:
+    return {
+        "notification_id": notification_id,
+        "project_id": "project-one",
+        "task_id": "task-one",
+        "channel_key": channel_key,
+        "dedupe_key": f"dedupe-{notification_id}",
+        "attempt_count": 1,
+        "payload": {},
+    }
+
+
+def _registry(provider: FakeProvider) -> BillingNotificationProviderRegistry:
+    registry = BillingNotificationProviderRegistry()
+    registry.register("internal.test", provider)
+    return registry
+
+
+@pytest.mark.asyncio
+async def test_worker_delivers_only_registered_channels_and_records_success() -> None:
+    provider = FakeProvider()
+    repository = FakeRepository([
+        _notification("notification-one"),
+        _notification("notification-two", "unregistered.channel"),
+    ])
+    worker = BillingNotificationWorkerService(
+        repository=repository,
+        providers=_registry(provider),
+        worker_id="notification-worker",
+    )
+
+    processed = await worker.run_once()
+
+    assert processed == 1
+    assert [item["notification_id"] for item in provider.sent] == ["notification-one"]
+    assert repository.claim_calls[0]["channel_keys"] == ("internal.test",)
+    assert repository.finished == [{
+        "notification_id": "notification-one",
+        "worker_id": "notification-worker",
+        "succeeded": True,
+        "max_attempts": 5,
+    }]
+
+
+@pytest.mark.asyncio
+async def test_worker_uses_exponential_retry_and_dead_letter_limit() -> None:
+    provider = FakeProvider(RuntimeError("provider unavailable"))
+    repository = FakeRepository([_notification("notification-one")])
+    worker = BillingNotificationWorkerService(
+        repository=repository,
+        providers=_registry(provider),
+        worker_id="notification-worker",
+        retry_base_seconds=7,
+        retry_max_seconds=20,
+        max_attempts=4,
+    )
+
+    await worker.run_once()
+
+    assert repository.finished[0]["succeeded"] is False
+    assert repository.finished[0]["retry_after_seconds"] == 7
+    assert repository.finished[0]["max_attempts"] == 4
+
+
+def test_worker_requires_explicit_provider_and_validates_configuration() -> None:
+    registry = BillingNotificationProviderRegistry()
+    with pytest.raises(ValueError, match="at least one registered provider"):
+        BillingNotificationWorkerService(
+            repository=FakeRepository([]),
+            providers=registry,
+            worker_id="notification-worker",
+        )
+
+    provider = FakeProvider()
+    registry.register("internal.test", provider)
+    with pytest.raises(ValueError, match="batch_size"):
+        BillingNotificationWorkerService(
+            repository=FakeRepository([]),
+            providers=registry,
+            worker_id="notification-worker",
+            batch_size=0,
+        )
+
+
+def test_provider_registry_rejects_invalid_and_duplicate_channel_keys() -> None:
+    registry = BillingNotificationProviderRegistry()
+    provider = FakeProvider()
+    with pytest.raises(ValueError, match="stable provider identifier"):
+        registry.register("", provider)
+    registry.register("internal.test", provider)
+    with pytest.raises(ValueError, match="already registered"):
+        registry.register("internal.test", provider)
+    assert registry.channel_keys == ("internal.test",)
