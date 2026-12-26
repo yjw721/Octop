@@ -500,6 +500,77 @@ describe("assetReviewApi billing SLA contracts", () => {
     );
   });
 
+  it("creates extension requests, filters the approval inbox, and reads immutable extension events", async () => {
+    vi.mocked(request)
+      .mockResolvedValueOnce({
+        request_id: "extension-one",
+        project_id: "project-one",
+        task_id: "task-one",
+        requested_by: 9,
+        current_due_at: 2000,
+        requested_due_at: 5000,
+        rationale: "additional evidence review",
+        status: "pending",
+        decision_comment: "",
+        created_at: 1000,
+      });
+    const created = await assetReviewApi.createBillingTaskExtensionRequest(
+      "project-one",
+      "task-one",
+      { requested_due_at: 5000, rationale: "additional evidence review" },
+    );
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/billing-review-tasks/task-one/extension-requests",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          requested_due_at: 5000,
+          rationale: "additional evidence review",
+        }),
+      },
+    );
+    expect(created.status).toBe("pending");
+
+    vi.mocked(request).mockResolvedValueOnce({
+      items: [created],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    });
+    const pending = await assetReviewApi.listBillingTaskExtensionRequests("project-one", {
+      status: "pending",
+      limit: 20,
+      offset: 0,
+    });
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project-one/billing-task-extension-requests?status=pending&limit=20&offset=0",
+    );
+    expect(pending.items[0].request_id).toBe("extension-one");
+
+    vi.mocked(request).mockResolvedValueOnce({
+      items: [{
+        event_id: "event-one",
+        event_type: "approved",
+        from_due_at: 2000,
+        to_due_at: 5000,
+        actor_user_id: 3,
+        comment: "evidence review justified",
+        created_at: 1100,
+      }],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    });
+    const events = await assetReviewApi.listBillingTaskExtensionEvents(
+      "project-one",
+      "task-one",
+    );
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project-one/billing-review-tasks/task-one/extension-events?limit=50&offset=0",
+    );
+    expect(events.items[0].event_type).toBe("approved");
+  });
+
   it("queries overdue tasks and submits deadline extension decisions", async () => {
     vi.mocked(request).mockResolvedValueOnce({
       items: [{ task_id: "task-one", sla_state: "overdue", overdue_seconds: 60 }],
