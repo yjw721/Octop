@@ -2169,6 +2169,93 @@ class AssetReviewRepo:
             rows = conn.execute(query, tuple(params)).fetchall()
         return [dict(row) for row in rows]
 
+    def summarize_model_invocations(
+        self,
+        *,
+        project_id: str,
+        report_id: str | None = None,
+        created_after: int | None = None,
+        created_before: int | None = None,
+    ) -> dict[str, Any]:
+        """Aggregate project model telemetry without exposing prompt/response content."""
+        if not project_id.strip():
+            raise ValueError("project_id is required")
+        if created_after is not None and created_after < 0:
+            raise ValueError("created_after cannot be negative")
+        if created_before is not None and created_before < 0:
+            raise ValueError("created_before cannot be negative")
+        if created_after is not None and created_before is not None and created_after >= created_before:
+            raise ValueError("created_after must be earlier than created_before")
+        where = ["project_id = ?"]
+        params: list[Any] = [project_id]
+        if report_id is not None:
+            where.append("report_id = ?")
+            params.append(report_id)
+        if created_after is not None:
+            where.append("created_at >= ?")
+            params.append(int(created_after))
+        if created_before is not None:
+            where.append("created_at < ?")
+            params.append(int(created_before))
+        predicate = " AND ".join(where)
+        aggregate_sql = (
+            "SELECT COUNT(*) AS invocation_count, "
+            "SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS succeeded_count, "
+            "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_count, "
+            "SUM(CASE WHEN status = 'timed_out' THEN 1 ELSE 0 END) AS timed_out_count, "
+            "COALESCE(SUM(input_tokens), 0) AS input_tokens, "
+            "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
+            "COALESCE(SUM(total_tokens), 0) AS total_tokens, "
+            "COUNT(total_tokens) AS usage_reported_count, "
+            "COALESCE(AVG(latency_ms), 0) AS average_latency_ms "
+            f"FROM asset_review_model_invocations WHERE {predicate}"
+        )
+        grouped_queries = {
+            "by_model": (
+                "model_ref",
+                "SELECT model_ref AS group_key, COUNT(*) AS invocation_count, "
+                "COALESCE(SUM(total_tokens), 0) AS total_tokens, "
+                "COALESCE(AVG(latency_ms), 0) AS average_latency_ms "
+                f"FROM asset_review_model_invocations WHERE {predicate} "
+                "GROUP BY model_ref ORDER BY invocation_count DESC, model_ref ASC",
+            ),
+            "by_operation": (
+                "operation",
+                "SELECT operation AS group_key, COUNT(*) AS invocation_count, "
+                "COALESCE(SUM(total_tokens), 0) AS total_tokens, "
+                "COALESCE(AVG(latency_ms), 0) AS average_latency_ms "
+                f"FROM asset_review_model_invocations WHERE {predicate} "
+                "GROUP BY operation ORDER BY invocation_count DESC, operation ASC",
+            ),
+        }
+        with self._db.connect() as conn:
+            aggregate = dict(conn.execute(aggregate_sql, tuple(params)).fetchone())
+            grouped = {
+                name: [dict(row) for row in conn.execute(sql, tuple(params)).fetchall()]
+                for name, (_, sql) in grouped_queries.items()
+            }
+        for key in (
+            "invocation_count", "succeeded_count", "failed_count", "timed_out_count",
+            "input_tokens", "output_tokens", "total_tokens", "usage_reported_count",
+        ):
+            aggregate[key] = int(aggregate.get(key) or 0)
+        aggregate["average_latency_ms"] = round(float(aggregate.get("average_latency_ms") or 0), 2)
+        for name, (key, _) in grouped_queries.items():
+            for item in grouped[name]:
+                item[key] = item.pop("group_key")
+                item["invocation_count"] = int(item["invocation_count"])
+                item["total_tokens"] = int(item["total_tokens"] or 0)
+                item["average_latency_ms"] = round(float(item["average_latency_ms"] or 0), 2)
+        return {
+            **aggregate,
+            **grouped,
+            "filters": {
+                "report_id": report_id,
+                "created_after": created_after,
+                "created_before": created_before,
+            },
+        }
+
     def create_workflow_run(
         self,
         *,
