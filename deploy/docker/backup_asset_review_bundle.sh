@@ -32,16 +32,26 @@ esac
 mkdir -p "$OUTPUT_DIR"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
 BATCH_DIR="$OUTPUT_DIR/$BATCH_ID"
-STAGE_DIR="$(mktemp -d "$OUTPUT_DIR/.$BATCH_ID.staging.XXXXXXXX")"
+STAGE_DIR=""
 BATCH_DIR_CREATED=false
 COMPLETE=false
+LOCK_ROOT="${TMPDIR:-/tmp}"
+LOCK_KEY="$(printf %s "$PROJECT_NAME-$PG_DB" | sha256sum)"
+LOCK_KEY="${LOCK_KEY:0:24}"
+LOCK_DIR="$LOCK_ROOT/octop-restore-$LOCK_KEY.lock"
+mkdir "$LOCK_DIR" 2>/dev/null || {
+    echo "A database backup or restore may already be running (lock: $LOCK_DIR)." >&2
+    exit 1
+}
 cleanup() {
-    rm -rf "$STAGE_DIR"
+    if [ -n "$STAGE_DIR" ]; then rm -rf "$STAGE_DIR"; fi
     if [ "$BATCH_DIR_CREATED" = true ] && [ "$COMPLETE" != true ]; then
         rm -rf "$BATCH_DIR"
     fi
+    rmdir "$LOCK_DIR" 2>/dev/null || true
 }
 trap cleanup EXIT
+STAGE_DIR="$(mktemp -d "$OUTPUT_DIR/.$BATCH_ID.staging.XXXXXXXX")"
 chmod 700 "$STAGE_DIR"
 
 compose() {
