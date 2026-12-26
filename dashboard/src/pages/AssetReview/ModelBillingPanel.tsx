@@ -25,6 +25,8 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [recordsText, setRecordsText] = useState("");
   const [billingFile, setBillingFile] = useState<File>();
   const [sheetName, setSheetName] = useState("");
+  const [mappingPreview, setMappingPreview] = useState<Awaited<ReturnType<typeof assetReviewApi.previewBillingFileMapping>>>();
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [linesOpen, setLinesOpen] = useState(false);
   const [activeImportId, setActiveImportId] = useState<string>();
   const [linePage, setLinePage] = useState(1);
@@ -108,6 +110,25 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       message.error(error instanceof Error ? error.message : "账单暂存失败");
     } finally {
       setImportLoading(false);
+    }
+  };
+
+  const previewFileMapping = async () => {
+    if (!selectedMapping || !billingFile) {
+      message.warning("请选择字段映射版本和账单文件");
+      return;
+    }
+    setPreviewLoading(true);
+    try {
+      const result = await assetReviewApi.previewBillingFileMapping(
+        projectId, selectedMapping, billingFile, sheetName.trim() || undefined,
+      );
+      setMappingPreview(result);
+      message.success("字段映射预览完成，尚未创建导入批次");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "字段映射预览失败");
+    } finally {
+      setPreviewLoading(false);
     }
   };
 
@@ -291,6 +312,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             onChange={(event) => setSheetName(event.target.value)}
             style={{ width: 260 }}
           />
+          <Button onClick={() => void previewFileMapping()} loading={previewLoading} disabled={!selectedMapping || !billingFile}>预览字段映射</Button>
           <Button
             onClick={() => void stageFileImport()}
             loading={importLoading}
@@ -299,6 +321,31 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             上传 CSV/XLSX 并暂存
           </Button>
         </Space>
+        {mappingPreview && (
+          <Card size="small" title={`映射预览：${mappingPreview.provider_key} · ${mappingPreview.mapping_version}`} style={{ marginBottom: 12 }}>
+            <Space wrap>
+              <Tag color="blue">总记录 {mappingPreview.total_record_count}</Tag>
+              <Tag>样本 {mappingPreview.sample_count}</Tag>
+              <Tag color={mappingPreview.missing_mapping_fields.length ? "error" : "success"}>
+                未配置必需字段 {mappingPreview.missing_mapping_fields.length}
+              </Tag>
+            </Space>
+            {mappingPreview.missing_mapping_fields.length > 0 && (
+              <Alert type="error" showIcon style={{ marginTop: 8 }}
+                message={`字段映射缺少：${mappingPreview.missing_mapping_fields.join("、")}`} />
+            )}
+            <Table size="small" rowKey="record_index" pagination={false}
+              dataSource={mappingPreview.samples}
+              columns={[
+                { title: "行号", dataIndex: "record_index", key: "record_index" },
+                { title: "标准化字段预览", key: "normalized", render: (_, row) => <Typography.Text code>{JSON.stringify(row.normalized)}</Typography.Text> },
+                { title: "缺失值", key: "missing", render: (_, row) => row.missing_values.length ? <Tag color="warning">{row.missing_values.join("、")}</Tag> : <Tag color="success">样本必需值齐全</Tag> },
+              ]}
+              scroll={{ x: 700 }}
+            />
+            <Typography.Text type="secondary">此预览不会写入数据库。请核对字段含义与样本值后，再执行文件暂存。</Typography.Text>
+          </Card>
+        )}
         <Typography.Text type="secondary">
           文件按原始列名解析，必须使用已配置的字段映射版本；多工作表 Excel 需明确指定工作表。仅支持 UTF-8 CSV 和 XLSX。
         </Typography.Text>
