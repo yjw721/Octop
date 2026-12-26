@@ -2,6 +2,8 @@
 ALTER TABLE asset_review_billing_review_tasks ADD COLUMN task_type TEXT;
 ALTER TABLE asset_review_billing_review_tasks ADD COLUMN sla_policy_id TEXT;
 ALTER TABLE asset_review_billing_review_tasks ADD COLUMN due_at BIGINT;
+CREATE UNIQUE INDEX uq_asset_review_billing_review_tasks_project_task
+  ON asset_review_billing_review_tasks(project_id, task_id);
 CREATE INDEX idx_asset_review_billing_review_tasks_due
   ON asset_review_billing_review_tasks(project_id, due_at, status);
 
@@ -23,7 +25,7 @@ CREATE INDEX idx_asset_review_billing_sla_policies_project
 CREATE TABLE asset_review_billing_task_extension_requests (
   request_id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES asset_review_projects(project_id) ON DELETE CASCADE,
-  task_id TEXT NOT NULL REFERENCES asset_review_billing_review_tasks(task_id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL,
   requested_by BIGINT NOT NULL REFERENCES users(id),
   current_due_at BIGINT,
   requested_due_at BIGINT NOT NULL,
@@ -34,6 +36,8 @@ CREATE TABLE asset_review_billing_task_extension_requests (
   created_at BIGINT NOT NULL,
   decided_at BIGINT,
   UNIQUE(project_id, task_id, request_id),
+  FOREIGN KEY(project_id, task_id)
+    REFERENCES asset_review_billing_review_tasks(project_id, task_id) ON DELETE CASCADE,
   CHECK (requested_due_at > COALESCE(current_due_at, 0)),
   CHECK (
     (status = 'pending' AND decided_by IS NULL AND decided_at IS NULL)
@@ -48,15 +52,19 @@ CREATE INDEX idx_asset_review_billing_task_extensions
 
 CREATE TABLE asset_review_billing_task_extension_events (
   event_id TEXT PRIMARY KEY,
-  request_id TEXT NOT NULL REFERENCES asset_review_billing_task_extension_requests(request_id) ON DELETE RESTRICT,
+  request_id TEXT NOT NULL,
   project_id TEXT NOT NULL REFERENCES asset_review_projects(project_id) ON DELETE CASCADE,
-  task_id TEXT NOT NULL REFERENCES asset_review_billing_review_tasks(task_id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL,
   actor_user_id BIGINT NOT NULL REFERENCES users(id),
   event_type TEXT NOT NULL CHECK (event_type IN ('requested', 'approved', 'rejected')),
   from_due_at BIGINT,
   to_due_at BIGINT NOT NULL,
   comment TEXT NOT NULL DEFAULT '',
-  created_at BIGINT NOT NULL
+  created_at BIGINT NOT NULL,
+  FOREIGN KEY(project_id, task_id)
+    REFERENCES asset_review_billing_review_tasks(project_id, task_id) ON DELETE CASCADE,
+  FOREIGN KEY(project_id, task_id, request_id)
+    REFERENCES asset_review_billing_task_extension_requests(project_id, task_id, request_id) ON DELETE RESTRICT
 );
 CREATE INDEX idx_asset_review_billing_task_extension_events
   ON asset_review_billing_task_extension_events(project_id, task_id, created_at DESC);
