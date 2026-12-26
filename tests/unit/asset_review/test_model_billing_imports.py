@@ -867,6 +867,67 @@ def test_list_unbilled_model_invocations_is_project_scoped_and_filterable(tmp_pa
     pool.close()
 
 
+
+def test_bulk_assign_billing_review_tasks_is_atomic_and_idempotent(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="bulk-task-feed",
+        model_provider_name="provider", mapping_version="v1",
+        field_map={"external_record_key": "id", "provider_request_id": "request_id",
+                   "model_ref": "model", "operation": "operation",
+                   "currency": "currency", "amount": "amount"},
+    )
+    for latency in (1, 2):
+        repo.record_model_invocation(
+            project_id=project_id, report_id=None, actor_user_id=owner_id,
+            model_ref="provider/model-a", operation="generation",
+            provider_request_id="bulk-request", status="succeeded", latency_ms=latency,
+        )
+    records = [
+        {"id": f"bulk-row-{index}", "request_id": "bulk-request",
+         "model": "provider/model-a", "operation": "generation",
+         "currency": "USD", "amount": "0.1"}
+        for index in (1, 2)
+    ]
+    digest = hashlib.sha256(__import__("json").dumps(
+        records, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="bulk-tasks.json", source_sha256=digest, records=records,
+    )
+    repo.reconcile_billing_import(
+        project_id=project_id, import_id=staged["import_id"], actor_user_id=owner_id,
+    )
+    repo.generate_billing_review_tasks(
+        project_id=project_id, actor_user_id=owner_id, import_id=staged["import_id"],
+    )
+    task_ids = [
+        item["task_id"] for item in repo.list_billing_review_tasks(
+            project_id=project_id, import_id=staged["import_id"],
+        )["items"]
+    ]
+    assert len(task_ids) == 2
+    first = repo.bulk_assign_billing_review_tasks(
+        project_id=project_id, actor_user_id=owner_id,
+        task_ids=task_ids, assigned_to=owner_id, comment="批量分配",
+    )
+    second = repo.bulk_assign_billing_review_tasks(
+        project_id=project_id, actor_user_id=owner_id,
+        task_ids=task_ids, assigned_to=owner_id, comment="重复提交",
+    )
+    assert first == {"updated": 2, "unchanged": 0, "total": 2}
+    assert second == {"updated": 0, "unchanged": 2, "total": 2}
+    tasks = repo.list_billing_review_tasks(project_id=project_id, import_id=staged["import_id"])["items"]
+    assert all(task["status"] == "assigned" and task["assigned_to"] == owner_id for task in tasks)
+    with pytest.raises(ValueError, match="completed or cancelled"):
+        repo.bulk_assign_billing_review_tasks(
+            project_id=project_id, actor_user_id=owner_id,
+            task_ids=[task_ids[0]], assigned_to=owner_id,
+        )
+    pool.close()
+
+
 def test_billing_review_task_queue_is_idempotent_assignable_and_auditable(tmp_path: Path) -> None:
     pool, repo, owner_id, project_id = _setup(tmp_path)
     mapping = repo.save_billing_mapping_profile(
