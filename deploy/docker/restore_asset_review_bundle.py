@@ -305,11 +305,11 @@ def seal_snapshot(args: argparse.Namespace) -> int:
     checksum_path = batch_dir / "manifest.json.sha256"
     with manifest_path.open("x", encoding="utf-8") as stream:
         json.dump(manifest, stream, ensure_ascii=False, sort_keys=True, indent=2)
-        stream.write("\\n")
+        stream.write("\n")
     os.chmod(manifest_path, 0o600)
     manifest_sha, _ = _digest(manifest_path)
     with checksum_path.open("x", encoding="ascii") as stream:
-        stream.write(f"{manifest_sha}  manifest.json\\n")
+        stream.write(f"{manifest_sha}  manifest.json\n")
     os.chmod(checksum_path, 0o600)
     print(json.dumps({"batch_id": batch_id, "manifest_sha256": manifest_sha}, sort_keys=True))
     return 0
