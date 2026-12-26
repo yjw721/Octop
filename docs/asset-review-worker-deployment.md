@@ -870,3 +870,19 @@ The default remains disabled. Do not enable the flag until a real provider,
 secret management, consent/recipient policy, network egress policy and
 operational monitoring have been reviewed. Notification delivery is best-effort
 and must never block report writing, review decisions or report issuance.
+
+### Pre-send task and lease revalidation
+
+After claiming an outbox row and immediately before calling a provider, the
+worker rechecks the notification lease owner/expiry and the current review-task
+state and deadline in a database transaction. If the task is no longer active
+or its deadline differs from the deadline captured by the notification, the
+processing notification is cancelled, its lease is released and an immutable
+cancellation event is recorded. A worker whose lease has expired or been
+reassigned does not send the notification.
+
+This is a best-effort guard against changes committed between claim and send.
+The task can still change after the validation transaction commits and before
+the remote provider accepts the message; local database state and a remote
+notification API cannot be committed atomically. Providers should therefore
+keep messages concise and include a link to the live task state where supported.
