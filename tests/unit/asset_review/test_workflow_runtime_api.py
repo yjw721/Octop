@@ -14,6 +14,7 @@ from octop.api.routers.asset_review import (
     enqueue_report_section_generation,
     get_workflow_run_detail,
     list_project_workflow_runs,
+    list_project_model_invocation_summary,
     retry_workflow_run,
 )
 from octop.infra.db.migrate import run_migrations
@@ -453,5 +454,52 @@ async def test_cancelled_chapter_generation_records_ambiguous_provider_outcome(
         assert invocations[0]["error_category"] == "cancelled_outcome_unknown"
         assert invocations[0]["workflow_run_id"] is None
         assert invocations[0]["node_execution_id"] is None
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_model_invocation_summary_api_enforces_project_scope(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "model-invocation-summary-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(
+        username="model-summary-owner", password_hash="hash", role="user"
+    )
+    outsider_id = users.create(
+        username="model-summary-outsider", password_hash="hash", role="user"
+    )
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Model summary API project",
+        project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    repo.record_model_invocation(
+        project_id=project_id, report_id=None, actor_user_id=owner_id,
+        model_ref="configured-local/model", operation="chapter_generation",
+        status="succeeded", latency_ms=125, input_tokens=4, output_tokens=6,
+        total_tokens=10,
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    try:
+        result = await list_project_model_invocation_summary(
+            project_id, server=server, user=_user(owner_id)
+        )
+        assert result["summary"]["invocation_count"] == 1
+        assert result["summary"]["total_tokens"] == 10
+        assert result["summary"]["by_model"][0]["model_ref"] == "configured-local/model"
+        with pytest.raises(HTTPException) as denied:
+            await list_project_model_invocation_summary(
+                project_id, server=server, user=_user(outsider_id)
+            )
+        assert denied.value.status_code == 404
+        with pytest.raises(HTTPException) as invalid:
+            await list_project_model_invocation_summary(
+                project_id, created_after=200, created_before=100,
+                server=server, user=_user(owner_id),
+            )
+        assert invalid.value.status_code == 422
     finally:
         pool.close()
