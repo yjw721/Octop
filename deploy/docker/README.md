@@ -12,7 +12,10 @@ This directory contains the Docker build and deployment assets for Octop.
 | `../.dockerignore` | Build context ignore rules (applies to both Podman and BuildKit) |
 | `docker_build.sh` | Build image from source (BuildKit cache enabled by default) |
 | `docker-compose.yml` | One-command local / self-hosted deployment |
-| `docker-compose.asset-review-workers.yml` | Optional three-process Asset Review deployment overlay (shared PostgreSQL required) |\n| `docker-compose.asset-review-offline.yml` | Offline stack overlay with a local PostgreSQL/pgvector service |\n| `export_asset_review_offline.sh` | Export application + PostgreSQL images and checksummed offline installation archive |\n| `asset-review-offline.env.example` | Offline deployment environment template (no real secrets) |
+| `docker-compose.asset-review-workers.yml` | Optional three-process Asset Review deployment overlay (shared PostgreSQL required) |
+| `docker-compose.asset-review-offline.yml` | Offline stack overlay with a local PostgreSQL/pgvector service |
+| `export_asset_review_offline.sh` | Export application + PostgreSQL images and checksummed offline installation archive |
+| `asset-review-offline.env.example` | Offline deployment environment template (no real secrets) |
 | `docker-compose.cn.yml` | Same stack, pulls `ghcr.nju.edu.cn/tencentcloud/octop:latest` (no local build) |
 | `docker-compose.postgres.yml` | PostgreSQL (+ pgvector) for dual-backend dev/tests |
 | `docker-compose.cluster.yml` | Lab: one PostgreSQL and two Octop processes with separate data directories |
