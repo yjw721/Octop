@@ -1,13 +1,20 @@
+-- Composite uniqueness allows the database to enforce same-task relationships.
+CREATE UNIQUE INDEX uq_asset_review_billing_task_evidence_scope
+  ON asset_review_billing_review_task_evidence(project_id, task_id, evidence_id);
 -- Append-only review notes and evidence associations for billing review tasks.
 CREATE TABLE asset_review_billing_review_task_notes (
   note_id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES asset_review_projects(project_id) ON DELETE CASCADE,
   task_id TEXT NOT NULL REFERENCES asset_review_billing_review_tasks(task_id) ON DELETE CASCADE,
-  parent_note_id TEXT REFERENCES asset_review_billing_review_task_notes(note_id) ON DELETE RESTRICT,
+  parent_note_id TEXT,
   note_type TEXT NOT NULL CHECK (note_type IN ('review', 'reply', 'decision')),
   content TEXT NOT NULL CHECK (length(trim(content)) > 0),
   created_by BIGINT NOT NULL,
-  created_at BIGINT NOT NULL
+  created_at BIGINT NOT NULL,
+  UNIQUE (project_id, task_id, note_id),
+  FOREIGN KEY (parent_note_id, project_id, task_id)
+    REFERENCES asset_review_billing_review_task_notes(note_id, project_id, task_id)
+    ON DELETE RESTRICT
 );
 CREATE INDEX idx_asset_review_billing_task_notes
   ON asset_review_billing_review_task_notes(project_id, task_id, created_at DESC, note_id DESC);
