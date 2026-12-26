@@ -2487,6 +2487,7 @@ async def generate_report_section(
                 (prompt["system"] + "\n" + prompt["user"]).encode("utf-8")
             ).hexdigest(),
             response_sha256=invocation_result.response_sha256,
+            provider_request_id=invocation_result.provider_request_id,
             status="succeeded",
             latency_ms=elapsed_ms,
             input_tokens=int(input_tokens) if input_tokens is not None else None,
