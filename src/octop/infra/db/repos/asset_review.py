@@ -2372,21 +2372,22 @@ class AssetReviewRepo:
                 ).fetchone()
                 if existing is None:
                     raise LookupError("model budget not found")
-            if enabled:
-                overlap = conn.execute(
-                    "SELECT budget_id FROM asset_review_model_budgets "
-                    "WHERE project_id = ? AND currency = ? AND enabled = 1 "
-                    "AND period_start < ? AND period_end > ? AND budget_id <> ? LIMIT 1",
-                    (project_id, normalized_currency, period_end, period_start, target_id),
-                ).fetchone()
-                if overlap is not None:
-                    raise ValueError("enabled budgets for the same project and currency cannot overlap")
             project_sql = "SELECT project_id FROM asset_review_projects WHERE project_id = ?"
             if self._db.dialect == "postgresql":
                 project_sql += " FOR UPDATE"
             project_row = conn.execute(project_sql, (project_id,)).fetchone()
             if project_row is None:
                 raise LookupError("project not found")
+            if enabled:
+                enabled_predicate = "enabled = TRUE" if self._db.dialect == "postgresql" else "enabled = 1"
+                overlap = conn.execute(
+                    "SELECT budget_id FROM asset_review_model_budgets "
+                    f"WHERE project_id = ? AND currency = ? AND {enabled_predicate} "
+                    "AND period_start < ? AND period_end > ? AND budget_id <> ? LIMIT 1",
+                    (project_id, normalized_currency, period_end, period_start, target_id),
+                ).fetchone()
+                if overlap is not None:
+                    raise ValueError("enabled budgets for the same project and currency cannot overlap")
             values = (
                 normalized_currency, normalized_amount, int(period_start), int(period_end),
                 json.dumps(normalized_thresholds, separators=(",", ":")), bool(enabled), now,
