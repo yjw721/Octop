@@ -663,7 +663,6 @@ export const assetReviewApi = {
     body: {
       mapping_id: string;
       source_filename: string;
-      source_sha256: string;
       records: Array<Record<string, unknown>>;
     },
   ) =>
