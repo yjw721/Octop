@@ -334,6 +334,20 @@ describe("assetReviewApi billing import contracts", () => {
     );
   });
 
+  it("retrieves detailed billing task evidence", async () => {
+    vi.mocked(request).mockResolvedValueOnce({
+      task_id: "task-1", billing_line: {
+        raw_record: { id: "row-1" }, normalized_record: { provider_request_id: "request-1" },
+        validation_errors: [], discrepancy: {}, candidate_invocations: [],
+      },
+    });
+    const result = await assetReviewApi.getBillingReviewTaskDetail("project one", "task/1");
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project%20one/billing-review-tasks/task%2F1",
+    );
+    expect(result.billing_line.raw_record).toEqual({ id: "row-1" });
+  });
+
   it("updates a billing review task and retrieves its append-only event history", async () => {
     vi.mocked(request).mockResolvedValueOnce({ task_id: "task-1", status: "assigned" });
     await assetReviewApi.updateBillingReviewTask("project one", "task/1", {
