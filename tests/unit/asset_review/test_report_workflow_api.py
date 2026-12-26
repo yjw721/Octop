@@ -63,6 +63,12 @@ def _report_context(tmp_path: Path):
         name="Workflow API project",
         project_type="goodwill_impairment",
     )
+    repo.add_project_member(
+        project_id=str(project["project_id"]),
+        user_id=reviewer_id,
+        role="independent_reviewer",
+        added_by=owner_id,
+    )
     document = repo.create_document(
         project_id=project["project_id"],
         filename="workflow-template.docx",
