@@ -159,3 +159,23 @@ task details. Detail expansion calls the authorized single-run endpoint and
 shows node state/attempts/failure text plus event type, actor and timestamp;
 it does not render raw node outputs or event payloads. Project membership
 authorization remains enforced by the API for both list and detail requests.
+
+
+## Workflow cancellation audit trail
+
+Cancelling a queued or running workflow now records an append-only
+`node_cancelled` event for each node that was pending, waiting for retry, or
+running when the cancellation transaction read the node set. Each event records
+the node identifier, its prior state, attempt count, requesting actor and the
+user-requested cancellation reason. The final `workflow_cancelled` event records
+the number of affected nodes. This preserves per-node cancellation history
+instead of relying only on the aggregate run status.
+
+Cancellation revokes persisted node leases and prevents a stale worker from
+acknowledging completion with its former lease token. It remains a cooperative
+cancellation boundary: an external provider call or business side effect that
+has already committed cannot be rolled back by changing the workflow state.
+Consumers must therefore continue to use business-level idempotency and must
+not interpret a cancelled run as proof that no external side effect occurred.
+The regression test verifies node-level events and actor attribution; it has
+not yet been executed in this development session.
