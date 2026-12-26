@@ -458,6 +458,7 @@ async def create_project(
         valuation_subject=body.valuation_subject,
         metadata=body.metadata,
     )
+    project["member_role"] = "project_owner"
     return {"project": project}
 
 
