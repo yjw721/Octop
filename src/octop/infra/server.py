@@ -623,7 +623,14 @@ class OctopServer:
     def database_bound(self) -> bool:
         return self.services is not None and self.app_runtime is not None
 
-    async def start(self, *, serve_background: bool = True) -> None:
+    async def start(
+        self,
+        *,
+        serve_background: bool = True,
+        enable_asset_review_workflow_worker: bool | None = None,
+        enable_asset_review_notification_worker: bool | None = None,
+        asset_review_notification_worker_id: str | None = None,
+    ) -> None:
         if self._started:
             return
         self._serve_background = serve_background
@@ -963,8 +970,13 @@ class OctopServer:
         # Compose and supervise the Asset Review durable worker only after the
         # application runtime (including UserManager) is fully available.
         # Set OCTOP_ASSET_REVIEW_WORKER_ENABLED=0 to disable it on web-only replicas.
-        worker_enabled = os.environ.get("OCTOP_ASSET_REVIEW_WORKER_ENABLED", "1").strip().lower()
-        if self._serve_background and worker_enabled not in {"0", "false", "no", "off"}:
+        worker_enabled = (
+            enable_asset_review_workflow_worker
+            if enable_asset_review_workflow_worker is not None
+            else os.environ.get("OCTOP_ASSET_REVIEW_WORKER_ENABLED", "1").strip().lower()
+            not in {"0", "false", "no", "off"}
+        )
+        if self._serve_background and worker_enabled:
             from octop.infra.asset_review.agent_registry import AgentRegistry  # noqa: PLC0415
             from octop.infra.asset_review.chapter_generation_agent import (  # noqa: PLC0415
                 register_chapter_generation_agent,
@@ -974,11 +986,17 @@ class OctopServer:
             register_chapter_generation_agent(asset_review_agents, self)
             await self.start_asset_review_worker(asset_review_agents)
 
-        notification_worker_enabled = os.environ.get(
-            "OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED", "0"
-        ).strip().lower()
-        if self._serve_background and notification_worker_enabled not in {"0", "false", "no", "off"}:
-            await self.start_asset_review_notification_worker()
+        notification_worker_enabled = (
+            enable_asset_review_notification_worker
+            if enable_asset_review_notification_worker is not None
+            else os.environ.get(
+                "OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED", "0"
+            ).strip().lower() not in {"0", "false", "no", "off"}
+        )
+        if self._serve_background and notification_worker_enabled:
+            await self.start_asset_review_notification_worker(
+                worker_id=asset_review_notification_worker_id,
+            )
 
     def _start_theme_sync_loop(self) -> None:
         from octop.infra.theme_sync import (  # noqa: PLC0415
