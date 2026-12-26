@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import stat
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,9 +29,29 @@ def _append_migration_log(log_dir: Path, record: dict[str, Any]) -> None:
     log_dir.mkdir(parents=True, exist_ok=True)
     path = log_dir / "database-migrations.jsonl"
     payload = (json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
-    descriptor = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
+    flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY
+    if os.name == "posix":
+        nofollow_flag = getattr(os, "O_NOFOLLOW", None)
+        if nofollow_flag is None:
+            raise OSError(
+                errno.ENOTSUP,
+                "Migration log cannot be opened safely without symlink protection.",
+                str(path),
+            )
+        flags |= nofollow_flag
+    flags |= getattr(os, "O_CLOEXEC", 0)
+    descriptor = os.open(path, flags, 0o600)
     try:
-        os.write(descriptor, payload)
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EINVAL, "Migration log must be a regular file", str(path))
+        if os.name == "posix":
+            os.fchmod(descriptor, 0o600)
+        remaining = memoryview(payload)
+        while remaining:
+            written = os.write(descriptor, remaining)
+            if written <= 0:
+                raise OSError(errno.EIO, "Could not append the complete migration log record")
+            remaining = remaining[written:]
     finally:
         os.close(descriptor)
 
