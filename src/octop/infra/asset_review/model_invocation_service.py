@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -21,8 +22,8 @@ class ModelInvocationRequest:
             raise ValueError("operation must not be empty")
         if not self.messages:
             raise ValueError("messages must not be empty")
-        if self.timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive")
+        if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be a finite positive number")
 
 
 @dataclass(frozen=True, slots=True)
