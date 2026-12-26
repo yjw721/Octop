@@ -1244,6 +1244,59 @@ async def get_workflow_run_detail(
     return {"run": run}
 
 
+@router.get("/workflow-runs/{run_id}/side-effects")
+async def list_workflow_run_side_effects(
+    run_id: str,
+    node_execution_id: str | None = None,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Return a permission-scoped side-effect ledger and read-only reconciliation assessment."""
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        _project_or_404(repo, str(run["project_id"]), user)
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if node_execution_id is not None and not any(
+        str(node.get("node_execution_id")) == node_execution_id
+        for node in run.get("nodes", [])
+    ):
+        raise HTTPException(status_code=404, detail="workflow node not found")
+    from octop.infra.asset_review.side_effect_reconciliation import (
+        assess_side_effect_reconciliation,
+    )
+
+    effects = repo.list_workflow_side_effects(
+        run_id=run_id, node_execution_id=node_execution_id
+    )
+    assessment = assess_side_effect_reconciliation(effects)
+    # Event metadata is retained in the ledger for audit, but this endpoint
+    # exposes only the normalized event type/actor/time and bounded metadata.
+    safe_effects = [
+        {
+            **{
+                key: value
+                for key, value in effect.items()
+                if key not in {"events", "provider_idempotency_key", "request_sha256", "response_sha256"}
+            },
+            "events": [
+                {
+                    "event_id": event["event_id"],
+                    "event_type": event["event_type"],
+                    "actor": event["actor"],
+                    "created_at": event["created_at"],
+                }
+                for event in effect.get("events", [])
+            ],
+        }
+        for effect in effects
+    ]
+    return {"items": safe_effects, "reconciliation": assessment}
+
+
 @router.get("/workflow-runs/{run_id}/recovery-analysis")
 async def analyze_workflow_run_recovery(
     run_id: str,
