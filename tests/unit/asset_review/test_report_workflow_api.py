@@ -280,6 +280,16 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
             user=_user(reviewer_id),
         )
         issue_id = created["issue"]["issue_id"]
+        requested_changes = await review_report_submission(
+            report_id,
+            ReportReview(
+                decision="request_changes",
+                comment="请补充权属证明材料后重新报送。",
+            ),
+            server=server,
+            user=_user(reviewer_id),
+        )
+        assert requested_changes["report"]["workflow_status"] == "rectification"
         preparer_id = UserRepo(pool).create(
             username="report-workflow-preparer",
             password_hash="hash",
