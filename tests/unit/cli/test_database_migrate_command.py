@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
+import pytest
 from typing import Any
 
 from click.testing import CliRunner
@@ -145,3 +147,34 @@ def test_database_migrate_refuses_when_database_is_newer_than_application(
     assert "newer than this OCTOP build" in result.output
     assert applied == []
     assert db.closed
+
+
+def test_migration_log_is_owner_only_on_posix(tmp_path: Path) -> None:
+    import os
+
+    if os.name != "posix":
+        return
+
+    from octop.cli.commands.database_migrate import _append_migration_log
+
+    _append_migration_log(tmp_path, {"event": "started"})
+    path = tmp_path / "database-migrations.jsonl"
+    assert path.stat().st_mode & 0o777 == 0o600
+    _append_migration_log(tmp_path, {"event": "succeeded"})
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_migration_log_rejects_symlink_targets_on_posix(tmp_path: Path) -> None:
+    import os
+
+    if os.name != "posix":
+        return
+
+    from octop.cli.commands.database_migrate import _append_migration_log
+
+    target = tmp_path / "unrelated"
+    target.write_text("do not alter", encoding="utf-8")
+    (tmp_path / "database-migrations.jsonl").symlink_to(target)
+    with pytest.raises(OSError):
+        _append_migration_log(tmp_path, {"event": "started"})
+    assert target.read_text(encoding="utf-8") == "do not alter"
