@@ -18,6 +18,7 @@ BACKUP_PATH="${1:-}"
 [ -f "$ENV_FILE" ] || { echo "Compose env file not found: $ENV_FILE" >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || { echo "Docker CLI is required." >&2; exit 1; }
 command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required." >&2; exit 1; }
+command -v python3 >/dev/null 2>&1 || { echo "Python 3 is required for protected restore auditing." >&2; exit 1; }
 
 if [ "${OCTOP_RESTORE_ALLOW_DESTRUCTIVE:-}" != "YES" ] ||
    [ "${OCTOP_RESTORE_CONFIRM_DB:-}" != "$PG_DB" ]; then
@@ -62,8 +63,41 @@ LOCK_KEY="$(printf %s "$PROJECT_NAME-$PG_DB" | sha256sum)"
 LOCK_KEY="${LOCK_KEY:0:24}"
 LOCK_DIR="$LOCK_ROOT/octop-restore-${LOCK_KEY}.lock"
 mkdir "$LOCK_DIR" 2>/dev/null || { echo "Another restore may already be running (lock: $LOCK_DIR)." >&2; exit 1; }
-cleanup_restore_lock() { rmdir "$LOCK_DIR" 2>/dev/null || true; }
-trap cleanup_restore_lock EXIT
+RESTORE_AUDIT_SCRIPT="$REPO_ROOT/deploy/docker/restore_audit.py"
+RESTORE_AUDIT_OPERATION_ID=""
+RESTORE_AUDIT_STARTED_AT=""
+RESTORE_AUDIT_ACTIVE=false
+RESTORE_STAGE="preflight"
+
+finish_restore() {
+    local restore_exit_code=$?
+    local outcome="failed"
+    local finished_at
+    local duration_seconds
+    trap - EXIT
+    if [ "$restore_exit_code" -eq 0 ]; then
+        outcome="succeeded"
+    fi
+    if [ "$RESTORE_AUDIT_ACTIVE" = true ]; then
+        finished_at="$(date +%s)" || finished_at="$RESTORE_AUDIT_STARTED_AT"
+        duration_seconds=$((finished_at - RESTORE_AUDIT_STARTED_AT))
+        if ! python3 "$RESTORE_AUDIT_SCRIPT" finish \
+            --operation-id "$RESTORE_AUDIT_OPERATION_ID" \
+            --backup-sha256 "$ACTUAL_DIGEST" \
+            --outcome "$outcome" \
+            --stage "$RESTORE_STAGE" \
+            --exit-code "$restore_exit_code" \
+            --duration-seconds "$duration_seconds"; then
+            echo "CRITICAL: restore audit finalization failed; inspect the protected audit log before restarting services." >&2
+            if [ "$restore_exit_code" -eq 0 ]; then
+                restore_exit_code=1
+            fi
+        fi
+    fi
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+    exit "$restore_exit_code"
+}
+trap finish_restore EXIT
 
 compose() {
     docker compose --project-name "$PROJECT_NAME" --env-file "$ENV_FILE" \
@@ -104,19 +138,34 @@ for writer_service in "${RESTORE_WRITER_SERVICES[@]}"; do
     done
 done
 
+# Start the audit only after all non-destructive preflight checks have passed.
+# If the start event cannot be durably appended, do not touch the target database.
+RESTORE_AUDIT_STARTED_AT="$(date +%s)"
+RESTORE_AUDIT_OPERATION_ID="$(python3 "$RESTORE_AUDIT_SCRIPT" start --backup-sha256 "$ACTUAL_DIGEST")" || {
+    echo "Restore audit could not be started; refusing destructive database recovery." >&2
+    exit 1
+}
+RESTORE_AUDIT_ACTIVE=true
+
 # Preflight the archive while the existing database is still untouched.
+RESTORE_STAGE="archive_preflight"
 compose exec -T postgres pg_restore --list < "$BACKUP_PATH" >/dev/null
 echo "Archive integrity and PostgreSQL format checks passed."
 echo "Recreating database '$PG_DB'..."
+RESTORE_STAGE="drop_database"
 compose exec -T postgres dropdb --if-exists --force --username="$PG_USER" "$PG_DB"
+RESTORE_STAGE="create_database"
 compose exec -T postgres createdb --username="$PG_USER" --owner="$PG_USER" "$PG_DB"
+RESTORE_STAGE="restore_archive"
 compose exec -T postgres pg_restore --exit-on-error --no-owner --no-acl \
     --username="$PG_USER" --dbname="$PG_DB" < "$BACKUP_PATH"
 echo "Database restore completed; checking schema compatibility with the deployed OCTOP image..."
+RESTORE_STAGE="schema_compatibility"
 if ! compose run --rm --no-deps --entrypoint octop octop database-migrate --require-up-to-date --json; then
     echo "Database contents were restored, but schema compatibility verification failed." >&2
     echo "Keep Web and all Worker services stopped; resolve the application/schema version mismatch before reopening traffic." >&2
     exit 1
 fi
+RESTORE_STAGE="completed"
 echo "Database restore and read-only schema compatibility check completed."
 echo "Verify document storage and representative business workflows before restarting traffic."
