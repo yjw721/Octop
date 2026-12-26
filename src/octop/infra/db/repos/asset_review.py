@@ -1524,7 +1524,7 @@ class AssetReviewRepo:
         ts = now_ts()
         with self._db.transaction() as conn:
             query = (
-                "SELECT r.*, p.owner_user_id FROM asset_review_reports r "
+                "SELECT r.*, p.owner_user_id, p.project_id FROM asset_review_reports r "
                 "JOIN asset_review_projects p ON p.project_id = r.project_id "
                 "WHERE r.report_id = ?"
             )
@@ -1549,6 +1549,13 @@ class AssetReviewRepo:
             ).fetchone()
             if reviewer is None:
                 raise ValueError("assigned reviewer does not exist")
+            reviewer_membership = conn.execute(
+                "SELECT role FROM asset_review_project_members "
+                "WHERE project_id = ? AND user_id = ?",
+                (str(report["project_id"]), reviewer_user_id),
+            ).fetchone()
+            if reviewer_membership is None or str(reviewer_membership["role"]) != "independent_reviewer":
+                raise ValueError("assigned reviewer must have the independent_reviewer project role")
             if str(report["workflow_status"]) not in {"drafting", "rectification"}:
                 raise ValueError("only drafting or rectification reports can be submitted")
             sections = conn.execute(
@@ -1747,7 +1754,7 @@ class AssetReviewRepo:
         ts = now_ts()
         with self._db.transaction() as conn:
             report_query = (
-                "SELECT r.workflow_status, r.created_by, r.reviewer_user_id, p.owner_user_id "
+                "SELECT r.workflow_status, r.created_by, r.reviewer_user_id, p.owner_user_id, p.project_id "
                 "FROM asset_review_reports r "
                 "JOIN asset_review_projects p ON p.project_id = r.project_id "
                 "WHERE r.report_id = ?"
@@ -1766,6 +1773,13 @@ class AssetReviewRepo:
             reviewer_id = int(report["reviewer_user_id"] or 0)
             if reviewer_id:
                 participants.add(reviewer_id)
+            project_members = conn.execute(
+                "SELECT user_id FROM asset_review_project_members "
+                "WHERE project_id = ? AND role IN "
+                "('preparer', 'professional_reviewer', 'independent_reviewer')",
+                (str(report["project_id"]),),
+            ).fetchall()
+            participants.update(int(member["user_id"]) for member in project_members)
             if created_by not in participants:
                 raise ValueError(
                     "only report participants can create report issues"
