@@ -36,17 +36,38 @@ compose() {
         -f "$REPO_ROOT/deploy/docker/docker-compose.asset-review-offline.yml" "$@"
 }
 
-TMP_PATH="$BACKUP_PATH.tmp"
-cleanup() { rm -f "$TMP_PATH"; }
+# Use unpredictable, owner-only temporary files in the destination directory.
+# Hard-link publication is atomic and fails rather than replacing an existing name.
+TMP_PATH="$(mktemp "$OUTPUT_DIR/.$BACKUP_NAME.tmp.XXXXXXXX")"
+CHECKSUM_TMP_PATH=""
+cleanup() {
+    rm -f "$TMP_PATH"
+    if [ -n "$CHECKSUM_TMP_PATH" ]; then rm -f "$CHECKSUM_TMP_PATH"; fi
+}
 trap cleanup EXIT
+chmod 600 "$TMP_PATH"
 
 compose exec -T postgres pg_dump --format=custom --no-owner --no-acl \
     --username="$PG_USER" --dbname="$PG_DB" > "$TMP_PATH"
 [ -s "$TMP_PATH" ] || { echo "Database dump is empty." >&2; exit 1; }
 # Validate the custom-format archive before publishing it.
 compose exec -T postgres pg_restore --list < "$TMP_PATH" >/dev/null
-mv "$TMP_PATH" "$BACKUP_PATH"
-(cd "$OUTPUT_DIR" && sha256sum "$BACKUP_NAME" > "$BACKUP_NAME.sha256")
+ln "$TMP_PATH" "$BACKUP_PATH" || {
+    echo "Refusing to overwrite existing backup: $BACKUP_PATH" >&2
+    exit 1
+}
+rm "$TMP_PATH"
+TMP_PATH=""
+
+CHECKSUM_TMP_PATH="$(mktemp "$OUTPUT_DIR/.$BACKUP_NAME.sha256.tmp.XXXXXXXX")"
+chmod 600 "$CHECKSUM_TMP_PATH"
+(cd "$OUTPUT_DIR" && sha256sum "$BACKUP_NAME") > "$CHECKSUM_TMP_PATH"
+ln "$CHECKSUM_TMP_PATH" "$BACKUP_PATH.sha256" || {
+    echo "Refusing to overwrite existing checksum: $BACKUP_PATH.sha256" >&2
+    exit 1
+}
+rm "$CHECKSUM_TMP_PATH"
+CHECKSUM_TMP_PATH=""
 trap - EXIT
 
 echo "Backup created: $BACKUP_PATH"
