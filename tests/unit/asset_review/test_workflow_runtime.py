@@ -71,6 +71,14 @@ def test_create_workflow_run_persists_config_nodes_and_idempotency(workflow_repo
     assert [node["node_id"] for node in first["nodes"]] == ["source", "writer"]
     assert len(first["events"]) == 1
     assert first["config"]["workflow_id"] == "runtime-test"
+    with pytest.raises(ValueError, match="different workflow payload"):
+        repo.create_workflow_run(
+            workflow_config=_config(),
+            input_data={"document_bundle_id": "different"},
+            created_by=owner_id,
+            project_id=project_id,
+            idempotency_key="request-1",
+        )
 
 
 def test_claim_respects_dependencies_and_lease_token(workflow_repo) -> None:
@@ -256,3 +264,32 @@ async def test_durable_worker_applies_persisted_timeout_and_retry_policy(workflo
     current = repo.get_workflow_run(run["run_id"])
     assert current["nodes"][0]["status"] == "retry_wait"
     assert current["nodes"][0]["attempts"] == 1
+
+
+def test_independent_branch_remains_claimable_after_sibling_failure(workflow_repo) -> None:
+    _pool, repo, owner_id, project_id = workflow_repo
+    run = repo.create_workflow_run(
+        workflow_config={
+            "workflow_id": "branch-failure",
+            "nodes": [
+                {"node_id": "bad", "agent_type": "bad"},
+                {"node_id": "blocked", "agent_type": "blocked", "depends_on": ["bad"]},
+                {"node_id": "independent", "agent_type": "independent"},
+            ],
+        },
+        input_data={},
+        created_by=owner_id,
+        project_id=project_id,
+    )
+    bad = repo.claim_workflow_node(worker_id="worker")
+    assert bad is not None and bad["node_id"] == "bad"
+    repo.fail_workflow_node(
+        node_execution_id=bad["node_execution_id"],
+        lease_token=bad["lease_token"],
+        error="branch failure",
+        worker_id="worker",
+    )
+    independent = repo.claim_workflow_node(worker_id="worker")
+    assert independent is not None
+    assert independent["node_id"] == "independent"
+    assert repo.get_workflow_run(run["run_id"])["status"] == "running"
