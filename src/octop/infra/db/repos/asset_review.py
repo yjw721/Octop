@@ -6070,7 +6070,7 @@ class AssetReviewRepo:
 
         def blank() -> dict[str, Any]:
             return {
-                "total_tasks": 0, "sla_tasks": 0, "completed_tasks": 0,
+                "total_tasks": 0, "sla_tasks": 0, "completed_tasks": 0, "cancelled_tasks": 0,
                 "completed_on_time": 0, "completed_late": 0, "active_overdue": 0,
                 "completion_rate": None, "on_time_rate": None,
                 "average_processing_seconds": None, "average_lateness_seconds": None,
@@ -6083,6 +6083,8 @@ class AssetReviewRepo:
             completed_at = row["completed_at"]
             created_at = int(row["created_at"])
             is_completed = row["status"] == "completed" and completed_at is not None
+            if row["status"] == "cancelled":
+                target["cancelled_tasks"] += 1
             if due_at is not None:
                 target["sla_tasks"] += 1
             if is_completed:
@@ -6123,8 +6125,9 @@ class AssetReviewRepo:
         def finalize(metrics: dict[str, Any]) -> dict[str, Any]:
             completed = metrics["completed_tasks"]
             sla_completed = metrics["completed_on_time"] + metrics["completed_late"]
+            completion_denominator = metrics["total_tasks"] - metrics["cancelled_tasks"]
             metrics["completion_rate"] = (
-                round(completed / metrics["total_tasks"], 6) if metrics["total_tasks"] else None
+                round(completed / completion_denominator, 6) if completion_denominator else None
             )
             metrics["on_time_rate"] = (
                 round(metrics["completed_on_time"] / sla_completed, 6) if sla_completed else None
