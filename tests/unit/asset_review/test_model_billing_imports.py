@@ -1357,8 +1357,13 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
     )
     assert duplicate["created"] == 0
 
+    assert repo.claim_billing_notifications(
+        worker_id="unregistered-channel-worker", now=9881,
+        channel_keys=("unregistered.channel",),
+    ) == []
     claimed = repo.claim_billing_notifications(
         worker_id="notification-worker-a", now=9881, lease_seconds=30,
+        channel_keys=("test.inbox",),
     )
     assert len(claimed) == 1
     notification_id = claimed[0]["notification_id"]
