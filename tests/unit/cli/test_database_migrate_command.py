@@ -77,6 +77,8 @@ def test_database_migrate_apply_logs_failure_without_exception_details(
                         lambda _db: (_ for _ in ()).throw(RuntimeError("sensitive connection detail")))
     result = CliRunner().invoke(database_migrate, ["--apply"])
     assert result.exit_code != 0
+    assert "sensitive connection detail" not in result.output
+    assert "Database migration command failed (RuntimeError)" in result.output
     log = (tmp_path / "database-migrations.jsonl").read_text(encoding="utf-8")
     assert '"event": "failed"' in log
     assert "sensitive connection detail" not in log
@@ -144,7 +146,7 @@ def test_database_migrate_refuses_when_database_is_newer_than_application(
     )
     result = CliRunner().invoke(database_migrate, ["--apply"])
     assert result.exit_code != 0
-    assert "newer than this OCTOP build" in result.output
+    assert "Database migration command failed (RuntimeError)" in result.output
     assert applied == []
     assert db.closed
 
