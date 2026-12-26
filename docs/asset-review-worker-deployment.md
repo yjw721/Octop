@@ -587,3 +587,10 @@ Only the canonical cached-token field is normalized in this increment.
 Provider-specific cached-token aliases require explicit adapter normalization
 and are not guessed. The estimate remains an application estimate, not an
 invoice or settled provider charge.
+
+
+When a configured price distinguishes cached input tokens but the provider
+does not report the canonical cached-token count, the invocation is marked
+`usage_incomplete` and no total is estimated. The system does not assume that
+all input tokens were uncached. Invalid cached-token counts are likewise
+excluded from estimation rather than being silently clamped.
