@@ -46,7 +46,7 @@ class NodeRecoveryPolicy:
 
     @classmethod
     def from_mapping(cls, value: JsonMapping | None) -> "NodeRecoveryPolicy":
-        raw = value or {}
+        raw = {} if value is None else value
         if not isinstance(raw, Mapping):
             raise ValueError("node recovery_policy must be an object")
         side_effect_class = str(raw.get("side_effect_class") or "unknown").strip()
@@ -60,8 +60,12 @@ class NodeRecoveryPolicy:
             raise ValueError("unsupported node recovery side_effect_class")
         strategy_value = raw.get("idempotency_strategy")
         scope_value = raw.get("idempotency_scope")
-        strategy = str(strategy_value).strip() if strategy_value is not None else None
-        scope = str(scope_value).strip() if scope_value is not None else None
+        if strategy_value is not None and not isinstance(strategy_value, str):
+            raise ValueError("idempotency_strategy must be a string")
+        if scope_value is not None and not isinstance(scope_value, str):
+            raise ValueError("idempotency_scope must be a string")
+        strategy = strategy_value.strip() if strategy_value is not None else None
+        scope = scope_value.strip() if scope_value is not None else None
         if strategy == "":
             strategy = None
         if scope == "":
