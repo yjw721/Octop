@@ -30,7 +30,7 @@ describe("assetReviewApi billing import contracts", () => {
       provider_key: "provider.custom",
       mapping_version: "schema-v2",
       field_map: { model_ref: "payload.model" },
-      enabled: true,
+      enabled: false,
     });
 
     expect(request).toHaveBeenCalledWith(
@@ -137,7 +137,6 @@ describe("assetReviewApi billing import contracts", () => {
     );
     expect(result.counts.ambiguous).toBe(1);
   });
-});
 
 
   it("validates a mapping against the complete file and publishes only by mapping id", async () => {
@@ -177,3 +176,4 @@ describe("assetReviewApi billing import contracts", () => {
     );
     expect(validation.validation.validation_status).toBe("passed");
   });
+});
