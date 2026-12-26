@@ -2113,14 +2113,14 @@ class AssetReviewRepo:
                 conn.execute(
                     "INSERT INTO asset_review_workflow_nodes "
                     "(node_execution_id, run_id, node_id, agent_type, depends_on_json, "
-                    "input_mapping_json, status, attempts, max_attempts, timeout_seconds, "
-                    "available_at, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)",
+                    "input_mapping_json, status, attempts, max_attempts, retry_delay_seconds, "
+                    "timeout_seconds, available_at, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?)",
                     (
                         new_ulid(), run_id, node.node_id, node.agent_type,
                         json.dumps(list(node.depends_on), ensure_ascii=False),
                         json.dumps(dict(node.input_mapping), ensure_ascii=False),
-                        node.retry.max_attempts, node.timeout_seconds, ts, ts, ts,
+                        node.retry.max_attempts, int(node.retry.delay_seconds), node.timeout_seconds, ts, ts, ts,
                     ),
                 )
             self._record_workflow_event(
