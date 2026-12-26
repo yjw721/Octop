@@ -95,6 +95,13 @@ def test_asset_review_postgres_migrations_033_through_057() -> None:
             ).fetchone()
             assert mapping_delete_rule is not None
             assert mapping_delete_rule[0] == "r"
+            immutable_trigger = conn.execute(
+                "SELECT tgname FROM pg_trigger "
+                "WHERE tgrelid = 'asset_review_billing_mapping_events'::regclass "
+                "AND tgname = 'trg_asset_review_billing_mapping_events_immutable' "
+                "AND NOT tgisinternal"
+            ).fetchone()
+            assert immutable_trigger is not None
 
             workflow_tables = {
                 row[0]
