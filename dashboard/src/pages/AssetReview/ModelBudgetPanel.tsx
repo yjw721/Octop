@@ -29,6 +29,8 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
   const [alertLoading, setAlertLoading] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [alertStatus, setAlertStatus] = useState<AssetReviewModelBudgetAlertEvent["status"] | undefined>("open");
+  const [alertPage, setAlertPage] = useState(1);
+  const alertPageSize = 20;
   const [eventHistoryOpen, setEventHistoryOpen] = useState(false);
   const [eventHistoryLoading, setEventHistoryLoading] = useState(false);
   const [eventHistory, setEventHistory] = useState<AssetReviewModelBudgetAlertEventHistory[]>([]);
@@ -55,8 +57,8 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
     try {
       const result = await assetReviewApi.listModelBudgetAlertEvents(projectId, {
         status: alertStatus,
-        limit: 50,
-        offset: 0,
+        limit: alertPageSize,
+        offset: (alertPage - 1) * alertPageSize,
       });
       setAlertEvents(result.items);
       setAlertTotal(result.total);
@@ -65,7 +67,7 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
     } finally {
       setAlertLoading(false);
     }
-  }, [alertStatus, projectId]);
+  }, [alertPage, alertStatus, projectId]);
 
   useEffect(() => {
     void loadAlertEvents();
@@ -365,10 +367,10 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
         style={{ marginBottom: 16 }}
         extra={(
           <Space>
-            <Button size="small" type={alertStatus === "open" ? "primary" : "default"} onClick={() => setAlertStatus("open")}>待处理</Button>
-            <Button size="small" type={alertStatus === "acknowledged" ? "primary" : "default"} onClick={() => setAlertStatus("acknowledged")}>已确认</Button>
-            <Button size="small" type={alertStatus === "closed" ? "primary" : "default"} onClick={() => setAlertStatus("closed")}>已关闭</Button>
-            <Button size="small" type={alertStatus === undefined ? "primary" : "default"} onClick={() => setAlertStatus(undefined)}>全部</Button>
+            <Button size="small" type={alertStatus === "open" ? "primary" : "default"} onClick={() => { setAlertPage(1); setAlertStatus("open"); }}>待处理</Button>
+            <Button size="small" type={alertStatus === "acknowledged" ? "primary" : "default"} onClick={() => { setAlertPage(1); setAlertStatus("acknowledged"); }}>已确认</Button>
+            <Button size="small" type={alertStatus === "closed" ? "primary" : "default"} onClick={() => { setAlertPage(1); setAlertStatus("closed"); }}>已关闭</Button>
+            <Button size="small" type={alertStatus === undefined ? "primary" : "default"} onClick={() => { setAlertPage(1); setAlertStatus(undefined); }}>全部</Button>
           </Space>
         )}
       >
@@ -378,7 +380,13 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
           columns={alertColumns}
           dataSource={alertEvents}
           loading={alertLoading}
-          pagination={{ pageSize: 8, total: alertTotal, showSizeChanger: false }}
+          pagination={{
+            current: alertPage,
+            pageSize: alertPageSize,
+            total: alertTotal,
+            showSizeChanger: false,
+            onChange: (page) => setAlertPage(page),
+          }}
           scroll={{ x: 1100 }}
           locale={{ emptyText: <Empty description="当前筛选条件下暂无预算预警事件" /> }}
         />
