@@ -1239,3 +1239,31 @@ volume, local OCTOP state volumes, model weights, or external object storage.
 Those storage systems require their own coordinated backup and restore policy.
 A successful `pg_restore` is not a complete disaster-recovery acceptance test;
 perform periodic isolated restore drills and record their results.
+
+
+## Database migration concurrency control
+
+Application processes may initialize against the same PostgreSQL database at
+the same time (for example Web/API and independently deployed Workers).
+`run_migrations` now acquires a PostgreSQL session-level advisory lock before
+discovering or applying schema migrations. The lock is held on a dedicated
+database connection while migration work uses its normal connections, and is
+released in a `finally` block. If the process exits unexpectedly, PostgreSQL
+releases the session lock when the connection closes.
+
+The lock wait is configurable through
+`OCTOP_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS` (default 300 seconds;
+accepted range 1–86400). A process that cannot acquire the lock before the
+deadline exits with a timeout instead of racing another migration process.
+Set the same value consistently across Web and Worker services.
+
+This advisory lock coordinates OCTOP migration runners that use this lock
+key; it does not coordinate manual DDL or unrelated migration tools. SQLite
+continues to use its existing migration and database-locking path; this
+PostgreSQL advisory-lock implementation does not claim cross-process SQLite
+migration serialization.
+
+For production upgrades, still run one controlled migration/upgrade window:
+take and verify a database backup, stop business workers where required,
+upgrade the application image, inspect migration logs, then verify application
+health and representative report/review workflows before reopening traffic.
