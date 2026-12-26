@@ -2596,6 +2596,13 @@ class AssetReviewRepo:
                 raise ValueError("workflow run not found")
             if str(row["status"]) in {"succeeded", "failed", "cancelled"}:
                 raise ValueError("completed workflow run cannot be cancelled")
+            active_nodes = conn.execute(
+                "SELECT node_execution_id, node_id, status, attempts "
+                "FROM asset_review_workflow_nodes "
+                "WHERE run_id = ? AND status IN ('pending', 'retry_wait', 'running') "
+                "ORDER BY id",
+                (run_id,),
+            ).fetchall()
             conn.execute(
                 "UPDATE asset_review_workflow_nodes SET status = 'cancelled', "
                 "lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, "
@@ -2603,6 +2610,21 @@ class AssetReviewRepo:
                 "WHERE run_id = ? AND status IN ('pending', 'retry_wait', 'running')",
                 (ts, ts, run_id),
             )
+            for node in active_nodes:
+                self._record_workflow_event(
+                    conn,
+                    run_id=run_id,
+                    node_execution_id=str(node["node_execution_id"]),
+                    event_type="node_cancelled",
+                    payload={
+                        "node_id": str(node["node_id"]),
+                        "previous_status": str(node["status"]),
+                        "attempts": int(node["attempts"]),
+                        "reason": "workflow_cancelled_by_user",
+                    },
+                    actor=str(actor_user_id),
+                    created_at=ts,
+                )
             conn.execute(
                 "UPDATE asset_review_workflow_runs SET status = 'cancelled', "
                 "finished_at = ?, updated_at = ? WHERE run_id = ?",
@@ -2610,7 +2632,8 @@ class AssetReviewRepo:
             )
             self._record_workflow_event(
                 conn, run_id=run_id, event_type="workflow_cancelled",
-                payload={}, actor=str(actor_user_id), created_at=ts,
+                payload={"cancelled_node_count": len(active_nodes)},
+                actor=str(actor_user_id), created_at=ts,
             )
         return self.get_workflow_run(run_id) or {}
 
