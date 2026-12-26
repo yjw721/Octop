@@ -77,6 +77,11 @@ def database_migrate(apply_changes: bool, json_output: bool) -> None:
         }
         _append_migration_log(log_dir, {**base_record, "event": "started"})
         try:
+            if before.get("code_behind_database"):
+                raise RuntimeError(
+                    "The database schema is newer than this OCTOP build; "
+                    "refusing to run migrations from an older application version."
+                )
             run_migrations(db)
             after = migration_status(db)
             if not after["up_to_date"]:
