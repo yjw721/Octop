@@ -3270,13 +3270,41 @@ class AssetReviewRepo:
                 tuple(params),
             ).fetchone()
         items: list[dict[str, Any]] = []
+        candidate_ids: set[str] = set()
         for row in rows:
             item = dict(row)
             item["raw_record"] = json.loads(item.pop("raw_record_json"))
             item["normalized_record"] = json.loads(item.pop("normalized_record_json"))
             item["validation_errors"] = json.loads(item.pop("validation_errors_json"))
             item["discrepancy"] = json.loads(item.pop("discrepancy_json"))
+            raw_candidate_ids = item["discrepancy"].get("candidate_invocation_ids", [])
+            item["candidate_invocations"] = []
+            if isinstance(raw_candidate_ids, list):
+                candidate_ids.update(
+                    str(value) for value in raw_candidate_ids[:50] if value
+                )
             items.append(item)
+        if candidate_ids:
+            placeholders = ", ".join("?" for _ in candidate_ids)
+            with self._db.connect() as conn:
+                candidates = conn.execute(
+                    "SELECT invocation_id, provider_request_id, model_ref, operation, "
+                    "status, created_at, finished_at, input_tokens, output_tokens, total_tokens, "
+                    "pricing_status, pricing_currency, total_cost "
+                    "FROM asset_review_model_invocations WHERE project_id = ? "
+                    f"AND invocation_id IN ({placeholders}) "
+                    "ORDER BY created_at, invocation_id",
+                    (project_id, *sorted(candidate_ids)),
+                ).fetchall()
+            candidate_by_id = {str(row["invocation_id"]): dict(row) for row in candidates}
+            for item in items:
+                requested = item["discrepancy"].get("candidate_invocation_ids", [])
+                if isinstance(requested, list):
+                    item["candidate_invocations"] = [
+                        candidate_by_id[str(invocation_id)]
+                        for invocation_id in requested[:50]
+                        if str(invocation_id) in candidate_by_id
+                    ]
         return {"items": items, "total": int(total["total"] if total is not None else 0),
                 "limit": limit, "offset": offset}
 
