@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, Col, Empty, Input, Modal, Row, Select, Space, Statistic, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Col, Empty, Input, InputNumber, Modal, Row, Select, Space, Statistic, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
@@ -10,6 +10,8 @@ import type {
   AssetReviewBillingReviewTaskDetail,
   AssetReviewBillingReviewTaskEvidence,
   AssetReviewBillingReviewTaskNote,
+  AssetReviewBillingSlaPolicy,
+  AssetReviewBillingOverdueTask,
   AssetReviewProjectMember,
   AssetReviewBillingImport,
   AssetReviewBillingImportBatch,
@@ -96,6 +98,13 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [selectedReviewTaskIds, setSelectedReviewTaskIds] = useState<string[]>([]);
   const [bulkReviewAssignee, setBulkReviewAssignee] = useState<number>();
   const [bulkReviewAssigning, setBulkReviewAssigning] = useState(false);
+  const [slaPolicies, setSlaPolicies] = useState<AssetReviewBillingSlaPolicy[]>([]);
+  const [slaTaskType, setSlaTaskType] = useState("");
+  const [slaDurationSeconds, setSlaDurationSeconds] = useState<number | null>(null);
+  const [slaSaving, setSlaSaving] = useState(false);
+  const [selectedSlaTaskType, setSelectedSlaTaskType] = useState<string>();
+  const [overdueTasks, setOverdueTasks] = useState<AssetReviewBillingOverdueTask[]>([]);
+  const [overdueLoading, setOverdueLoading] = useState(false);
 
   const [reviewTaskPage, setReviewTaskPage] = useState(1);
   const reviewTaskPageSize = 20;
@@ -180,11 +189,62 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     }
   }, [projectId, reviewTaskStatus]);
 
+
+  const loadBillingSlaPolicies = useCallback(async () => {
+    try {
+      const result = await assetReviewApi.listBillingSlaPolicies(projectId);
+      setSlaPolicies(result.items);
+      if (selectedSlaTaskType && !result.items.some((item) => item.enabled && item.task_type === selectedSlaTaskType)) {
+        setSelectedSlaTaskType(undefined);
+      }
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "SLA 策略加载失败");
+    }
+  }, [projectId, selectedSlaTaskType]);
+
+  useEffect(() => {
+    void loadBillingSlaPolicies();
+  }, [loadBillingSlaPolicies]);
+
+  const saveBillingSlaPolicy = async () => {
+    if (!slaTaskType.trim() || !slaDurationSeconds || slaDurationSeconds <= 0) {
+      message.warning("请填写任务类型和正整数处理时长（秒）");
+      return;
+    }
+    setSlaSaving(true);
+    try {
+      await assetReviewApi.saveBillingSlaPolicy(projectId, {
+        task_type: slaTaskType.trim(),
+        duration_seconds: Math.floor(slaDurationSeconds),
+        enabled: true,
+      });
+      message.success("SLA 策略已保存并记录版本");
+      setSelectedSlaTaskType(slaTaskType.trim());
+      await loadBillingSlaPolicies();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "SLA 策略保存失败");
+    } finally {
+      setSlaSaving(false);
+    }
+  };
+
+  const loadOverdueBillingTasks = async () => {
+    setOverdueLoading(true);
+    try {
+      const result = await assetReviewApi.listOverdueBillingReviewTasks(projectId, { limit: 100 });
+      setOverdueTasks(result.items);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "逾期任务加载失败");
+    } finally {
+      setOverdueLoading(false);
+    }
+  };
+
   const generateReviewTasks = async () => {
     setReviewTaskGenerating(true);
     try {
-      const result = await assetReviewApi.generateBillingReviewTasks(projectId);
-      message.success(`复核任务生成完成：新增 ${result.created} 项，当前共 ${result.total} 项`);
+      const result = await assetReviewApi.generateBillingReviewTasks(projectId, undefined, selectedSlaTaskType);
+      message.success(`复核任务生成完成：新增 ${result.created} 项，当前共 ${result.total} 项；应用 SLA ${result.sla_assigned ?? 0} 项`);
       await loadReviewTasks(1);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "生成复核任务失败");
@@ -947,6 +1007,70 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           style={{ marginBottom: 12 }}
           message="任务按项目内多候选、未匹配和存在差异的账单行幂等生成。完成任务前，必须先在账单明细中完成确认匹配或驳回操作；任务状态历史独立追加保存。"
         />
+        <Card size="small" title="项目 SLA 策略与逾期任务" style={{ marginBottom: 12 }}>
+          <Space wrap style={{ display: "flex", marginBottom: 10 }}>
+            <Input
+              value={slaTaskType}
+              onChange={(event) => setSlaTaskType(event.target.value)}
+              placeholder="自定义任务类型编码"
+              maxLength={128}
+              style={{ width: 220 }}
+            />
+            <InputNumber
+              min={1}
+              precision={0}
+              value={slaDurationSeconds}
+              onChange={(value) => setSlaDurationSeconds(value)}
+              placeholder="处理时长（秒）"
+              style={{ width: 170 }}
+            />
+            <Button type="primary" onClick={() => void saveBillingSlaPolicy()} loading={slaSaving}>
+              保存/更新 SLA 策略
+            </Button>
+            <Select
+              allowClear
+              value={selectedSlaTaskType}
+              onChange={setSelectedSlaTaskType}
+              placeholder="生成任务时应用 SLA（可选）"
+              style={{ minWidth: 240 }}
+              options={slaPolicies.filter((item) => item.enabled).map((item) => ({
+                value: item.task_type,
+                label: `${item.task_type} · ${item.duration_seconds} 秒`,
+              }))}
+            />
+            <Button onClick={() => void loadBillingSlaPolicies()}>刷新策略</Button>
+            <Button onClick={() => void loadOverdueBillingTasks()} loading={overdueLoading}>查询逾期任务</Button>
+          </Space>
+          <Table<AssetReviewBillingSlaPolicy>
+            rowKey="policy_id"
+            size="small"
+            pagination={false}
+            dataSource={slaPolicies}
+            columns={[
+              { title: "任务类型", dataIndex: "task_type", key: "task_type" },
+              { title: "处理时长（秒）", dataIndex: "duration_seconds", key: "duration_seconds" },
+              { title: "状态", dataIndex: "enabled", key: "enabled", render: (value: boolean) => <Tag color={value ? "success" : "default"}>{value ? "启用" : "停用"}</Tag> },
+              { title: "版本更新时间", dataIndex: "updated_at", key: "updated_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+            ]}
+            locale={{ emptyText: <Empty description="尚未配置 SLA；不配置时任务不设置截止时间" /> }}
+          />
+          {overdueTasks.length > 0 && (
+            <Table<AssetReviewBillingOverdueTask>
+              rowKey="task_id"
+              size="small"
+              style={{ marginTop: 12 }}
+              pagination={{ pageSize: 5 }}
+              dataSource={overdueTasks}
+              columns={[
+                { title: "任务 ID", dataIndex: "task_id", key: "task_id", ellipsis: true },
+                { title: "任务类型", dataIndex: "task_type", key: "task_type" },
+                { title: "负责人", dataIndex: "assignee_username", key: "assignee_username", render: (value?: string) => value || "未分配" },
+                { title: "逾期时长（秒）", dataIndex: "overdue_seconds", key: "overdue_seconds" },
+                { title: "截止时间", dataIndex: "due_at", key: "due_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+              ]}
+            />
+          )}
+        </Card>
         <Table<AssetReviewBillingReviewTask>
           rowKey="task_id"
           size="small"
