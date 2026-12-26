@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from typing import Any
 
@@ -6678,44 +6679,76 @@ class AssetReviewRepo:
 
     def record_billing_notification_worker_state(
         self, *, worker_id: str, status: str, metrics: Mapping[str, Any],
-        host_name: str | None = None, process_id: int | None = None,
-        error_category: str | None = None, now: int | None = None,
+        instance_token: str = "legacy", host_name: str | None = None,
+        process_id: int | None = None, error_category: str | None = None,
+        stale_after_seconds: int | None = None, now: int | None = None,
     ) -> dict[str, Any]:
-        """Persist a worker heartbeat and a bounded operational metrics snapshot."""
+        """Persist a worker snapshot using a fencing token for each process incarnation.
+
+        A new process may take over a logical worker ID only after its prior
+        heartbeat is stale or the prior process recorded a terminal state.
+        Heartbeats and shutdowns from a fenced-out process cannot overwrite the
+        current owner.
+        """
         normalized_id = worker_id.strip()
+        normalized_token = instance_token.strip()
         recorded_at = now_ts() if now is None else int(now)
-        if not normalized_id or status not in {"running", "stopped", "failed"}:
-            raise ValueError("invalid notification worker identity or status")
+        threshold = stale_after_seconds
+        if threshold is None:
+            try:
+                threshold = int(os.environ.get(
+                    "OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_STALE_AFTER_SECONDS", "180",
+                ))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("invalid notification worker stale threshold") from exc
+        if not normalized_id or not normalized_token or status not in {"running", "stopped", "failed"}:
+            raise ValueError("invalid notification worker identity, token or status")
         if recorded_at < 0 or (process_id is not None and process_id <= 0):
             raise ValueError("invalid notification worker timestamp or process id")
+        if not 5 <= threshold <= 86400:
+            raise ValueError("stale_after_seconds must be between 5 and 86400")
         if error_category is not None and not error_category.strip():
             raise ValueError("error_category must be non-empty when supplied")
         metrics_json = json.dumps(dict(metrics), ensure_ascii=False, sort_keys=True, default=str)
         stopped_at = recorded_at if status in {"stopped", "failed"} else None
         metrics_placeholder = "CAST(? AS JSONB)" if self._db.dialect == "postgresql" else "?"
+        stale_before = recorded_at - threshold
         with self._db.transaction() as conn:
             conn.execute(
                 "INSERT INTO asset_review_billing_notification_workers "
                 "(worker_id, status, host_name, process_id, started_at, heartbeat_at, "
-                "stopped_at, metrics_json, error_category, updated_at) "
-                f"VALUES (?, ?, ?, ?, ?, ?, ?, {metrics_placeholder}, ?, ?) "
+                "stopped_at, metrics_json, error_category, updated_at, instance_token) "
+                f"VALUES (?, ?, ?, ?, ?, ?, ?, {metrics_placeholder}, ?, ?, ?) "
                 "ON CONFLICT(worker_id) DO UPDATE SET "
                 "started_at = CASE WHEN excluded.status = 'running' "
                 "AND asset_review_billing_notification_workers.status IN ('stopped', 'failed') "
+                "THEN excluded.heartbeat_at "
+                "WHEN excluded.status = 'running' "
+                "AND asset_review_billing_notification_workers.heartbeat_at <= ? "
                 "THEN excluded.heartbeat_at "
                 "ELSE asset_review_billing_notification_workers.started_at END, "
                 "status = excluded.status, host_name = excluded.host_name, "
                 "process_id = excluded.process_id, heartbeat_at = excluded.heartbeat_at, "
                 "stopped_at = excluded.stopped_at, metrics_json = excluded.metrics_json, "
-                "error_category = excluded.error_category, updated_at = excluded.updated_at",
+                "error_category = excluded.error_category, updated_at = excluded.updated_at, "
+                "instance_token = excluded.instance_token "
+                "WHERE asset_review_billing_notification_workers.instance_token = excluded.instance_token "
+                "OR (excluded.status = 'running' AND ("
+                "asset_review_billing_notification_workers.status IN ('stopped', 'failed') "
+                "OR asset_review_billing_notification_workers.heartbeat_at <= ?))",
                 (normalized_id, status, host_name, process_id, recorded_at, recorded_at,
-                 stopped_at, metrics_json, error_category, recorded_at),
+                 stopped_at, metrics_json, error_category, recorded_at, normalized_token,
+                 stale_before, stale_before),
             )
             row = conn.execute(
                 "SELECT * FROM asset_review_billing_notification_workers WHERE worker_id = ?",
                 (normalized_id,),
             ).fetchone()
         result = dict(row)
+        if result.get("instance_token") != normalized_token:
+            raise RuntimeError(
+                f"notification worker_id '{normalized_id}' is owned by another active instance"
+            )
         raw_metrics = result.pop("metrics_json")
         result["metrics"] = (
             json.loads(raw_metrics)
