@@ -100,7 +100,7 @@ def test_model_cost_summary_attributes_estimates_to_workflow_and_operation(tmp_p
         "total_cost": "0.00040000",
     }]
     workflow_groups = summary["estimated_by_workflow_run_and_operation"]
-    assert workflow_groups == [{
+    assert sorted(workflow_groups, key=lambda item: item["operation"]) == [{
         "currency": "USD",
         "workflow_run_id": workflow_run_id,
         "operation": "chapter_generation",
@@ -113,7 +113,7 @@ def test_model_cost_summary_attributes_estimates_to_workflow_and_operation(tmp_p
         "invocation_count": 1,
         "total_cost": "0.00010000",
     }]
-    assert summary["estimated_by_operation"] == [
+    assert sorted(summary["estimated_by_operation"], key=lambda item: item["operation"]) == [
         {
             "currency": "USD",
             "operation": "chapter_generation",
