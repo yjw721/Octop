@@ -839,6 +839,21 @@ class OctopServer:
         self._start_theme_sync_loop()
         await self._resume_tailscale()
 
+        # Compose and supervise the Asset Review durable worker only after the
+        # application runtime (including UserManager) is fully available.
+        # Set OCTOP_ASSET_REVIEW_WORKER_ENABLED=0 to disable it on web-only replicas.
+        worker_enabled = os.environ.get("OCTOP_ASSET_REVIEW_WORKER_ENABLED", "1").strip().lower()
+        if self._serve_background and worker_enabled not in {"0", "false", "no", "off"}:
+            from octop.infra.asset_review.agent_registry import AgentRegistry  # noqa: PLC0415
+            from octop.infra.asset_review.chapter_generation_agent import (  # noqa: PLC0415
+                register_chapter_generation_agent,
+            )
+
+            asset_review_agents = AgentRegistry()
+            register_chapter_generation_agent(asset_review_agents, self)
+            await self.start_asset_review_worker(asset_review_agents)
+
+
     def _start_theme_sync_loop(self) -> None:
         from octop.infra.theme_sync import (  # noqa: PLC0415
             SYNC_INTERVAL_SECONDS,
