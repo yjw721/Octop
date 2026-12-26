@@ -938,8 +938,7 @@ in-flight delivery and no additional pacing. The worker claims no more rows
 for a channel than its configured concurrency permits; when pacing is enabled,
 it also bounds the claimed count so the last scheduled send can start before
 the original lease has insufficient time remaining for the configured send
-timeout. This avoids building an unleased in-memory backlog behind a channel
-semaphore.
+timeout. This avoids building an unleased in-memory backlog behind a per-channel concurrency cap.
 
 These limits are process-local. With multiple worker replicas, each replica
 applies its own policy independently; the aggregate concurrency and rate can
