@@ -1366,8 +1366,13 @@ class AssetReviewRepo:
             section_row = conn.execute(section_query, (report_id, section_code)).fetchone()
             if section_row is None:
                 raise ValueError("report section does not exist")
-            if str(section_row["status"]) == "reviewed":
-                raise ValueError("reviewed report sections cannot be overwritten")
+            if (
+                str(section_row["status"]) == "reviewed"
+                and str(report_row["workflow_status"]) != "rectification"
+            ):
+                raise ValueError(
+                    "reviewed report sections can only be revised during rectification"
+                )
             version_row = conn.execute(
                 "SELECT COALESCE(MAX(version), 0) + 1 AS next_version "
                 "FROM asset_review_chapter_drafts WHERE report_id = ? AND section_code = ?",
