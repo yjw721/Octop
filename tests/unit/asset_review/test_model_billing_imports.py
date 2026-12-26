@@ -637,3 +637,86 @@ def test_billing_mapping_must_pass_full_file_validation_before_publish(tmp_path:
                 (validation_id,),
             )
     pool.close()
+
+
+def test_billing_import_batch_persists_file_states_and_sheet_scoped_deduplication(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id,
+        actor_user_id=owner_id,
+        provider_key="provider.batch",
+        mapping_version="v1",
+        field_map={
+            "external_record_key": "id",
+            "model_ref": "model",
+            "operation": "operation",
+            "occurred_at": "timestamp",
+            "currency": "currency",
+            "amount": "amount",
+        },
+        enabled=True,
+    )
+    batch = repo.create_billing_import_batch(
+        project_id=project_id,
+        mapping_id=mapping["mapping_id"],
+        created_by=owner_id,
+        items=[
+            {"source_filename": "usage.xlsx", "source_sheet_name": "Usage"},
+            {"source_filename": "usage.xlsx", "source_sheet_name": "Credits"},
+        ],
+    )
+    assert batch["status"] == "pending"
+    assert batch["total_files"] == 2
+    assert len(batch["items"]) == 2
+
+    first, second = batch["items"]
+    repo.update_billing_import_batch_item(
+        project_id=project_id, batch_id=batch["batch_id"],
+        batch_item_id=first["batch_item_id"], status="processing",
+    )
+    partial = repo.update_billing_import_batch_item(
+        project_id=project_id, batch_id=batch["batch_id"],
+        batch_item_id=first["batch_item_id"], status="failed",
+        error_message="worksheet parse failed",
+    )
+    assert partial["status"] == "processing"
+    assert partial["failed_files"] == 1
+    assert partial["items"][0]["attempt_count"] == 1
+    assert partial["items"][0]["error_message"] == "worksheet parse failed"
+
+    repo.update_billing_import_batch_item(
+        project_id=project_id, batch_id=batch["batch_id"],
+        batch_item_id=second["batch_item_id"], status="failed",
+        error_message="invalid workbook",
+    )
+    completed = repo.get_billing_import_batch(
+        project_id=project_id, batch_id=batch["batch_id"],
+    )
+    assert completed is not None
+    assert completed["status"] == "failed"
+    assert completed["failed_files"] == 2
+    assert repo.list_billing_import_batches(project_id=project_id)["total"] == 1
+
+    records = [{
+        "id": "row-1", "model": "provider/model", "operation": "generate",
+        "timestamp": 1800000000, "currency": "USD", "amount": "0.1",
+    }]
+    digest = hashlib.sha256(b"same-workbook").hexdigest()
+    usage = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="usage.xlsx", source_sha256=digest, source_sheet_name="Usage",
+        records=records,
+    )
+    credits = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="usage.xlsx", source_sha256=digest, source_sheet_name="Credits",
+        records=records,
+    )
+    usage_duplicate = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="renamed.xlsx", source_sha256=digest, source_sheet_name="Usage",
+        records=records,
+    )
+    assert usage["import_id"] != credits["import_id"]
+    assert usage_duplicate["import_id"] == usage["import_id"]
+    pool.close()
