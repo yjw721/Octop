@@ -20,7 +20,7 @@ OUTPUT_DIR="${OCTOP_OFFLINE_OUTPUT_DIR:-$REPO_ROOT/dist/offline}"
 PACKAGE_NAME="${OCTOP_OFFLINE_PACKAGE_NAME:-asset-review-offline-$(date -u +%Y%m%dT%H%M%SZ)}"
 
 case "$PACKAGE_NAME" in
-    ""|.*|*/*|*\\*)
+    ""|.*|*[!A-Za-z0-9._-]*)
         echo "Invalid package name: $PACKAGE_NAME" >&2
         exit 2
         ;;
@@ -100,7 +100,7 @@ cp .env.example .env
 ```
 
 Edit .env before starting:
-- Set OCTOP_PG_PASSWORD to a long, unique password.
+- Generate OCTOP_PG_PASSWORD with a command such as `openssl rand -hex 32` and keep it private.
 - Confirm the application and PostgreSQL image references match the imported tags.
 - Set the web port and persistent host data path as required.
 - Inject model/provider secrets through the organization's approved secret mechanism.
