@@ -14,6 +14,7 @@ from octop.api.routers.asset_review import (
     add_project_member,
     list_project_members,
     remove_project_member,
+    search_project_user_directory,
     update_project_member_role,
 )
 from octop.infra.db.migrate import run_migrations
@@ -117,5 +118,71 @@ async def test_non_owner_project_member_cannot_manage_members(tmp_path: Path) ->
                 user=_user(member_id),
             )
         assert error.value.status_code == 403
+    finally:
+        pool.close()
+
+
+
+@pytest.mark.asyncio
+async def test_project_owner_can_search_active_nonmember_accounts(tmp_path: Path) -> None:
+    pool, repo, base_server, project, owner_id, member_id, outsider_id = _context(tmp_path)
+    project_id = str(project["project_id"])
+    repo.add_project_member(
+        project_id=project_id,
+        user_id=member_id,
+        role="preparer",
+        added_by=owner_id,
+    )
+    active_match = SimpleNamespace(
+        id=outsider_id,
+        username="valuation.reviewer",
+        display_name="Valuation Reviewer",
+        email="reviewer@example.test",
+    )
+    already_member = SimpleNamespace(
+        id=member_id,
+        username="existing.member",
+        display_name="Existing Member",
+        email="member@example.test",
+    )
+    disabled_match = SimpleNamespace(
+        id=99999,
+        username="disabled.reviewer",
+        display_name="Disabled Reviewer",
+        email="disabled@example.test",
+    )
+
+    class UserManager:
+        def list_all(self, *, include_disabled: bool):
+            assert include_disabled is False
+            return [active_match, already_member, disabled_match]
+
+    server = SimpleNamespace(
+        services=base_server.services,
+        user_manager=UserManager(),
+    )
+    try:
+        result = await search_project_user_directory(
+            project_id,
+            q="review",
+            server=server,
+            user=_user(owner_id),
+        )
+        assert result["items"] == [
+            {
+                "user_id": outsider_id,
+                "username": "valuation.reviewer",
+                "display_name": "Valuation Reviewer",
+                "email": "reviewer@example.test",
+            }
+        ]
+        assert (await search_project_user_directory(
+            project_id, q="x", server=server, user=_user(owner_id)
+        ))["items"] == []
+        with pytest.raises(HTTPException) as error:
+            await search_project_user_directory(
+                project_id, q="review", server=server, user=_user(outsider_id)
+            )
+        assert error.value.status_code == 404
     finally:
         pool.close()
