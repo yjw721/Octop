@@ -10,6 +10,7 @@ from octop.api.routers.asset_review import (
     ModelBudgetWrite,
     create_project_model_budget,
     list_project_model_budgets,
+    list_project_model_budget_revisions,
 )
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
@@ -73,6 +74,18 @@ async def test_model_budget_api_is_project_scoped_and_manager_write_only(tmp_pat
         user=_user(viewer_id),
     )
     assert len(listed["items"]) == 1
+
+    history = await list_project_model_budget_revisions(
+        project_id=project_id,
+        budget_id=str(created["budget"]["budget_id"]),
+        limit=20,
+        offset=0,
+        server=server,
+        user=_user(viewer_id),
+    )
+    assert len(history["items"]) == 1
+    assert history["items"][0]["action"] == "created"
+    assert history["items"][0]["snapshot"]["budget_amount"] == "250.00"
 
     with pytest.raises(HTTPException) as denied:
         await create_project_model_budget(
