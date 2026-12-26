@@ -287,6 +287,22 @@ export interface AssetReviewBillingImportBatch {
   items: AssetReviewBillingImportBatchItem[];
 }
 
+export interface AssetReviewBillingCandidateInvocation {
+  invocation_id: string;
+  provider_request_id?: string | null;
+  model_ref: string;
+  operation: string;
+  status: string;
+  created_at: number;
+  finished_at: number;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  total_tokens?: number | null;
+  pricing_status?: string;
+  pricing_currency?: string;
+  total_cost?: string | null;
+}
+
 export interface AssetReviewBillingImportLine {
   line_id: string;
   import_id: string;
@@ -307,6 +323,7 @@ export interface AssetReviewBillingImportLine {
   raw_record: Record<string, unknown>;
   normalized_record: Record<string, unknown>;
   discrepancy: Record<string, unknown>;
+  candidate_invocations: AssetReviewBillingCandidateInvocation[];
 }
 
 export interface AssetReviewModelBudget {
