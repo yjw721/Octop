@@ -1490,6 +1490,10 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
     )
     assert len(processing) == 1
     processing_id = processing[0]["notification_id"]
+    assert repo.renew_billing_notification_lease(
+        notification_id=processing_id, worker_id="notification-worker-c",
+        lease_seconds=30, now=10882,
+    ) is True
     with pool.transaction() as conn:
         conn.execute(
             "UPDATE asset_review_billing_review_tasks SET status = 'completed' "
