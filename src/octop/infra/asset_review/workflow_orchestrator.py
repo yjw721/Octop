@@ -241,6 +241,16 @@ def analyze_workflow_recovery(workflow_run: JsonMapping) -> dict[str, Any]:
     if set(runtime_by_id) != configured_ids:
         raise ValueError("workflow config and persisted runtime nodes do not match")
 
+    recovery_policies: dict[str, NodeRecoveryPolicy] = {}
+    for node in spec.nodes:
+        raw_policy = runtime_by_id[node.node_id].get("recovery_policy") or {}
+        runtime_policy = NodeRecoveryPolicy.from_mapping(raw_policy)
+        if runtime_policy != node.recovery_policy:
+            raise ValueError(
+                f"workflow node {node.node_id!r} recovery policy differs from persisted config"
+            )
+        recovery_policies[node.node_id] = runtime_policy
+
     dependents: dict[str, set[str]] = {node_id: set() for node_id in configured_ids}
     for node in spec.nodes:
         for dependency in node.depends_on:
@@ -285,6 +295,20 @@ def analyze_workflow_recovery(workflow_run: JsonMapping) -> dict[str, Any]:
         else:
             candidate_ids.append(node_id)
 
+    policy_summaries = [
+        {
+            "node_id": node_id,
+            "side_effect_class": recovery_policies[node_id].side_effect_class,
+            "replay_assessment": recovery_policies[node_id].replay_assessment,
+        }
+        for node_id in ordered_affected
+    ]
+    policy_blocked_ids = [
+        item["node_id"]
+        for item in policy_summaries
+        if item["replay_assessment"].startswith("blocked_")
+    ]
+
     return {
         "run_id": run_id,
         "run_status": str(workflow_run.get("status") or "unknown"),
@@ -293,7 +317,9 @@ def analyze_workflow_recovery(workflow_run: JsonMapping) -> dict[str, Any]:
         "candidate_pending_node_ids": candidate_ids,
         "blocked_downstream_nodes": blockers,
         "unaffected_node_ids": sorted(configured_ids - affected),
-        "requires_operator_review": bool(blockers) or not failed_ids,
+        "node_recovery_policies": policy_summaries,
+        "policy_blocked_node_ids": policy_blocked_ids,
+        "requires_operator_review": bool(blockers) or not failed_ids or bool(policy_blocked_ids),
         "requires_operator_approval": True,
         "automatic_replay_permitted": False,
         "automatic_replay_reason": (
