@@ -2221,9 +2221,9 @@ class AssetReviewRepo:
                 conn.execute(
                     "INSERT INTO asset_review_workflow_nodes "
                     "(node_execution_id, run_id, node_id, agent_type, depends_on_json, "
-                    "input_mapping_json, status, attempts, max_attempts, retry_delay_seconds, "
-                    "timeout_seconds, available_at, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?)",
+                    "input_mapping_json, recovery_policy_json, status, attempts, max_attempts, "
+                    "retry_delay_seconds, timeout_seconds, available_at, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?)",
                     (
                         new_ulid(), run_id, node.node_id, node.agent_type,
                         json.dumps(list(node.depends_on), ensure_ascii=False),
