@@ -28,6 +28,7 @@ from octop.api.routers.asset_review import (
     list_project_billing_import_lines,
     reconcile_project_billing_import,
     save_project_billing_mapping_profile,
+    summarize_project_billing_analytics,
 )
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
@@ -674,4 +675,48 @@ async def test_billing_import_batch_api_tracks_success_and_file_failure(tmp_path
         server=server, user=_user(owner_id),
     )
     assert recovered["recovered_count"] == 0
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_analytics_api_enforces_project_scope_and_filters(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "billing-analytics-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="billing-analytics-owner", password_hash="hash", role="user")
+    outsider_id = users.create(username="billing-analytics-outsider", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="Billing analytics", project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="provider.analytics",
+        mapping_version="v1",
+        field_map={
+            "external_record_key": "id", "model_ref": "model", "operation": "operation",
+            "occurred_at": "timestamp", "currency": "currency", "amount": "amount",
+        },
+        enabled=True,
+    )
+    repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="analytics.csv", source_sha256=hashlib.sha256(b"analytics-api").hexdigest(),
+        records=[{
+            "id": "row-1", "model": "model/a", "operation": "generation",
+            "timestamp": 1800000000, "currency": "USD", "amount": "1.25",
+        }],
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    summary = await summarize_project_billing_analytics(
+        project_id=project_id, provider_key="provider.analytics", currency="USD",
+        server=server, user=_user(owner_id),
+    )
+    assert summary["total_lines"] == 1
+    assert summary["by_currency"][0]["billed_amount"] == "1.25"
+    with pytest.raises(HTTPException) as denied:
+        await summarize_project_billing_analytics(
+            project_id=project_id, server=server, user=_user(outsider_id),
+        )
+    assert denied.value.status_code == 404
     pool.close()
