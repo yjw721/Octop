@@ -247,7 +247,7 @@ def analyze_workflow_recovery(workflow_run: JsonMapping) -> dict[str, Any]:
 
     recovery_policies: dict[str, NodeRecoveryPolicy] = {}
     for node in spec.nodes:
-        raw_policy = runtime_by_id[node.node_id].get("recovery_policy") or {}
+        raw_policy = runtime_by_id[node.node_id].get("recovery_policy")
         runtime_policy = NodeRecoveryPolicy.from_mapping(raw_policy)
         if runtime_policy != node.recovery_policy:
             raise ValueError(
