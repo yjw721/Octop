@@ -1983,19 +1983,11 @@ async def generate_report_section(
             status_code=502, detail="chapter generation failed at model provider"
         ) from exc
 
-    response_content = str(getattr(response, "content", "") or "")
-    usage = getattr(response, "usage_metadata", None) or {}
-    if not isinstance(usage, dict):
-        usage = {}
-    response_metadata = getattr(response, "response_metadata", None) or {}
-    token_usage = response_metadata.get("token_usage") if isinstance(response_metadata, dict) else {}
-    token_usage = token_usage if isinstance(token_usage, dict) else {}
-    input_tokens = usage.get("input_tokens", token_usage.get("prompt_tokens"))
-    output_tokens = usage.get("output_tokens", token_usage.get("completion_tokens"))
-    total_tokens = usage.get("total_tokens", token_usage.get("total_tokens"))
-    elapsed_ms = invocation_result.latency_ms if invocation_result is not None else max(
-        0, int((asyncio.get_running_loop().time() - invocation_started) * 1000)
-    )
+    response_content = invocation_result.response_content
+    input_tokens = invocation_result.input_tokens
+    output_tokens = invocation_result.output_tokens
+    total_tokens = invocation_result.total_tokens
+    elapsed_ms = invocation_result.latency_ms
     try:
         repo.record_model_invocation(
             project_id=str(report["project_id"]),
@@ -2008,7 +2000,7 @@ async def generate_report_section(
             prompt_sha256=hashlib.sha256(
                 (prompt["system"] + "\n" + prompt["user"]).encode("utf-8")
             ).hexdigest(),
-            response_sha256=hashlib.sha256(response_content.encode("utf-8")).hexdigest(),
+            response_sha256=invocation_result.response_sha256,
             status="succeeded",
             latency_ms=elapsed_ms,
             input_tokens=int(input_tokens) if input_tokens is not None else None,
