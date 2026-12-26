@@ -560,6 +560,43 @@ export interface AssetReviewBillingReviewTask {
   source_filename: string;
 }
 
+export interface AssetReviewBillingReviewTaskDetail extends AssetReviewBillingReviewTask {
+  billing_line: {
+    line_id: string;
+    record_index: number;
+    external_record_key: string;
+    provider_request_id?: string | null;
+    model_ref?: string | null;
+    operation?: string | null;
+    occurred_at?: number | null;
+    currency?: string | null;
+    amount?: string | null;
+    input_tokens?: number | null;
+    output_tokens?: number | null;
+    match_status: AssetReviewBillingReviewTask["match_status"];
+    matched_invocation_id?: string | null;
+    raw_record: Record<string, unknown>;
+    normalized_record: Record<string, unknown>;
+    validation_errors: unknown[];
+    discrepancy: Record<string, unknown>;
+    candidate_invocations: Array<{
+      invocation_id: string;
+      provider_request_id?: string | null;
+      model_ref?: string | null;
+      operation?: string | null;
+      status: string;
+      created_at: number;
+      finished_at?: number | null;
+      input_tokens?: number | null;
+      output_tokens?: number | null;
+      total_tokens?: number | null;
+      pricing_status?: string | null;
+      pricing_currency?: string | null;
+      total_cost?: string | null;
+    }>;
+  };
+}
+
 export interface AssetReviewBillingReviewTaskState {
   task_id: string;
   project_id: string;
@@ -1348,6 +1385,10 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks${query ? `?${query}` : ""}`,
     );
   },
+  getBillingReviewTaskDetail: (projectId: string, taskId: string) =>
+    request<AssetReviewBillingReviewTaskDetail>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}`,
+    ),
   updateBillingReviewTask: (
     projectId: string, taskId: string,
     body: { assigned_to?: number | null; status?: AssetReviewBillingReviewTask["status"]; comment?: string },
