@@ -1,8 +1,6 @@
 -- Persist semantic worksheet roles and canonical field codes for config-driven downstream use.
-ALTER TABLE asset_review_standard_items
-  ADD COLUMN IF NOT EXISTS sheet_role TEXT NOT NULL DEFAULT '';
-ALTER TABLE asset_review_standard_items
-  ADD COLUMN IF NOT EXISTS canonical_field_code TEXT NOT NULL DEFAULT '';
+ALTER TABLE asset_review_standard_items ADD COLUMN IF NOT EXISTS IF NOT EXISTS sheet_role TEXT NOT NULL DEFAULT '';
+ALTER TABLE asset_review_standard_items ADD COLUMN IF NOT EXISTS IF NOT EXISTS canonical_field_code TEXT NOT NULL DEFAULT '';
 
 UPDATE asset_review_standard_items
 SET sheet_role = 'dictionary'
