@@ -2937,6 +2937,17 @@ class AssetReviewRepo:
             project_row = conn.execute(project_sql, (project_id,)).fetchone()
             if project_row is None:
                 raise LookupError("project not found")
+            mapping_sql = (
+                "SELECT enabled FROM asset_review_billing_mapping_profiles "
+                "WHERE project_id = ? AND mapping_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                mapping_sql += " FOR SHARE"
+            locked_mapping = conn.execute(
+                mapping_sql, (project_id, mapping_id)
+            ).fetchone()
+            if locked_mapping is None or not bool(locked_mapping["enabled"]):
+                raise LookupError("enabled billing mapping profile not found")
             existing = conn.execute(
                 "SELECT import_id FROM asset_review_billing_imports WHERE project_id = ? "
                 "AND provider_key = ? AND source_sha256 = ? AND mapping_version = ?",
