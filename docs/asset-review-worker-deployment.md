@@ -1169,11 +1169,14 @@ OCTOP_POSTGRES_IMAGE_REF=pgvector/pgvector:pg16 \
   bash deploy/docker/export_asset_review_offline.sh
 ```
 
-默认归档输出到 `dist/offline/`。将归档传入企业内网服务器并解压，按照
-包内 `INSTALL.md` 校验 SHA-256、加载 Docker 镜像、复制并编辑 `.env`，
+默认归档输出到 `dist/offline/`，并生成可跨主机校验的 `.sha256` sidecar。
+将归档和 sidecar 传入企业内网服务器，先校验归档，再解压并按照包内
+`INSTALL.md` 校验包内 SHA-256、加载 Docker 镜像、复制并编辑 `.env`，
 然后使用基础 Compose、Asset Review Worker overlay 和 offline overlay
 启动服务。离线 overlay 自带 PostgreSQL/pgvector 服务；若企业已提供受管
-PostgreSQL，则使用前述外部数据库部署方式，不启用 offline overlay。
+PostgreSQL，则使用前述外部数据库部署方式，不启用 offline overlay。升级时
+必须保持 Compose project name 为 `asset-review`，并保持 `OCTOP_DATA` 指向
+同一个稳定的绝对路径，避免切换交付包目录后创建新的命名卷或宿主机数据目录。
 
 离线包是目标 CPU 架构专用的镜像集合。应用镜像和数据库镜像必须同时与
 目标服务器架构一致。导出成功只证明本机镜像和归档文件已打包，不代表
