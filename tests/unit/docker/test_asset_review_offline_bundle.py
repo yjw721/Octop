@@ -109,3 +109,41 @@ def test_offline_compose_overlays_resolve_when_compose_is_available(tmp_path: Pa
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "script_name",
+    [
+        "backup_asset_review_postgres.sh",
+        "restore_asset_review_postgres.sh",
+    ],
+)
+def test_postgres_maintenance_scripts_have_valid_bash_syntax(script_name: str) -> None:
+    script = DOCKER_DIR / script_name
+    result = subprocess.run(
+        ["bash", "-n", str(script)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_postgres_backup_script_validates_dump_before_publishing() -> None:
+    script = (DOCKER_DIR / "backup_asset_review_postgres.sh").read_text(encoding="utf-8")
+    assert "pg_dump --format=custom" in script
+    assert "pg_restore --list" in script
+    assert 'mv "$TMP_PATH" "$BACKUP_PATH"' in script
+    assert 'sha256sum "$BACKUP_NAME"' in script
+    assert "Refusing to overwrite existing backup" in script
+
+
+def test_postgres_restore_requires_explicit_confirmation_and_checks_archive_first() -> None:
+    script = (DOCKER_DIR / "restore_asset_review_postgres.sh").read_text(encoding="utf-8")
+    assert 'OCTOP_RESTORE_ALLOW_DESTRUCTIVE:-' in script
+    assert 'OCTOP_RESTORE_CONFIRM_DB:-' in script
+    assert 'sha256sum -c "$BACKUP_NAME.sha256"' in script
+    assert "pg_restore --list" in script
+    assert script.index("pg_restore --list") < script.index("dropdb --if-exists")
+    assert "dropdb --if-exists --force" in script
+    assert "pg_restore --exit-on-error" in script
