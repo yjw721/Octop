@@ -112,7 +112,7 @@ finish_restore() {
             if [ "$restore_exit_code" -eq 0 ]; then restore_exit_code=1; fi
         fi
     fi
-    [ -z "$WORK_DIR" ] || rm -rf "$WORK_DIR"
+    [ -z "$WORK_DIR" ] || rm -rf "$WORK_DIR" || true
     rmdir "$LOCK_DIR" 2>/dev/null || true
     if [ -n "$SAFETY_DIR" ]; then
         echo "Pre-restore safety snapshot retained at: $SAFETY_DIR" >&2
