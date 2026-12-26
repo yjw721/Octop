@@ -25,11 +25,20 @@ class _Model:
 
 def test_model_invocation_service_returns_response_and_latency() -> None:
     async def run() -> None:
-        model = _Model(response=type("Message", (), {
-            "content": "ok",
-            "usage_metadata": {"input_tokens": 12, "output_tokens": 7, "total_tokens": 19},
-            "response_metadata": {},
-        })())
+        response = type(
+            "Message",
+            (),
+            {
+                "content": "ok",
+                "usage_metadata": {
+                    "input_tokens": 12,
+                    "output_tokens": 7,
+                    "total_tokens": 19,
+                },
+                "response_metadata": {},
+            },
+        )()
+        model = _Model(response=response)
         request = ModelInvocationRequest(
             model_ref="provider/model",
             operation="unit_test",
@@ -37,7 +46,7 @@ def test_model_invocation_service_returns_response_and_latency() -> None:
             timeout_seconds=1,
         )
         result = await ModelInvocationService().invoke(model, request)
-        assert result.response == {"content": "ok"}
+        assert result.response is response
         assert result.latency_ms >= 0
         assert result.response_content == "ok"
         assert len(result.response_sha256) == 64
@@ -69,7 +78,9 @@ def test_model_invocation_service_propagates_cancellation() -> None:
             messages=["prompt"],
             timeout_seconds=5,
         )
-        task = asyncio.create_task(ModelInvocationService().invoke(_Model(delay=5), request))
+        task = asyncio.create_task(
+            ModelInvocationService().invoke(_Model(delay=5), request)
+        )
         await asyncio.sleep(0)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -128,7 +139,11 @@ def test_model_invocation_service_ignores_invalid_token_usage_values() -> None:
     async def run() -> None:
         response = type("Message", (), {
             "content": "safe",
-            "usage_metadata": {"input_tokens": "invalid", "output_tokens": -1, "total_tokens": True},
+            "usage_metadata": {
+                "input_tokens": "invalid",
+                "output_tokens": -1,
+                "total_tokens": True,
+            },
             "response_metadata": {},
         })()
         result = await ModelInvocationService().invoke(
