@@ -3,16 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import signal
 from typing import Any
 
 import click
-
-
-_WORKER_ENABLED_ENV = "OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED"
-_WORKFLOW_WORKER_ENABLED_ENV = "OCTOP_ASSET_REVIEW_WORKER_ENABLED"
-_WORKER_ID_ENV = "OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID"
 
 
 async def _wait_for_shutdown_signal() -> None:
@@ -55,23 +49,19 @@ async def _run_worker(*, worker_id: str | None = None) -> None:
     if worker_id is not None and not normalized_worker_id:
         raise ValueError("--worker-id must not be blank")
 
-    env_names = (_WORKER_ENABLED_ENV, _WORKFLOW_WORKER_ENABLED_ENV, _WORKER_ID_ENV)
-    previous = {name: os.environ.get(name) for name in env_names}
-    os.environ[_WORKER_ENABLED_ENV] = "1"
-    # This process is dedicated to notifications; do not also claim report
-    # generation workflow nodes on the same replica.
-    os.environ[_WORKFLOW_WORKER_ENABLED_ENV] = "0"
-    if normalized_worker_id is not None:
-        os.environ[_WORKER_ID_ENV] = normalized_worker_id
-
     server: Any | None = None
     try:
-        # Keep the CLI's lazy command loading cheap; the full server runtime is
-        # imported only when the dedicated worker command is actually invoked.
+        # The explicit role flags take precedence over values loaded from the
+        # persisted OCTOP env file during server startup.
         from octop.infra.server import OctopServer
 
         server = OctopServer()
-        await server.start(serve_background=True)
+        await server.start(
+            serve_background=True,
+            enable_asset_review_workflow_worker=False,
+            enable_asset_review_notification_worker=True,
+            asset_review_notification_worker_id=normalized_worker_id,
+        )
         health = server.asset_review_notification_worker_health
         if health.get("status") != "running":
             raise RuntimeError(
@@ -87,15 +77,8 @@ async def _run_worker(*, worker_id: str | None = None) -> None:
         )
         await _wait_for_shutdown_signal()
     finally:
-        try:
-            if server is not None:
-                await server.stop()
-        finally:
-            for name, value in previous.items():
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
+        if server is not None:
+            await server.stop()
 
 
 @click.command("asset-review-notification-worker")
