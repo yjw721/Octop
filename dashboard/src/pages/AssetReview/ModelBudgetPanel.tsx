@@ -18,7 +18,7 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
   const [saving, setSaving] = useState(false);
   const [currency, setCurrency] = useState("");
   const [amount, setAmount] = useState("");
-  const [thresholds, setThresholds] = useState("50,80,100");
+  const [thresholds, setThresholds] = useState("");
   const [range, setRange] = useState<[Dayjs | null, Dayjs | null]>([null, null]);
 
   const load = useCallback(async () => {
@@ -142,7 +142,7 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
         />
         <Input
           aria-label="预算预警阈值"
-          placeholder="阈值百分比，如 50,80,100"
+          placeholder="阈值百分比，例：50,80,100"
           value={thresholds}
           onChange={(event) => setThresholds(event.target.value)}
           style={{ width: 220 }}
