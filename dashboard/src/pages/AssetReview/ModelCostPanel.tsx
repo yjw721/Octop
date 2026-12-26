@@ -5,6 +5,7 @@ import type { Dayjs } from "dayjs";
 import { RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
 import ModelBudgetPanel from "./ModelBudgetPanel";
+import ModelBillingPanel from "./ModelBillingPanel";
 import type { AssetReviewModelCostSummary, AssetReviewModelInvocation, AssetReviewReport } from "../../api/modules/assetReview";
 
 type CurrencyCost = AssetReviewModelCostSummary["estimated_by_currency"][number];
@@ -224,6 +225,7 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
   return (
     <>
     <ModelBudgetPanel projectId={projectId} />
+    <ModelBillingPanel projectId={projectId} />
     <Card
       title="模型成本管理"
       extra={<Button icon={<RefreshCw size={14} />} onClick={() => void load()} loading={loading}>刷新</Button>}
