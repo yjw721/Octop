@@ -1095,6 +1095,8 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             { title: "模型", dataIndex: "model_ref", key: "model_ref", ellipsis: true },
             { title: "差异状态", dataIndex: "match_status", key: "match_status", render: (value: string) => <Tag color={value === "matched" || value === "ignored" ? "success" : "warning"}>{value}</Tag> },
             { title: "任务状态", dataIndex: "status", key: "status", render: (value: string) => <Tag>{value}</Tag> },
+            { title: "任务类型", dataIndex: "task_type", key: "task_type", render: (value?: string) => value || "未配置 SLA" },
+            { title: "截止时间", dataIndex: "due_at", key: "due_at", render: (value?: number | null) => value ? new Date(value * 1000).toLocaleString() : "—" },
             {
               title: "负责人", key: "assignee",
               render: (_, task) => (
@@ -1539,7 +1541,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           <Space direction="vertical" style={{ width: "100%" }} size="middle">
             <Typography.Title level={5}>任务信息</Typography.Title>
             <Typography.Paragraph>
-              任务 ID：{reviewTaskDetail.task_id}；状态：{reviewTaskDetail.status}；负责人：{reviewTaskDetail.assignee_username || reviewTaskDetail.assigned_to || "未分配"}
+              任务 ID：{reviewTaskDetail.task_id}；状态：{reviewTaskDetail.status}；负责人：{reviewTaskDetail.assignee_username || reviewTaskDetail.assigned_to || "未分配"}；截止时间：{reviewTaskDetail.due_at ? new Date(reviewTaskDetail.due_at * 1000).toLocaleString() : "未配置"}
             </Typography.Paragraph>
             <Typography.Paragraph>
               来源：{reviewTaskDetail.source_filename}；记录：{reviewTaskDetail.billing_line.external_record_key}；账单状态：{reviewTaskDetail.billing_line.match_status}
