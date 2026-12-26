@@ -89,6 +89,6 @@ GET /api/asset-review/projects/{project_id}/billing-imports/{import_id}/export?e
 - normalized：标准化字段、Token、金额及校验错误。
 - reconciliation：标准化账单字段、匹配状态、关联调用 ID、差异明细及校验错误。
 
-导出仅针对单个项目内的指定导入批次，遵循项目访问权限。服务端按页读取，默认单次导出上限为 10,000 行；部署配置可通过 max_billing_export_rows 调整为正整数。超过上限返回 413，不会截断后伪装成完整文件。
+导出仅针对单个项目内的指定导入批次，遵循项目访问权限。服务端按页读取，默认单次导出上限为 10,000 行；部署配置可通过 `OCTOP_ASSET_REVIEW_MAX_BILLING_EXPORT_ROWS` 环境变量调整为正整数；服务配置对象若提供 `max_billing_export_rows`，则优先使用该值。超过上限返回 413，不会截断后伪装成完整文件。
 
 CSV 使用 UTF-8 BOM 便于常见表格软件识别。文本字段中可能被电子表格解释为公式的内容会进行前置转义；负数金额保留数值形式。导出是只读操作，不会更改导入批次或对账状态。
