@@ -2295,7 +2295,12 @@ async def export_project_billing_import(
         if isinstance(value, (dict, list)):
             value = json.dumps(value, ensure_ascii=False, sort_keys=True)
         rendered = str(value)
-        if rendered.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
+        stripped = rendered.strip()
+        negative_number = (
+            stripped.startswith("-")
+            and stripped[1:].replace(".", "", 1).isdigit()
+        )
+        if not negative_number and rendered.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
             return "'" + rendered
         return rendered
 
