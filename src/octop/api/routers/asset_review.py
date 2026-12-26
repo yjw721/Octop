@@ -94,6 +94,11 @@ class ModelBudgetWrite(BaseModel):
     enabled: bool = True
 
 
+class ModelBudgetAlertEventStatusWrite(BaseModel):
+    status: str = Field(pattern="^(open|acknowledged|closed)$")
+    comment: str = Field(default="", max_length=4000)
+
+
 class WorkflowRecoveryApprovalRequest(BaseModel):
     rationale: str = Field(min_length=1, max_length=4000)
 
@@ -1701,6 +1706,90 @@ async def list_project_model_budget_revisions(
         "limit": limit,
         "offset": offset,
     }
+
+
+@router.post("/projects/{project_id}/model-budget-alert-events/evaluate")
+async def evaluate_project_model_budget_alert_events(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    return repo.evaluate_model_budget_alert_events(
+        project_id=project_id,
+        actor_user_id=user.id,
+    )
+
+
+@router.get("/projects/{project_id}/model-budget-alert-events")
+async def list_project_model_budget_alert_events(
+    project_id: str,
+    status: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    try:
+        return repo.list_model_budget_alert_events(
+            project_id=project_id,
+            status=status,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/model-budget-alert-events/{event_id}/history")
+async def list_project_model_budget_alert_event_history(
+    project_id: str,
+    event_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {
+        "items": repo.list_model_budget_alert_event_history(
+            project_id=project_id,
+            event_id=event_id,
+            limit=limit,
+            offset=offset,
+        ),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.post("/projects/{project_id}/model-budget-alert-events/{event_id}/status")
+async def update_project_model_budget_alert_event_status(
+    project_id: str,
+    event_id: str,
+    body: ModelBudgetAlertEventStatusWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        event = repo.update_model_budget_alert_event_status(
+            project_id=project_id,
+            event_id=event_id,
+            actor_user_id=user.id,
+            status=body.status,
+            comment=body.comment,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="model budget alert event not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"event": event}
 
 
 @router.post("/projects/{project_id}/model-budgets", status_code=201)
