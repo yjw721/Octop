@@ -11,7 +11,7 @@ import pytest
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
 
 
-def test_asset_review_postgres_migrations_033_through_058() -> None:
+def test_asset_review_postgres_migrations_033_through_059() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -27,9 +27,9 @@ def test_asset_review_postgres_migrations_033_through_058() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 58
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 59
             ]
-            assert [version for version, _ in migrations] == list(range(33, 59))
+            assert [version for version, _ in migrations] == list(range(33, 60))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -58,7 +58,7 @@ def test_asset_review_postgres_migrations_033_through_058() -> None:
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 58
+            assert version == 59
 
             # A restored database can have an older watermark than its physical
             # schema; the later Asset Review migrations must be replay-safe.
@@ -132,6 +132,30 @@ def test_asset_review_postgres_migrations_033_through_058() -> None:
             assert "asset_review_workflow_side_effect_events" in workflow_tables
             assert "asset_review_billing_mapping_events" in workflow_tables
             assert "asset_review_billing_mapping_validations" in workflow_tables
+            assert "asset_review_billing_import_batches" in workflow_tables
+            assert "asset_review_billing_import_batch_items" in workflow_tables
+            billing_import_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s AND table_name = 'asset_review_billing_imports'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert "source_sheet_name" in billing_import_columns
+            batch_item_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s AND table_name = 'asset_review_billing_import_batch_items'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {
+                "batch_item_id", "batch_id", "item_index", "source_filename",
+                "source_sheet_name", "status", "source_sha256", "import_id",
+                "parsed_record_count", "error_message", "attempt_count",
+            }.issubset(batch_item_columns)
             side_effect_columns = {
                 row[0]
                 for row in conn.execute(
