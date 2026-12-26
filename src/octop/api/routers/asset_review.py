@@ -2047,10 +2047,13 @@ async def create_project_billing_file_import(
             raise HTTPException(status_code=409, detail="batch item has already completed")
         if batch_item["status"] == "processing":
             raise HTTPException(status_code=409, detail="batch item is already being processed")
-        repo.update_billing_import_batch_item(
-            project_id=project_id, batch_id=batch_id, batch_item_id=batch_item_id,
-            status="processing", error_message="",
-        )
+        try:
+            repo.update_billing_import_batch_item(
+                project_id=project_id, batch_id=batch_id, batch_item_id=batch_item_id,
+                status="processing", error_message="",
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     digest = ""
     try:
         config = getattr(server.services, "config", None)
