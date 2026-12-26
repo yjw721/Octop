@@ -11,7 +11,7 @@ import pytest
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
 
 
-def test_asset_review_postgres_migrations_033_through_064() -> None:
+def test_asset_review_postgres_migrations_033_through_065() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -27,9 +27,9 @@ def test_asset_review_postgres_migrations_033_through_064() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 64
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 65
             ]
-            assert [version for version, _ in migrations] == list(range(33, 65))
+            assert [version for version, _ in migrations] == list(range(33, 66))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -58,7 +58,7 @@ def test_asset_review_postgres_migrations_033_through_064() -> None:
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 64
+            assert version == 65
 
 
             policy_revision_columns = {
@@ -79,6 +79,32 @@ def test_asset_review_postgres_migrations_033_through_064() -> None:
                 "AND tgname = 'trg_asset_review_billing_sla_policy_revisions_no_update'"
             ).fetchone()[0]
             assert policy_revision_trigger == 1
+
+            notification_tables = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT tablename FROM pg_tables WHERE schemaname = %s",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {
+                "asset_review_billing_sla_notification_rules",
+                "asset_review_billing_sla_notification_rule_revisions",
+                "asset_review_billing_notification_outbox",
+                "asset_review_billing_notification_events",
+            }.issubset(notification_tables)
+            notification_event_trigger = conn.execute(
+                "SELECT COUNT(*) FROM pg_trigger "
+                "WHERE tgrelid = 'asset_review_billing_notification_events'::regclass "
+                "AND tgname = 'trg_asset_review_billing_notification_events_immutable'"
+            ).fetchone()[0]
+            assert notification_event_trigger == 1
+            notification_rule_revision_trigger = conn.execute(
+                "SELECT COUNT(*) FROM pg_trigger "
+                "WHERE tgrelid = 'asset_review_billing_sla_notification_rule_revisions'::regclass "
+                "AND tgname = 'trg_asset_review_billing_sla_notification_rule_revisions_immutable'"
+            ).fetchone()[0]
+            assert notification_rule_revision_trigger == 1
 
             evidence_columns = {
                 row[0]
