@@ -369,5 +369,39 @@ def test_safety_snapshot_sealing_rejects_oversized_schema_status(tmp_path: Path)
     assert "1 MiB validation limit" in result.stderr
     assert not (batch / "manifest.json").exists()
 
+
+def test_safety_snapshot_sealing_rejects_duplicate_schema_status_keys(tmp_path: Path) -> None:
+    batch = tmp_path / "pre-restore-snapshot"
+    batch.mkdir(mode=0o700)
+    (batch / "database.dump").write_bytes(b"database")
+    (batch / "documents.tar.gz").write_bytes(b"documents")
+    status = tmp_path / "schema-status.json"
+    status.write_text(
+        '{"dialect":"postgresql","dialect":"sqlite",'
+        '"current_version":67,"latest_version":67,"up_to_date":true}',
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(HELPER),
+            "seal-snapshot",
+            "--batch-dir",
+            str(batch),
+            "--schema-status-file",
+            str(status),
+            "--documents-volume-alias",
+            "asset-review-documents",
+            "--documents-mount-target",
+            "/data/asset-review-documents",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "duplicate object keys" in result.stderr
+    assert not (batch / "manifest.json").exists()
+
 def test_bundle_restore_helper_compiles_as_python() -> None:
     compile(HELPER.read_text(encoding="utf-8"), str(HELPER), "exec")
