@@ -54,6 +54,7 @@ Migration 044 同时提供 SQLite 与 PostgreSQL 版本：
 |---|---|---|
 | GET | `/projects/{project_id}/members` | 查询项目成员 |
 | GET | `/projects/{project_id}/member-events` | 查询成员变更历史 |
+| GET | `/projects/{project_id}/user-directory?q={keyword}` | 项目负责人检索可添加的 OCTOP 用户 |
 | POST | `/projects/{project_id}/members` | 添加项目成员 |
 | PATCH | `/projects/{project_id}/members/{member_user_id}` | 调整成员角色 |
 | DELETE | `/projects/{project_id}/members/{member_user_id}` | 移除成员 |
@@ -98,7 +99,7 @@ PATCH 请求示例：
 - 仅向项目负责人/管理员展示成员管理控件。
 - 按当前用户项目角色隐藏新增事实和上传资料操作。
 
-当前成员添加使用 OCTOP 用户 ID。后续可接入企业用户目录、账号搜索和批量导入，替代手工填写 ID。
+成员添加已支持姓名、账号或邮箱检索：仅返回启用账号，自动排除当前项目成员，至少输入 2 个字符，每次最多返回 20 条。该目录目前基于 OCTOP 本地用户管理器；企业 LDAP/SSO 组织目录、跨目录同步和批量导入仍属于后续增强。
 
 ## 7. 后续增强
 
