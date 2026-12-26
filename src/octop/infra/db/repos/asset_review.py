@@ -6715,7 +6715,12 @@ class AssetReviewRepo:
                 (normalized_id,),
             ).fetchone()
         result = dict(row)
-        result["metrics"] = json.loads(result.pop("metrics_json"))
+        raw_metrics = result.pop("metrics_json")
+        result["metrics"] = (
+            json.loads(raw_metrics)
+            if isinstance(raw_metrics, (str, bytes, bytearray))
+            else dict(raw_metrics or {})
+        )
         return result
 
     def list_billing_notification_workers(
@@ -6733,7 +6738,12 @@ class AssetReviewRepo:
         result: list[dict[str, Any]] = []
         for row in rows:
             item = dict(row)
-            item["metrics"] = json.loads(item.pop("metrics_json"))
+            raw_metrics = item.pop("metrics_json")
+            item["metrics"] = (
+                json.loads(raw_metrics)
+                if isinstance(raw_metrics, (str, bytes, bytearray))
+                else dict(raw_metrics or {})
+            )
             item["health_status"] = (
                 "stale" if item["status"] == "running"
                 and checked_at - int(item["heartbeat_at"]) > stale_after_seconds
