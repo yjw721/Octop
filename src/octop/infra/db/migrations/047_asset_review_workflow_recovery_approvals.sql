@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS asset_review_workflow_recovery_approvals (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_review_recovery_approval_pending
   ON asset_review_workflow_recovery_approvals(run_id) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS idx_asset_review_recovery_approval_project
-  ON asset_review_workflow_recovery_approvals(requested_at DESC);
+  ON asset_review_workflow_recovery_approvals(run_id, requested_at DESC);
 CREATE TABLE IF NOT EXISTS asset_review_workflow_recovery_approval_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   event_id TEXT NOT NULL UNIQUE,
