@@ -154,3 +154,103 @@ def test_bundle_verifier_has_bounded_extraction_and_no_follow_file_creation() ->
     assert "member.issym()" not in source
     assert "member.islnk()" not in source
     assert "object_pairs_hook=_unique_object" in source
+
+
+def test_sealed_pre_restore_snapshot_is_a_reusable_verified_bundle(tmp_path: Path) -> None:
+    batch = tmp_path / "pre-restore-snapshot"
+    batch.mkdir(mode=0o700)
+    (batch / "database.dump").write_bytes(b"pre-restore database")
+    with tarfile.open(batch / "documents.tar.gz", "w:gz") as archive:
+        info = tarfile.TarInfo("./")
+        info.type = tarfile.DIRTYPE
+        archive.addfile(info)
+        info = tarfile.TarInfo("./report.docx")
+        payload = b"pre-restore document"
+        info.size = len(payload)
+        archive.addfile(info, __import__("io").BytesIO(payload))
+    status = tmp_path / "schema-status.json"
+    status.write_text(
+        json.dumps(
+            {
+                "dialect": "postgresql",
+                "current_version": 67,
+                "latest_version": 67,
+                "up_to_date": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    sealed = subprocess.run(
+        [
+            sys.executable,
+            str(HELPER),
+            "seal-snapshot",
+            "--batch-dir",
+            str(batch),
+            "--schema-status-file",
+            str(status),
+            "--documents-volume-alias",
+            "asset-review-documents",
+            "--documents-mount-target",
+            "/data/asset-review-documents",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert sealed.returncode == 0, sealed.stderr
+    manifest = json.loads((batch / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["snapshot_kind"] == "pre_restore_safety"
+    assert manifest["database"]["schema_current_version"] == 67
+    assert (batch / "manifest.json.sha256").read_text(encoding="ascii").endswith(
+        "  manifest.json\\n"
+    )
+    assert (batch / "manifest.json").stat().st_mode & 0o777 == 0o600
+    assert (batch / "manifest.json.sha256").stat().st_mode & 0o777 == 0o600
+
+    verified = _run_verify(batch, tmp_path / "verified-documents")
+    assert verified.returncode == 0, verified.stderr
+    assert (
+        (tmp_path / "verified-documents" / "report.docx").read_bytes()
+        == b"pre-restore document"
+    )
+
+
+def test_safety_snapshot_sealing_rejects_non_current_schema(tmp_path: Path) -> None:
+    batch = tmp_path / "pre-restore-snapshot"
+    batch.mkdir(mode=0o700)
+    (batch / "database.dump").write_bytes(b"database")
+    (batch / "documents.tar.gz").write_bytes(b"not-used-before-schema-check")
+    status = tmp_path / "schema-status.json"
+    status.write_text(
+        json.dumps(
+            {
+                "dialect": "postgresql",
+                "current_version": 66,
+                "latest_version": 67,
+                "up_to_date": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(HELPER),
+            "seal-snapshot",
+            "--batch-dir",
+            str(batch),
+            "--schema-status-file",
+            str(status),
+            "--documents-volume-alias",
+            "asset-review-documents",
+            "--documents-mount-target",
+            "/data/asset-review-documents",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "non-current database schema" in result.stderr
+    assert not (batch / "manifest.json").exists()
