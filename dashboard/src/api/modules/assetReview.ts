@@ -325,6 +325,11 @@ export const assetReviewApi = {
     request<{ run: AssetReviewWorkflowRun }>(
       `/asset-review/workflow-runs/${encodeURIComponent(runId)}`,
     ),
+  retryWorkflowRun: (runId: string) =>
+    request<{ run: AssetReviewWorkflowRun }>(
+      `/asset-review/workflow-runs/${encodeURIComponent(runId)}/retry`,
+      { method: "POST" },
+    ),
   cancelWorkflowRun: (runId: string) =>
     request<{ run: AssetReviewWorkflowRun }>(
       `/asset-review/workflow-runs/${encodeURIComponent(runId)}/cancel`,
