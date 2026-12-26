@@ -5,6 +5,7 @@ ambiguous external operations are never considered safe to replay.
 """
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -121,6 +122,7 @@ async def reconcile_workflow_side_effect(
     side_effect: Mapping[str, Any],
     registry: ProviderReconciliationRegistry,
     actor: str = "system",
+    lookup_timeout_seconds: float = 15.0,
 ) -> dict[str, Any]:
     """Query a provider and record only confirmed terminal outcomes.
 
@@ -130,7 +132,22 @@ async def reconcile_workflow_side_effect(
     status = str(side_effect.get("status") or "")
     if status not in {"submitted", "unknown"}:
         raise ValueError("only submitted or unknown side effects can be reconciled")
-    provider_ref = str(side_effect.get("provider_ref") or "")
+    effect_id = str(side_effect.get("effect_id") or "").strip()
+    provider_ref = str(side_effect.get("provider_ref") or "").strip()
+    idempotency_key = str(side_effect.get("provider_idempotency_key") or "").strip()
+    if not effect_id or not provider_ref or not idempotency_key:
+        return {
+            "status": "invalid_lookup_contract",
+            "effect_id": effect_id or None,
+            "state_changed": False,
+            "automatic_replay_permitted": False,
+        }
+    if (
+        isinstance(lookup_timeout_seconds, bool)
+        or not isinstance(lookup_timeout_seconds, (int, float))
+        or not 0.1 <= float(lookup_timeout_seconds) <= 300
+    ):
+        raise ValueError("lookup_timeout_seconds must be between 0.1 and 300 seconds")
     adapter = registry.get(provider_ref)
     if adapter is None:
         return {
@@ -139,10 +156,21 @@ async def reconcile_workflow_side_effect(
             "state_changed": False,
             "automatic_replay_permitted": False,
         }
-    result = await adapter.lookup(
-        idempotency_key=str(side_effect.get("provider_idempotency_key") or ""),
-        external_reference=str(side_effect.get("external_reference") or ""),
-    )
+    try:
+        result = await asyncio.wait_for(
+            adapter.lookup(
+                idempotency_key=idempotency_key,
+                external_reference=str(side_effect.get("external_reference") or ""),
+            ),
+            timeout=float(lookup_timeout_seconds),
+        )
+    except TimeoutError:
+        return {
+            "status": "lookup_timed_out",
+            "effect_id": effect_id,
+            "state_changed": False,
+            "automatic_replay_permitted": False,
+        }
     if not isinstance(result, ProviderReconciliationResult):
         raise ValueError("provider adapter returned an invalid reconciliation result")
     if result.status in {"pending", "not_found", "unknown"}:
@@ -155,7 +183,7 @@ async def reconcile_workflow_side_effect(
     if result.status not in {"succeeded", "failed"}:
         raise ValueError("provider adapter returned an unsupported reconciliation status")
     updated = repository.finish_workflow_side_effect(
-        effect_id=str(side_effect["effect_id"]),
+        effect_id=effect_id,
         status=result.status,
         actor=actor,
         external_reference=result.external_reference,
