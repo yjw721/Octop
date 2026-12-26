@@ -2435,11 +2435,22 @@ class AssetReviewRepo:
             ).fetchone()
             if existing is not None:
                 target_id = str(existing["mapping_id"])
+                current = conn.execute(
+                    "SELECT mapping_json FROM asset_review_billing_mapping_profiles "
+                    "WHERE mapping_id = ? AND project_id = ?",
+                    (target_id, project_id),
+                ).fetchone()
+                proposed_json = json.dumps(
+                    {"field_map": normalized_map}, ensure_ascii=False, separators=(",", ":")
+                )
+                if current is None or json.loads(current["mapping_json"]) != {"field_map": normalized_map}:
+                    raise ValueError(
+                        "mapping versions are immutable; create a new mapping_version for changes"
+                    )
                 conn.execute(
-                    "UPDATE asset_review_billing_mapping_profiles SET mapping_json = ?, "
-                    "enabled = ?, updated_at = ? WHERE mapping_id = ? AND project_id = ?",
-                    (json.dumps({"field_map": normalized_map}, ensure_ascii=False, separators=(",", ":")),
-                     bool(enabled), now, target_id, project_id),
+                    "UPDATE asset_review_billing_mapping_profiles SET enabled = ?, updated_at = ? "
+                    "WHERE mapping_id = ? AND project_id = ?",
+                    (bool(enabled), now, target_id, project_id),
                 )
             else:
                 conn.execute(
@@ -2496,7 +2507,6 @@ class AssetReviewRepo:
         self, *, project_id: str, mapping_id: str, imported_by: int,
         source_filename: str, source_sha256: str, records: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        import hashlib
         import re
         from decimal import Decimal, InvalidOperation
 
@@ -2524,7 +2534,10 @@ class AssetReviewRepo:
                 for key, source_path in field_map.items()
             }
             errors: list[str] = []
-            external_key = str(normalized.get("external_record_key") or f"row-{index + 1}").strip()
+            external_key = str(normalized.get("external_record_key") or "").strip()
+            if not external_key:
+                external_key = f"row-{index + 1}"
+                errors.append("external_record_key is required")
             model_ref = str(normalized.get("model_ref") or "").strip()
             operation = str(normalized.get("operation") or "").strip()
             currency = str(normalized.get("currency") or "").strip().upper()
@@ -2583,6 +2596,16 @@ class AssetReviewRepo:
                 "validation_errors_json": json.dumps(errors, ensure_ascii=False),
                 "match_status": match_status,
             })
+        seen_external_keys: set[str] = set()
+        for item in staged:
+            key = item["external_record_key"]
+            if key in seen_external_keys:
+                errors = json.loads(item["validation_errors_json"])
+                errors.append("external_record_key is duplicated within this import")
+                item["validation_errors_json"] = json.dumps(errors, ensure_ascii=False)
+                item["match_status"] = "ignored"
+                valid_count -= 1
+            seen_external_keys.add(key)
         with self._db.transaction() as conn:
             existing = conn.execute(
                 "SELECT import_id FROM asset_review_billing_imports WHERE project_id = ? "
@@ -2590,10 +2613,9 @@ class AssetReviewRepo:
                 (project_id, provider_key, source_sha256.lower(), mapping_version),
             ).fetchone()
             if existing is not None:
-                return self.get_billing_import(
-                    project_id=project_id, import_id=str(existing["import_id"])
-                ) or {}
-            conn.execute(
+                import_id = str(existing["import_id"])
+            else:
+                conn.execute(
                 "INSERT INTO asset_review_billing_imports "
                 "(import_id, project_id, mapping_id, provider_key, mapping_version, "
                 "source_filename, source_sha256, status, record_count, valid_count, "
@@ -2603,21 +2625,21 @@ class AssetReviewRepo:
                  source_filename, source_sha256.lower(), len(staged), valid_count,
                  len(staged) - valid_count, imported_by, now, now),
             )
-            for item in staged:
-                conn.execute(
-                    "INSERT INTO asset_review_billing_import_lines "
-                    "(line_id, import_id, project_id, record_index, external_record_key, "
-                    "provider_request_id, model_ref, operation, occurred_at, currency, amount, "
-                    "input_tokens, output_tokens, raw_record_json, normalized_record_json, "
-                    "validation_errors_json, match_status, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (item["line_id"], import_id, project_id, item["record_index"],
-                     item["external_record_key"], item["provider_request_id"], item["model_ref"],
-                     item["operation"], item["occurred_at"], item["currency"], item["amount"],
-                     item["input_tokens"], item["output_tokens"], item["raw_record_json"],
-                     item["normalized_record_json"], item["validation_errors_json"],
-                     item["match_status"], now),
-                )
+                for item in staged:
+                    conn.execute(
+                        "INSERT INTO asset_review_billing_import_lines "
+                        "(line_id, import_id, project_id, record_index, external_record_key, "
+                        "provider_request_id, model_ref, operation, occurred_at, currency, amount, "
+                        "input_tokens, output_tokens, raw_record_json, normalized_record_json, "
+                        "validation_errors_json, match_status, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (item["line_id"], import_id, project_id, item["record_index"],
+                         item["external_record_key"], item["provider_request_id"], item["model_ref"],
+                         item["operation"], item["occurred_at"], item["currency"], item["amount"],
+                         item["input_tokens"], item["output_tokens"], item["raw_record_json"],
+                         item["normalized_record_json"], item["validation_errors_json"],
+                         item["match_status"], now),
+                    )
         return self.get_billing_import(project_id=project_id, import_id=import_id) or {}
 
     def get_billing_import(
