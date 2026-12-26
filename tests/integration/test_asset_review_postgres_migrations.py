@@ -74,6 +74,12 @@ def test_asset_review_postgres_migrations_033_through_061() -> None:
                 "media_type", "byte_size", "sha256", "storage_key", "description",
                 "created_at",
             }.issubset(evidence_columns)
+            evidence_trigger = conn.execute(
+                "SELECT COUNT(*) FROM pg_trigger "
+                "WHERE tgrelid = 'asset_review_billing_review_task_evidence'::regclass "
+                "AND tgname = 'trg_asset_review_billing_task_evidence_no_update'"
+            ).fetchone()[0]
+            assert evidence_trigger == 1
 
             # A restored database can have an older watermark than its physical
             # schema; the later Asset Review migrations must be replay-safe.
