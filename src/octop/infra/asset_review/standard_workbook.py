@@ -169,7 +169,9 @@ class WorkbookImportProfile:
         role_key_columns: dict[str, tuple[str, ...]] = {}
         for role, columns in role_key_columns_raw.items():
             if not isinstance(role, str) or not role.strip():
-                raise ValueError("asset_review_workbook.role_key_columns names must be non-empty strings")
+                raise ValueError(
+                    "asset_review_workbook.role_key_columns names must be non-empty strings"
+                )
             role_name = role.strip()
             if role_name not in roles:
                 raise ValueError(
@@ -185,7 +187,8 @@ class WorkbookImportProfile:
             for column in columns:
                 if not isinstance(column, str):
                     raise ValueError(
-                        f"asset_review_workbook.role_key_columns.{role_name} entries must be strings"
+                        "asset_review_workbook.role_key_columns."
+                        f"{role_name} entries must be strings"
                     )
                 column = column.strip()
                 if column:
@@ -306,9 +309,11 @@ def _key_column_indices(
     *,
     role: str | None = None,
 ) -> list[int]:
-    preferred = profile.role_key_columns.get(role or "", ())
+    preferred = {
+        column.casefold() for column in profile.role_key_columns.get(role or "", ())
+    }
     preferred_indices = [
-        index for index, header in enumerate(headers) if header in preferred
+        index for index, header in enumerate(headers) if header.casefold() in preferred
     ]
     if preferred_indices:
         return preferred_indices[:1]
