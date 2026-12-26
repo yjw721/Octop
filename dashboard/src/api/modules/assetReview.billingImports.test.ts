@@ -105,6 +105,22 @@ describe("assetReviewApi billing import contracts", () => {
     expect(lines.offset).toBe(10);
   });
 
+  it("inspects XLSX worksheet names without creating an import", async () => {
+    const file = new File(["workbook"], "usage.xlsx");
+    vi.mocked(request).mockResolvedValue({
+      worksheets: [{ name: "Usage", state: "visible" }, { name: "Credits", state: "visible" }],
+      requires_selection: true,
+      worksheet_count: 2,
+    });
+    const result = await assetReviewApi.inspectBillingWorkbookWorksheets("project-one", file);
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/billing-imports/file/worksheets?filename=usage.xlsx",
+      { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file },
+    );
+    expect(result.requires_selection).toBe(true);
+    expect(result.worksheets.map((sheet) => sheet.name)).toEqual(["Usage", "Credits"]);
+  });
+
   it("submits a manual billing decision with a required rationale", async () => {
     vi.mocked(request).mockResolvedValue({ line_id: "line-one", match_status: "matched" });
     await assetReviewApi.reviewBillingImportLine("project-one", "import-one", "line-one", {
