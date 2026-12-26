@@ -6919,12 +6919,15 @@ class AssetReviewRepo:
             ):
                 raise ValueError("notification task state or deadline is no longer current")
             previous_attempt_count = int(row["attempt_count"])
+            previous_dedupe_key = str(row["dedupe_key"])
+            replay_dedupe_key = f"{previous_dedupe_key}:manual:{new_ulid()}"
             updated = conn.execute(
                 "UPDATE asset_review_billing_notification_outbox SET status = 'pending', "
                 "attempt_count = 0, available_at = ?, lease_owner = NULL, "
-                "lease_expires_at = NULL, last_error = NULL, sent_at = NULL, updated_at = ? "
+                "lease_expires_at = NULL, last_error = NULL, sent_at = NULL, "
+                "dedupe_key = ?, updated_at = ? "
                 "WHERE project_id = ? AND notification_id = ? AND status = 'dead'",
-                (replayed_at, replayed_at, project_id, notification_id),
+                (replayed_at, replay_dedupe_key, replayed_at, project_id, notification_id),
             )
             if not updated.rowcount:
                 raise ValueError("notification is no longer in dead-letter state")
@@ -6935,7 +6938,9 @@ class AssetReviewRepo:
                 (new_ulid(), project_id, notification_id, previous_attempt_count,
                  json.dumps({"action": "manual_dead_letter_replay", "actor_user_id": actor_user_id,
                              "rationale": normalized_rationale,
-                             "previous_attempt_count": previous_attempt_count},
+                             "previous_attempt_count": previous_attempt_count,
+                             "previous_dedupe_key": previous_dedupe_key,
+                             "dedupe_key": replay_dedupe_key},
                             ensure_ascii=False, sort_keys=True), replayed_at),
             )
             updated_row = conn.execute(
