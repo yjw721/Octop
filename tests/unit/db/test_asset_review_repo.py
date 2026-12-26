@@ -757,6 +757,11 @@ def test_report_review_workflow_requires_distinct_reviewer_and_resolved_issues(
         password_hash="hash",
         role="user",
     )
+    outsider_id = UserRepo(db).create(
+        username="asset-review-workflow-outsider",
+        password_hash="hash",
+        role="user",
+    )
     project = repo.create_project(
         owner_user_id=owner_id,
         name="Report workflow project",
@@ -813,6 +818,23 @@ def test_report_review_workflow_requires_distinct_reviewer_and_resolved_issues(
         created_by=owner_id,
     )
 
+    with pytest.raises(ValueError, match="only report participants"):
+        repo.create_report_issue(
+            report_id=report["report_id"],
+            title="Unauthorized issue",
+            description="An unrelated user must not create this issue.",
+            severity="low",
+            created_by=outsider_id,
+        )
+    with pytest.raises(ValueError, match="assignee must be a report participant"):
+        repo.create_report_issue(
+            report_id=report["report_id"],
+            title="Invalid assignment",
+            description="An unrelated user must not be assigned.",
+            severity="low",
+            created_by=owner_id,
+            assigned_to=outsider_id,
+        )
     issue = repo.create_report_issue(
         report_id=report["report_id"],
         section_code="C1",
@@ -846,6 +868,12 @@ def test_report_review_workflow_requires_distinct_reviewer_and_resolved_issues(
     )
     assert resolved is not None and resolved["status"] == "resolved"
 
+    with pytest.raises(ValueError, match="only the project owner can submit"):
+        repo.submit_report_for_review(
+            report_id=report["report_id"],
+            reviewer_user_id=reviewer_id,
+            submitted_by=outsider_id,
+        )
     with pytest.raises(ValueError, match="cannot be the independent reviewer"):
         repo.submit_report_for_review(
             report_id=report["report_id"],
