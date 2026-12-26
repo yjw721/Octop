@@ -496,7 +496,7 @@ def test_billing_mapping_lifecycle_is_append_only_and_idempotent(tmp_path: Path)
     assert [item["to_enabled"] for item in reversed(history["items"])] == [
         True, False, True
     ]
-    assert history["items"][1]["from_enabled"] is False
+    assert history["items"][1]["from_enabled"] is True
     assert repo.get_billing_mapping_profile(
         project_id=project_id, mapping_id=mapping_id
     )["enabled"] is True
