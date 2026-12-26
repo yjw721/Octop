@@ -50,12 +50,12 @@ async def test_server_owns_worker_and_uses_environment_configuration(monkeypatch
     server.services = SimpleNamespace(db=database)
     handlers = {"test.agent": object()}
 
-    await server.start_asset_review_worker(handlers)
+    await server.start_asset_review_worker(handlers, worker_id="worker-from-cli")
 
     assert server._asset_review_worker_service is FakeWorkerService.instances[0]
     worker = server._asset_review_worker_service
     assert worker.started
-    assert worker.kwargs["worker_id"] == "worker-from-env"
+    assert worker.kwargs["worker_id"] == "worker-from-cli"
     assert worker.kwargs["lease_seconds"] == 90
     assert worker.kwargs["idle_poll_seconds"] == 2.5
     assert worker.kwargs["repository"].db is database
