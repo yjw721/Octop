@@ -2073,6 +2073,82 @@ class AssetReviewRepo:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def record_model_invocation(
+        self,
+        *,
+        project_id: str | None,
+        report_id: str | None,
+        workflow_run_id: str | None = None,
+        node_execution_id: str | None = None,
+        actor_user_id: int | None,
+        model_ref: str,
+        operation: str,
+        prompt_version: str = "",
+        prompt_sha256: str = "",
+        response_sha256: str = "",
+        status: str,
+        latency_ms: int,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        total_tokens: int | None = None,
+        error_category: str = "",
+        created_at: int | None = None,
+        finished_at: int | None = None,
+    ) -> dict[str, Any]:
+        """Persist invocation metadata only; never persist prompt or response content."""
+        allowed_statuses = {"succeeded", "failed", "timed_out"}
+        if status not in allowed_statuses:
+            raise ValueError("unsupported model invocation status")
+        if not model_ref.strip() or not operation.strip():
+            raise ValueError("model_ref and operation are required")
+        if latency_ms < 0:
+            raise ValueError("latency_ms cannot be negative")
+        start_ts = now_ts() if created_at is None else int(created_at)
+        finish_ts = now_ts() if finished_at is None else int(finished_at)
+        invocation_id = new_ulid()
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO asset_review_model_invocations "
+                "(invocation_id, project_id, report_id, workflow_run_id, node_execution_id, "
+                "actor_user_id, model_ref, operation, prompt_version, prompt_sha256, "
+                "response_sha256, status, latency_ms, input_tokens, output_tokens, total_tokens, "
+                "error_category, created_at, finished_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    invocation_id, project_id, report_id, workflow_run_id, node_execution_id,
+                    actor_user_id, model_ref, operation, prompt_version, prompt_sha256,
+                    response_sha256, status, int(latency_ms), input_tokens, output_tokens,
+                    total_tokens, error_category[:128], start_ts, finish_ts,
+                ),
+            )
+        return self.get_model_invocation(invocation_id) or {}
+
+    def get_model_invocation(self, invocation_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_model_invocations WHERE invocation_id = ?",
+                (invocation_id,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_model_invocations(
+        self,
+        *,
+        project_id: str,
+        report_id: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        query = "SELECT * FROM asset_review_model_invocations WHERE project_id = ?"
+        params: list[Any] = [project_id]
+        if report_id is not None:
+            query += " AND report_id = ?"
+            params.append(report_id)
+        query += " ORDER BY created_at DESC, id DESC LIMIT ?"
+        params.append(max(1, min(int(limit), 500)))
+        with self._db.connect() as conn:
+            rows = conn.execute(query, tuple(params)).fetchall()
+        return [dict(row) for row in rows]
+
     def create_workflow_run(
         self,
         *,
