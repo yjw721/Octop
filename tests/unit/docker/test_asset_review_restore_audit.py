@@ -105,3 +105,19 @@ def test_restore_audit_rejects_invalid_stage(tmp_path: Path) -> None:
         "1",
     )
     assert result.returncode != 0
+
+
+def test_restore_script_requires_start_audit_before_database_mutation() -> None:
+    script = (REPO_ROOT / "deploy" / "docker" / "restore_asset_review_postgres.sh").read_text(
+        encoding="utf-8"
+    )
+    assert 'OCTOP_RESTORE_AUDIT_LOG' not in script
+    assert 'RESTORE_AUDIT_SCRIPT="$REPO_ROOT/deploy/docker/restore_audit.py"' in script
+    assert 'RESTORE_AUDIT_OPERATION_ID="$(python3 "$RESTORE_AUDIT_SCRIPT" start' in script
+    assert 'refusing destructive database recovery' in script.lower()
+    assert script.index('python3 "$RESTORE_AUDIT_SCRIPT" start') < script.index("dropdb --if-exists")
+    assert 'trap finish_restore EXIT' in script
+    assert 'python3 "$RESTORE_AUDIT_SCRIPT" finish' in script
+    assert 'RESTORE_STAGE="schema_compatibility"' in script
+    assert 'RESTORE_STAGE="completed"' in script
+    assert 'command -v python3' in script
