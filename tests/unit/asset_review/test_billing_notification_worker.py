@@ -35,6 +35,8 @@ class FakeRepository:
         self.evaluations: list[dict[str, Any]] = []
         self.validation_calls: list[dict[str, Any]] = []
         self.validation_result = True
+        self.renew_calls: list[dict[str, Any]] = []
+        self.renew_result = True
 
     def enqueue_due_billing_sla_notifications(self, **kwargs):
         self.evaluations.append(kwargs)
@@ -52,6 +54,10 @@ class FakeRepository:
     def validate_billing_notification_before_delivery(self, **kwargs):
         self.validation_calls.append(kwargs)
         return self.validation_result
+
+    def renew_billing_notification_lease(self, **kwargs):
+        self.renew_calls.append(kwargs)
+        return self.renew_result
 
     def finish_billing_notification(self, **kwargs):
         self.finished.append(kwargs)
@@ -392,3 +398,44 @@ async def test_worker_bounds_claim_count_when_rate_pacing_might_outlive_lease() 
 
     assert processed == 1
     assert repository.claim_calls[0]["limit"] == 1
+
+
+@pytest.mark.asyncio
+async def test_worker_renews_lease_during_long_provider_delivery() -> None:
+    provider = TrackingProvider(delay=2.0)
+    repository = FakeRepository([_notification("long-delivery")])
+    worker = BillingNotificationWorkerService(
+        repository=repository, providers=_registry(provider), worker_id="lease-renew-worker",
+        lease_seconds=5, send_timeout_seconds=4,
+    )
+
+    processed = await worker.run_once()
+
+    assert processed == 1
+    assert len(repository.renew_calls) >= 1
+    assert repository.renew_calls[0] == {
+        "notification_id": "long-delivery",
+        "worker_id": "lease-renew-worker",
+        "lease_seconds": 5,
+    }
+    assert worker.metrics["lease_renewals"] >= 1
+    assert len(repository.finished) == 1
+
+
+@pytest.mark.asyncio
+async def test_worker_stops_provider_delivery_when_lease_is_lost() -> None:
+    provider = TrackingProvider(delay=5)
+    repository = FakeRepository([_notification("lost-lease")])
+    repository.renew_result = False
+    worker = BillingNotificationWorkerService(
+        repository=repository, providers=_registry(provider), worker_id="lost-lease-worker",
+        lease_seconds=5, send_timeout_seconds=4,
+    )
+
+    processed = await worker.run_once()
+
+    assert processed == 1
+    assert len(repository.renew_calls) == 1
+    assert repository.finished[0]["succeeded"] is False
+    assert worker.metrics["lease_lost"] == 1
+    assert provider.active == 0
