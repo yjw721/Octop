@@ -328,7 +328,7 @@ def parse_standard_workbook(
                 and worksheet.max_row
                 > import_profile.max_rows_per_sheet + import_profile.header_scan_rows
             ):
-                raise ValueError(f"工作表 {title} 数据行超过配置的限制")
+                raise ValueError(f"工作表 {title} 数据行超过限制（配置上限：{import_profile.max_rows_per_sheet}）")
             rows = list(worksheet.iter_rows(values_only=True))
             if not rows:
                 continue
