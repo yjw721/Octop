@@ -1360,6 +1360,10 @@ class AssetReviewRepo:
                     snapshot = existing_draft.get("input_snapshot") or {}
                     if snapshot.get("generation_idempotency_key") == idempotency_key:
                         return existing_draft
+                input_snapshot = {
+                    **input_snapshot,
+                    "generation_idempotency_key": idempotency_key,
+                }
             member_query = (
                 "SELECT role FROM asset_review_project_members "
                 "WHERE project_id = ? AND user_id = ?"
