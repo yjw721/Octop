@@ -1452,3 +1452,68 @@ coverage includes correlated events, restrictive permissions, symlink and
 hard-link rejection, input validation, and the shell-level start-before-drop
 ordering. These tests must be run in the supported deployment test environment
 before release acceptance.
+
+
+## Coordinated PostgreSQL and report-document backup batches
+
+For disaster-recovery backups, use
+`deploy/docker/backup_asset_review_bundle.sh` rather than treating a
+PostgreSQL-only dump as a complete Asset Review backup. The bundle operator
+creates one batch directory containing:
+
+- `database.dump`: PostgreSQL custom-format archive, validated with
+  `pg_restore --list`.
+- `documents.tar.gz`: archive of the configured report-document volume,
+  validated by listing its tar entries.
+- `manifest.json`: batch ID, UTC creation time, both component filenames,
+  SHA-256 digests and byte sizes, document-volume alias/mount target, database
+  dialect and schema watermark, plus application/PostgreSQL image references
+  and image IDs.
+- `manifest.json.sha256`: checksum of the manifest and the final completion
+  marker for the batch.
+
+The operator resolves the document mount from the merged Compose model using
+`OCTOP_DOCUMENTS_SERVICE` and
+`OCTOP_DOCUMENTS_MOUNT_TARGET`; it does not guess the Docker volume name.
+The current bundle format requires a named Docker volume (not a bind mount)
+and resolves its actual name using Compose volume labels. The PostgreSQL image
+is used as an isolated archive utility container, so that image must provide
+GNU/POSIX-compatible `tar`; the script checks for the utility before reading
+the volume. The host also requires Docker, Docker Compose, Python 3, tar and
+sha256sum.
+
+Before backup, the script verifies that all configured writer services exist
+and are stopped. Configure the space-separated list with
+`OCTOP_BACKUP_WRITER_SERVICES`; the default includes Web/API and both
+Asset Review Workers. It also runs the deployed OCTOP image's read-only
+`octop database-migrate --json` command and refuses to snapshot a schema
+that is not current. Keep all writer services stopped throughout the complete
+database and document-volume snapshot. This is a point-in-time preflight, not
+a distributed maintenance lock; prevent service restarts during the operation.
+The backup and restore operators share a same-host database lock so they do
+not run concurrently for the same Compose project/database.
+
+Example:
+
+```bash
+OCTOP_COMPOSE_ENV_FILE=/opt/asset-review/.env \
+OCTOP_BACKUP_DIR=/opt/asset-review/backups \
+  bash deploy/docker/backup_asset_review_bundle.sh
+```
+
+A batch is published under one uniquely named directory. The operator first
+stages and validates both payloads and the manifest, then creates the final
+batch directory and links the components into it. The manifest checksum is
+published last. Consumers and restore tooling must treat a batch as complete
+only when `manifest.json.sha256` exists and validates. A crash or publication
+failure must never be interpreted as a complete backup merely because one
+component file is present. Existing batch IDs are never overwritten.
+
+The bundle records the database schema watermark and image identities to bind
+the database and document archives to the same operational snapshot. It does
+not yet automate bundle restoration: restore must validate the manifest and
+both component digests, restore PostgreSQL and the document volume as one
+controlled recovery procedure, and then perform schema and business-workflow
+verification. Until that restore workflow is implemented and rehearsed, retain
+the existing PostgreSQL restore utility only for database-only recovery and do
+not treat it as a full Asset Review disaster-recovery solution.
