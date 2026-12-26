@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -90,7 +91,9 @@ async def test_worker_delivers_only_registered_channels_and_records_success() ->
 @pytest.mark.asyncio
 async def test_worker_uses_exponential_retry_and_dead_letter_limit() -> None:
     provider = FakeProvider(RuntimeError("provider unavailable"))
-    repository = FakeRepository([_notification("notification-one")])
+    notification = _notification("notification-one")
+    notification["attempt_count"] = 3
+    repository = FakeRepository([notification])
     worker = BillingNotificationWorkerService(
         repository=repository,
         providers=_registry(provider),
@@ -103,7 +106,7 @@ async def test_worker_uses_exponential_retry_and_dead_letter_limit() -> None:
     await worker.run_once()
 
     assert repository.finished[0]["succeeded"] is False
-    assert repository.finished[0]["retry_after_seconds"] == 7
+    assert repository.finished[0]["retry_after_seconds"] == 20
     assert repository.finished[0]["max_attempts"] == 4
 
 
@@ -145,3 +148,20 @@ def test_provider_registry_rejects_invalid_and_duplicate_channel_keys() -> None:
     with pytest.raises(ValueError, match="already registered"):
         registry.register("internal.test", provider)
     assert registry.channel_keys == ("internal.test",)
+
+
+@pytest.mark.asyncio
+async def test_worker_starts_and_stops_gracefully() -> None:
+    provider = FakeProvider()
+    worker = BillingNotificationWorkerService(
+        repository=FakeRepository([]),
+        providers=_registry(provider),
+        worker_id="notification-worker",
+        idle_poll_seconds=60,
+    )
+
+    await worker.start()
+    assert worker.running
+    await asyncio.sleep(0)
+    await worker.stop()
+    assert not worker.running
