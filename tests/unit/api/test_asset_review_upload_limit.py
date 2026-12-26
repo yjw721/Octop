@@ -9,8 +9,9 @@ from octop.api.routers.asset_review import _read_billing_request_body
 
 
 class _ChunkedRequest:
-    def __init__(self, chunks: list[bytes]) -> None:
+    def __init__(self, chunks: list[bytes], *, headers: dict[str, str] | None = None) -> None:
         self.chunks = chunks
+        self.headers = headers or {}
         self.consumed = 0
 
     async def stream(self):
@@ -48,4 +49,25 @@ async def test_billing_request_body_rejects_invalid_limit_before_reading() -> No
         await _read_billing_request_body(request, max_bytes=0)
 
     assert exc_info.value.status_code == 503
+    assert request.consumed == 0
+
+@pytest.mark.asyncio
+async def test_billing_request_body_rejects_declared_oversize_without_streaming() -> None:
+    request = _ChunkedRequest([b"ignored"], headers={"content-length": "100"})
+
+    with pytest.raises(HTTPException) as exc_info:
+        await _read_billing_request_body(request, max_bytes=8)
+
+    assert exc_info.value.status_code == 413
+    assert request.consumed == 0
+
+
+@pytest.mark.asyncio
+async def test_billing_request_body_rejects_malformed_content_length() -> None:
+    request = _ChunkedRequest([b"ignored"], headers={"content-length": "8x"})
+
+    with pytest.raises(HTTPException) as exc_info:
+        await _read_billing_request_body(request, max_bytes=8)
+
+    assert exc_info.value.status_code == 400
     assert request.consumed == 0
