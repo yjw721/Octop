@@ -11,6 +11,7 @@ import type {
   AssetReviewBillingReviewTaskEvidence,
   AssetReviewBillingReviewTaskNote,
   AssetReviewBillingSlaPolicy,
+  AssetReviewBillingSlaSummary,
   AssetReviewBillingTaskExtensionRequest,
   AssetReviewBillingOverdueTask,
   AssetReviewProjectMember,
@@ -106,6 +107,12 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [selectedSlaTaskType, setSelectedSlaTaskType] = useState<string>();
   const [overdueTasks, setOverdueTasks] = useState<AssetReviewBillingOverdueTask[]>([]);
   const [overdueLoading, setOverdueLoading] = useState(false);
+  const [slaSummary, setSlaSummary] = useState<AssetReviewBillingSlaSummary>();
+  const [slaSummaryLoading, setSlaSummaryLoading] = useState(false);
+  const [slaSummaryTaskType, setSlaSummaryTaskType] = useState<string>();
+  const [slaSummaryAssignee, setSlaSummaryAssignee] = useState<number>();
+  const [slaSummaryStartDate, setSlaSummaryStartDate] = useState("");
+  const [slaSummaryEndDate, setSlaSummaryEndDate] = useState("");
   const [extensionRequests, setExtensionRequests] = useState<AssetReviewBillingTaskExtensionRequest[]>([]);
   const [extensionRequestStatus, setExtensionRequestStatus] = useState<"pending" | "approved" | "rejected" | undefined>("pending");
   const [extensionRequestsLoading, setExtensionRequestsLoading] = useState(false);
@@ -241,6 +248,28 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       setSlaSaving(false);
     }
   };
+
+  const loadBillingSlaSummary = useCallback(async (
+    filters: { taskType?: string; assignedTo?: number; createdAfter?: number; createdBefore?: number } = {},
+  ) => {
+    if (filters.createdAfter !== undefined && filters.createdBefore !== undefined && filters.createdAfter > filters.createdBefore) {
+      message.warning("统计开始日期不能晚于结束日期");
+      return;
+    }
+    setSlaSummaryLoading(true);
+    try {
+      const result = await assetReviewApi.getBillingReviewSlaSummary(projectId, filters);
+      setSlaSummary(result);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "SLA 运营统计加载失败");
+    } finally {
+      setSlaSummaryLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void loadBillingSlaSummary();
+  }, [loadBillingSlaSummary]);
 
   const loadOverdueBillingTasks = async () => {
     setOverdueLoading(true);
@@ -1153,6 +1182,92 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
               { title: "版本更新时间", dataIndex: "updated_at", key: "updated_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
             ]}
             locale={{ emptyText: <Empty description="尚未配置 SLA；不配置时任务不设置截止时间" /> }}
+          />
+          <Divider />
+          <Typography.Text strong>SLA 运营统计</Typography.Text>
+          <Space wrap style={{ display: "flex", margin: "10px 0" }}>
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="全部任务类型"
+              value={slaSummaryTaskType}
+              onChange={setSlaSummaryTaskType}
+              style={{ width: 180 }}
+              options={[...new Set(slaPolicies.map((policy) => policy.task_type))].map((value) => ({ value, label: value }))}
+            />
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="全部负责人"
+              value={slaSummaryAssignee}
+              onChange={setSlaSummaryAssignee}
+              style={{ width: 180 }}
+              options={reviewTaskMembers.map((member) => ({ value: member.user_id, label: member.username }))}
+            />
+            <Input type="date" aria-label="SLA 统计开始日期" value={slaSummaryStartDate} onChange={(event) => setSlaSummaryStartDate(event.target.value)} style={{ width: 155 }} />
+            <Input type="date" aria-label="SLA 统计结束日期" value={slaSummaryEndDate} onChange={(event) => setSlaSummaryEndDate(event.target.value)} style={{ width: 155 }} />
+            <Button type="primary" loading={slaSummaryLoading} onClick={() => {
+              const createdAfter = slaSummaryStartDate ? Math.floor(new Date(`${slaSummaryStartDate}T00:00:00`).getTime() / 1000) : undefined;
+              const createdBefore = slaSummaryEndDate ? Math.floor(new Date(`${slaSummaryEndDate}T23:59:59`).getTime() / 1000) : undefined;
+              void loadBillingSlaSummary({ taskType: slaSummaryTaskType, assignedTo: slaSummaryAssignee, createdAfter, createdBefore });
+            }}>应用筛选</Button>
+            <Button onClick={() => {
+              setSlaSummaryTaskType(undefined); setSlaSummaryAssignee(undefined);
+              setSlaSummaryStartDate(""); setSlaSummaryEndDate("");
+              void loadBillingSlaSummary();
+            }}>清除筛选</Button>
+          </Space>
+          <Row gutter={[12, 12]}>
+            <Col xs={12} md={4}><Statistic title="复核任务" value={slaSummary?.overall.total_tasks ?? 0} /></Col>
+            <Col xs={12} md={4}><Statistic title="已配置 SLA" value={slaSummary?.overall.sla_tasks ?? 0} /></Col>
+            <Col xs={12} md={4}><Statistic title="当前逾期" value={slaSummary?.overall.active_overdue ?? 0} /></Col>
+            <Col xs={12} md={4}><Statistic title="按时完成率" value={slaSummary?.overall.on_time_rate == null ? "—" : slaSummary.overall.on_time_rate * 100} precision={1} suffix={slaSummary?.overall.on_time_rate == null ? "" : "%"} /></Col>
+            <Col xs={12} md={4}><Statistic title="平均处理时长" value={slaSummary?.overall.average_processing_seconds == null ? "—" : Math.round(slaSummary.overall.average_processing_seconds / 60)} suffix={slaSummary?.overall.average_processing_seconds == null ? "" : "分钟"} /></Col>
+            <Col xs={12} md={4}><Statistic title="平均逾期时长" value={slaSummary?.overall.average_lateness_seconds == null ? "—" : Math.round(slaSummary.overall.average_lateness_seconds / 60)} suffix={slaSummary?.overall.average_lateness_seconds == null ? "" : "分钟"} /></Col>
+          </Row>
+          <Alert
+            type="info"
+            showIcon
+            style={{ margin: "10px 0" }}
+            message="统计口径：按任务创建时间筛选；按时完成率仅以已配置 SLA 且已完成的任务为分母；未配置 SLA 的任务不参与按时率。平均处理时长按已完成任务计算，当前逾期与已逾期完成分别统计。"
+          />
+          <Typography.Text strong>按任务类型统计</Typography.Text>
+          <Table
+            rowKey="key"
+            size="small"
+            loading={slaSummaryLoading}
+            pagination={{ pageSize: 5 }}
+            dataSource={slaSummary?.by_task_type ?? []}
+            columns={[
+              { title: "任务类型", dataIndex: "key", key: "key" },
+              { title: "任务数", dataIndex: "total_tasks", key: "total_tasks" },
+              { title: "已完成", dataIndex: "completed_tasks", key: "completed_tasks" },
+              { title: "按时 / 逾期完成", key: "completion", render: (_, row) => `${row.completed_on_time} / ${row.completed_late}` },
+              { title: "当前逾期", dataIndex: "active_overdue", key: "active_overdue" },
+              { title: "按时率", dataIndex: "on_time_rate", key: "on_time_rate", render: (value: number | null) => value == null ? "—" : `${(value * 100).toFixed(1)}%` },
+              { title: "平均处理（秒）", dataIndex: "average_processing_seconds", key: "average_processing_seconds", render: (value: number | null) => value == null ? "—" : value },
+              { title: "平均逾期（秒）", dataIndex: "average_lateness_seconds", key: "average_lateness_seconds", render: (value: number | null) => value == null ? "—" : value },
+            ]}
+            locale={{ emptyText: <Empty description="当前筛选条件下暂无 SLA 任务数据" /> }}
+          />
+          <Typography.Text strong>按负责人统计</Typography.Text>
+          <Table
+            rowKey="key"
+            size="small"
+            loading={slaSummaryLoading}
+            pagination={{ pageSize: 5 }}
+            dataSource={slaSummary?.by_assignee ?? []}
+            columns={[
+              { title: "负责人", dataIndex: "label", key: "label" },
+              { title: "任务数", dataIndex: "total_tasks", key: "total_tasks" },
+              { title: "已完成", dataIndex: "completed_tasks", key: "completed_tasks" },
+              { title: "按时 / 逾期完成", key: "completion", render: (_, row) => `${row.completed_on_time} / ${row.completed_late}` },
+              { title: "当前逾期", dataIndex: "active_overdue", key: "active_overdue" },
+              { title: "按时率", dataIndex: "on_time_rate", key: "on_time_rate", render: (value: number | null) => value == null ? "—" : `${(value * 100).toFixed(1)}%` },
+            ]}
+            locale={{ emptyText: <Empty description="当前筛选条件下暂无负责人统计数据" /> }}
           />
           {overdueTasks.length > 0 && (
             <Table<AssetReviewBillingOverdueTask>
