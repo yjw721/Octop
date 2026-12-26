@@ -1251,7 +1251,7 @@ async def list_workflow_run_side_effects(
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
-    """Return a permission-scoped side-effect ledger and read-only reconciliation assessment."""
+    """Return a permission-scoped side-effect ledger and read-only assessment."""
     repo = _repo(server)
     run = repo.get_workflow_run(run_id)
     if run is None:
