@@ -996,6 +996,15 @@ class OctopServer:
     async def _teardown_runtime(self) -> None:
         """Stop extensions and the runtime, close the DB, and clear both handles."""
         try:
+            worker_service, self._asset_review_worker_service = (
+                self._asset_review_worker_service,
+                None,
+            )
+            if worker_service is not None:
+                try:
+                    await worker_service.stop()
+                except Exception:
+                    logger.exception("Asset Review workflow worker shutdown failed")
             theme_task = getattr(self, "_theme_sync_task", None)
             if theme_task is not None and not theme_task.done():
                 theme_task.cancel()
@@ -1008,12 +1017,6 @@ class OctopServer:
             from octop.infra.connectors.gateway import agently_auth
 
             await agently_auth.close()
-            worker_service, self._asset_review_worker_service = (
-                self._asset_review_worker_service,
-                None,
-            )
-            if worker_service is not None:
-                await worker_service.stop()
             if self.app_runtime is not None:
                 rt = self.app_runtime
                 await rt.proactive_scheduler.shutdown()
