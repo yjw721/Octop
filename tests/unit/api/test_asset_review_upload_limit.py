@@ -45,12 +45,15 @@ async def test_billing_request_body_stops_when_next_chunk_exceeds_limit() -> Non
     assert request.consumed == 2
 
 
+@pytest.mark.parametrize("max_bytes", [0, -1, True, 1.5, "8", None])
 @pytest.mark.asyncio
-async def test_billing_request_body_rejects_invalid_limit_before_reading() -> None:
+async def test_billing_request_body_rejects_invalid_limit_before_reading(
+    max_bytes: object,
+) -> None:
     request = _ChunkedRequest([b"data"])
 
     with pytest.raises(HTTPException) as exc_info:
-        await _read_billing_request_body(request, max_bytes=0)
+        await _read_billing_request_body(request, max_bytes=max_bytes)
 
     assert exc_info.value.status_code == 503
     assert request.consumed == 0
