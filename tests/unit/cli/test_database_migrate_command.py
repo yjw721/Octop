@@ -246,3 +246,39 @@ def test_migration_log_rejects_symlinked_log_directory_on_posix(tmp_path: Path) 
         _append_migration_log(log_dir, {"event": "started"})
 
     assert not (target_dir / "database-migrations.jsonl").exists()
+
+
+def test_migration_log_rejects_hard_link_targets_on_posix(tmp_path: Path) -> None:
+    import errno
+    import os
+
+    if os.name != "posix":
+        pytest.skip("POSIX hard-link behavior is platform-specific")
+
+    from octop.cli.commands.database_migrate import _append_migration_log
+
+    target = tmp_path / "unrelated"
+    target.write_text("do not alter", encoding="utf-8")
+    (tmp_path / "database-migrations.jsonl").hardlink_to(target)
+
+    with pytest.raises(OSError) as error:
+        _append_migration_log(tmp_path, {"event": "started"})
+
+    assert error.value.errno == errno.EMLINK
+    assert target.read_text(encoding="utf-8") == "do not alter"
+
+
+def test_migration_log_rejects_files_owned_by_another_user_on_posix(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    import os
+
+    if os.name != "posix":
+        pytest.skip("POSIX ownership behavior is platform-specific")
+
+    from octop.cli.commands.database_migrate import _append_migration_log
+
+    monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)
+    with pytest.raises(OSError, match="owned by the current user"):
+        _append_migration_log(tmp_path, {"event": "started"})
+
