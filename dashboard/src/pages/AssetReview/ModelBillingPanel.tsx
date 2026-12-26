@@ -11,6 +11,7 @@ import type {
   AssetReviewBillingReviewTaskEvidence,
   AssetReviewBillingReviewTaskNote,
   AssetReviewBillingSlaPolicy,
+  AssetReviewBillingTaskExtensionRequest,
   AssetReviewBillingOverdueTask,
   AssetReviewProjectMember,
   AssetReviewBillingImport,
@@ -105,6 +106,19 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [selectedSlaTaskType, setSelectedSlaTaskType] = useState<string>();
   const [overdueTasks, setOverdueTasks] = useState<AssetReviewBillingOverdueTask[]>([]);
   const [overdueLoading, setOverdueLoading] = useState(false);
+  const [extensionRequests, setExtensionRequests] = useState<AssetReviewBillingTaskExtensionRequest[]>([]);
+  const [extensionRequestStatus, setExtensionRequestStatus] = useState<"pending" | "approved" | "rejected" | undefined>("pending");
+  const [extensionRequestsLoading, setExtensionRequestsLoading] = useState(false);
+  const [extensionDueAt, setExtensionDueAt] = useState("");
+  const [extensionRationale, setExtensionRationale] = useState("");
+  const [extensionSubmitting, setExtensionSubmitting] = useState(false);
+  const [extensionDecisionTarget, setExtensionDecisionTarget] = useState<AssetReviewBillingTaskExtensionRequest>();
+  const [extensionDecision, setExtensionDecision] = useState<"approved" | "rejected">("approved");
+  const [extensionDecisionComment, setExtensionDecisionComment] = useState("");
+  const [extensionDecisionSubmitting, setExtensionDecisionSubmitting] = useState(false);
+  const [extensionEventsOpen, setExtensionEventsOpen] = useState(false);
+  const [extensionEvents, setExtensionEvents] = useState<Array<Record<string, unknown>>>([]);
+  const [extensionEventsLoading, setExtensionEventsLoading] = useState(false);
 
   const [reviewTaskPage, setReviewTaskPage] = useState(1);
   const reviewTaskPageSize = 20;
@@ -237,6 +251,90 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       message.error(error instanceof Error ? error.message : "逾期任务加载失败");
     } finally {
       setOverdueLoading(false);
+    }
+  };
+
+  const loadBillingTaskExtensionRequests = async (status = extensionRequestStatus) => {
+    setExtensionRequestsLoading(true);
+    try {
+      const result = await assetReviewApi.listBillingTaskExtensionRequests(projectId, {
+        status, limit: 100, offset: 0,
+      });
+      setExtensionRequests(result.items);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "延期申请列表加载失败");
+    } finally {
+      setExtensionRequestsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadBillingTaskExtensionRequests();
+  }, [projectId, extensionRequestStatus]);
+
+  const submitBillingTaskExtensionRequest = async () => {
+    if (!reviewTaskDetail) return;
+    const requestedDueAt = extensionDueAt ? Math.floor(new Date(extensionDueAt).getTime() / 1000) : NaN;
+    if (!Number.isFinite(requestedDueAt) || requestedDueAt <= Math.max(Date.now() / 1000, reviewTaskDetail.due_at ?? 0)) {
+      message.warning("新截止时间必须晚于当前时间和原截止时间");
+      return;
+    }
+    if (!extensionRationale.trim()) {
+      message.warning("请填写延期理由");
+      return;
+    }
+    setExtensionSubmitting(true);
+    try {
+      await assetReviewApi.createBillingTaskExtensionRequest(projectId, reviewTaskDetail.task_id, {
+        requested_due_at: requestedDueAt,
+        rationale: extensionRationale.trim(),
+      });
+      message.success("延期申请已提交，等待项目负责人审批");
+      setExtensionDueAt("");
+      setExtensionRationale("");
+      await loadBillingTaskExtensionRequests();
+      const refreshed = await assetReviewApi.getBillingReviewTaskDetail(projectId, reviewTaskDetail.task_id);
+      setReviewTaskDetail(refreshed);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "延期申请提交失败");
+    } finally {
+      setExtensionSubmitting(false);
+    }
+  };
+
+  const decideBillingTaskExtensionRequest = async () => {
+    if (!extensionDecisionTarget) return;
+    if (!extensionDecisionComment.trim()) {
+      message.warning("请填写审批意见，批准或驳回均需留存理由");
+      return;
+    }
+    setExtensionDecisionSubmitting(true);
+    try {
+      await assetReviewApi.decideBillingTaskExtensionRequest(projectId, extensionDecisionTarget.request_id, {
+        decision: extensionDecision,
+        comment: extensionDecisionComment.trim(),
+      });
+      message.success(extensionDecision === "approved" ? "延期申请已批准" : "延期申请已驳回");
+      setExtensionDecisionTarget(undefined);
+      setExtensionDecisionComment("");
+      await Promise.all([loadBillingTaskExtensionRequests(), loadOverdueBillingTasks(), loadReviewTasks(reviewTaskPage)]);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "延期审批失败");
+    } finally {
+      setExtensionDecisionSubmitting(false);
+    }
+  };
+
+  const openBillingTaskExtensionEvents = async (taskId: string) => {
+    setExtensionEventsLoading(true);
+    try {
+      const result = await assetReviewApi.listBillingTaskExtensionEvents(projectId, taskId);
+      setExtensionEvents(result.items);
+      setExtensionEventsOpen(true);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "延期审计历史加载失败");
+    } finally {
+      setExtensionEventsLoading(false);
     }
   };
 
@@ -1070,6 +1168,52 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
               ]}
             />
           )}
+          <Divider />
+          <Space wrap style={{ display: "flex", justifyContent: "space-between", marginBottom: 10 }}>
+            <Typography.Text strong>延期申请与审批</Typography.Text>
+            <Space wrap>
+              <Select
+                allowClear
+                value={extensionRequestStatus}
+                onChange={(value) => setExtensionRequestStatus(value)}
+                placeholder="全部状态"
+                style={{ width: 150 }}
+                options={[
+                  { value: "pending", label: "待审批" },
+                  { value: "approved", label: "已批准" },
+                  { value: "rejected", label: "已驳回" },
+                ]}
+              />
+              <Button size="small" onClick={() => void loadBillingTaskExtensionRequests()} loading={extensionRequestsLoading}>刷新申请</Button>
+            </Space>
+          </Space>
+          <Table<AssetReviewBillingTaskExtensionRequest>
+            rowKey="request_id"
+            size="small"
+            loading={extensionRequestsLoading}
+            dataSource={extensionRequests}
+            pagination={{ pageSize: 5 }}
+            scroll={{ x: 900 }}
+            columns={[
+              { title: "任务 ID", dataIndex: "task_id", key: "task_id", ellipsis: true },
+              { title: "申请人", dataIndex: "requested_by", key: "requested_by" },
+              { title: "原截止时间", dataIndex: "current_due_at", key: "current_due_at", render: (value?: number | null) => value ? new Date(value * 1000).toLocaleString() : "—" },
+              { title: "申请截止时间", dataIndex: "requested_due_at", key: "requested_due_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+              { title: "申请理由", dataIndex: "rationale", key: "rationale", ellipsis: true },
+              { title: "状态", dataIndex: "status", key: "status", render: (value: string) => <Tag color={value === "approved" ? "success" : value === "rejected" ? "error" : "processing"}>{value === "pending" ? "待审批" : value === "approved" ? "已批准" : "已驳回"}</Tag> },
+              { title: "审批意见", dataIndex: "decision_comment", key: "decision_comment", ellipsis: true, render: (value: string) => value || "—" },
+              {
+                title: "操作", key: "actions",
+                render: (_, item) => item.status === "pending" ? (
+                  <Space>
+                    <Button size="small" type="primary" onClick={() => { setExtensionDecisionTarget(item); setExtensionDecision("approved"); }}>批准</Button>
+                    <Button size="small" danger onClick={() => { setExtensionDecisionTarget(item); setExtensionDecision("rejected"); }}>驳回</Button>
+                  </Space>
+                ) : "—",
+              },
+            ]}
+            locale={{ emptyText: <Empty description="暂无符合筛选条件的延期申请" /> }}
+          />
         </Card>
         <Table<AssetReviewBillingReviewTask>
           rowKey="task_id"
@@ -1543,6 +1687,30 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             <Typography.Paragraph>
               任务 ID：{reviewTaskDetail.task_id}；状态：{reviewTaskDetail.status}；负责人：{reviewTaskDetail.assignee_username || reviewTaskDetail.assigned_to || "未分配"}；截止时间：{reviewTaskDetail.due_at ? new Date(reviewTaskDetail.due_at * 1000).toLocaleString() : "未配置"}
             </Typography.Paragraph>
+            <Card size="small" title="申请延期与审计历史">
+              <Space direction="vertical" style={{ width: "100%" }}>
+                <Typography.Text type="secondary">仅任务负责人或项目负责人可申请。新截止时间必须晚于当前截止时间，审批结果会追加审计事件。</Typography.Text>
+                <Input
+                  type="datetime-local"
+                  value={extensionDueAt}
+                  onChange={(event) => setExtensionDueAt(event.target.value)}
+                  style={{ maxWidth: 320 }}
+                />
+                <TextArea
+                  value={extensionRationale}
+                  onChange={(event) => setExtensionRationale(event.target.value)}
+                  rows={2}
+                  maxLength={2000}
+                  showCount
+                  placeholder="填写延期原因及需要补充的工作"
+                />
+                <Space wrap>
+                  <Button type="primary" loading={extensionSubmitting} onClick={() => void submitBillingTaskExtensionRequest()} disabled={!reviewTaskDetail.due_at}>提交延期申请</Button>
+                  <Button loading={extensionEventsLoading} onClick={() => void openBillingTaskExtensionEvents(reviewTaskDetail.task_id)}>查看延期审计历史</Button>
+                </Space>
+                {!reviewTaskDetail.due_at && <Typography.Text type="secondary">该任务未配置 SLA 截止时间，不能申请延期。</Typography.Text>}
+              </Space>
+            </Card>
             <Typography.Paragraph>
               来源：{reviewTaskDetail.source_filename}；记录：{reviewTaskDetail.billing_line.external_record_key}；账单状态：{reviewTaskDetail.billing_line.match_status}
             </Typography.Paragraph>
@@ -1665,6 +1833,56 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             />
           </Space>
         )}
+      </Modal>
+      <Modal
+        title="延期审批"
+        open={Boolean(extensionDecisionTarget)}
+        confirmLoading={extensionDecisionSubmitting}
+        okText={extensionDecision === "approved" ? "确认批准" : "确认驳回"}
+        cancelText="取消"
+        onCancel={() => setExtensionDecisionTarget(undefined)}
+        onOk={() => void decideBillingTaskExtensionRequest()}
+      >
+        {extensionDecisionTarget && (
+          <Space direction="vertical" style={{ width: "100%" }}>
+            <Typography.Text>任务：{extensionDecisionTarget.task_id}</Typography.Text>
+            <Typography.Text>原截止时间：{extensionDecisionTarget.current_due_at ? new Date(extensionDecisionTarget.current_due_at * 1000).toLocaleString() : "—"}</Typography.Text>
+            <Typography.Text>申请截止时间：{new Date(extensionDecisionTarget.requested_due_at * 1000).toLocaleString()}</Typography.Text>
+            <Typography.Paragraph>申请理由：{extensionDecisionTarget.rationale}</Typography.Paragraph>
+            <TextArea
+              value={extensionDecisionComment}
+              onChange={(event) => setExtensionDecisionComment(event.target.value)}
+              rows={3}
+              maxLength={2000}
+              showCount
+              placeholder="填写审批意见；批准或驳回均需留存理由"
+            />
+          </Space>
+        )}
+      </Modal>
+      <Modal
+        title="延期审计历史"
+        open={extensionEventsOpen}
+        onCancel={() => setExtensionEventsOpen(false)}
+        footer={<Button onClick={() => setExtensionEventsOpen(false)}>关闭</Button>}
+        width={900}
+      >
+        <Table
+          rowKey={(row) => String(row.event_id)}
+          size="small"
+          loading={extensionEventsLoading}
+          dataSource={extensionEvents}
+          pagination={{ pageSize: 10 }}
+          columns={[
+            { title: "事件", dataIndex: "event_type", key: "event_type" },
+            { title: "原截止时间", dataIndex: "from_due_at", key: "from_due_at", render: (value?: number | null) => value ? new Date(value * 1000).toLocaleString() : "—" },
+            { title: "新截止时间", dataIndex: "to_due_at", key: "to_due_at", render: (value?: number | null) => value ? new Date(value * 1000).toLocaleString() : "—" },
+            { title: "操作人", dataIndex: "actor_user_id", key: "actor_user_id" },
+            { title: "意见", dataIndex: "comment", key: "comment", ellipsis: true },
+            { title: "时间", dataIndex: "created_at", key: "created_at", render: (value: number) => value ? new Date(value * 1000).toLocaleString() : "—" },
+          ]}
+          locale={{ emptyText: <Empty description="暂无延期事件" /> }}
+        />
       </Modal>
       <Modal
         title="复核任务操作历史"
