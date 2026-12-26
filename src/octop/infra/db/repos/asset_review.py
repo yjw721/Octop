@@ -2380,6 +2380,312 @@ class AssetReviewRepo:
             },
         }
 
+    @staticmethod
+    def _billing_mapping_value(record: dict[str, Any], field_path: str) -> Any:
+        value: Any = record
+        for part in field_path.split("."):
+            if not isinstance(value, dict) or part not in value:
+                return None
+            value = value[part]
+        return value
+
+    def save_billing_mapping_profile(
+        self, *, project_id: str, actor_user_id: int, provider_key: str,
+        mapping_version: str, field_map: dict[str, str], enabled: bool = True,
+        mapping_id: str | None = None,
+    ) -> dict[str, Any]:
+        import re
+
+        provider = provider_key.strip()
+        version = mapping_version.strip()
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}", provider):
+            raise ValueError("provider_key must be a stable non-empty identifier")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}", version):
+            raise ValueError("mapping_version must be a stable non-empty identifier")
+        if not isinstance(field_map, dict) or not field_map:
+            raise ValueError("field_map must be a non-empty object")
+        allowed_fields = {
+            "external_record_key", "provider_request_id", "model_ref", "operation",
+            "occurred_at", "currency", "amount", "input_tokens", "output_tokens",
+        }
+        unknown = set(field_map) - allowed_fields
+        if unknown:
+            raise ValueError("field_map contains unsupported normalized fields")
+        required = {"external_record_key", "model_ref", "operation", "occurred_at", "currency", "amount"}
+        if not required.issubset(field_map):
+            raise ValueError("field_map must map all required normalized fields")
+        normalized_map: dict[str, str] = {}
+        for key, value in field_map.items():
+            if not isinstance(value, str) or not value.strip() or len(value) > 256:
+                raise ValueError("field_map values must be non-empty field paths")
+            normalized_map[key] = value.strip()
+        now = now_ts()
+        target_id = mapping_id or new_ulid()
+        with self._db.transaction() as conn:
+            project = conn.execute(
+                "SELECT project_id FROM asset_review_projects WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+            if project is None:
+                raise LookupError("project not found")
+            existing = conn.execute(
+                "SELECT mapping_id FROM asset_review_billing_mapping_profiles "
+                "WHERE project_id = ? AND provider_key = ? AND mapping_version = ?",
+                (project_id, provider, version),
+            ).fetchone()
+            if existing is not None:
+                target_id = str(existing["mapping_id"])
+                conn.execute(
+                    "UPDATE asset_review_billing_mapping_profiles SET mapping_json = ?, "
+                    "enabled = ?, updated_at = ? WHERE mapping_id = ? AND project_id = ?",
+                    (json.dumps({"field_map": normalized_map}, ensure_ascii=False, separators=(",", ":")),
+                     bool(enabled), now, target_id, project_id),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO asset_review_billing_mapping_profiles "
+                    "(mapping_id, project_id, provider_key, mapping_version, mapping_json, "
+                    "enabled, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (target_id, project_id, provider, version,
+                     json.dumps({"field_map": normalized_map}, ensure_ascii=False, separators=(",", ":")),
+                     bool(enabled), actor_user_id, now, now),
+                )
+        item = self.get_billing_mapping_profile(project_id=project_id, mapping_id=target_id)
+        if item is None:
+            raise RuntimeError("billing mapping profile insert failed")
+        return item
+
+    def get_billing_mapping_profile(
+        self, *, project_id: str, mapping_id: str
+    ) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_billing_mapping_profiles "
+                "WHERE project_id = ? AND mapping_id = ?",
+                (project_id, mapping_id),
+            ).fetchone()
+        if row is None:
+            return None
+        item = dict(row)
+        item["enabled"] = bool(item["enabled"])
+        item["mapping"] = json.loads(item.pop("mapping_json"))
+        return item
+
+    def list_billing_mapping_profiles(
+        self, *, project_id: str, include_disabled: bool = False
+    ) -> list[dict[str, Any]]:
+        sql = (
+            "SELECT * FROM asset_review_billing_mapping_profiles WHERE project_id = ?"
+        )
+        params: list[Any] = [project_id]
+        if not include_disabled:
+            sql += " AND enabled = ?"
+            params.append(True if self._db.dialect == "postgresql" else 1)
+        sql += " ORDER BY provider_key, mapping_version DESC"
+        with self._db.connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["enabled"] = bool(item["enabled"])
+            item["mapping"] = json.loads(item.pop("mapping_json"))
+            items.append(item)
+        return items
+
+    def create_billing_import(
+        self, *, project_id: str, mapping_id: str, imported_by: int,
+        source_filename: str, source_sha256: str, records: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        import hashlib
+        import re
+        from decimal import Decimal, InvalidOperation
+
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", source_sha256):
+            raise ValueError("source_sha256 must be a 64-character hexadecimal digest")
+        if not source_filename.strip() or len(source_filename) > 255:
+            raise ValueError("source_filename is required and must be at most 255 characters")
+        if not isinstance(records, list) or not records or len(records) > 10000:
+            raise ValueError("records must contain between 1 and 10000 rows")
+        mapping = self.get_billing_mapping_profile(project_id=project_id, mapping_id=mapping_id)
+        if mapping is None or not mapping["enabled"]:
+            raise LookupError("enabled billing mapping profile not found")
+        field_map = mapping["mapping"].get("field_map", {})
+        provider_key = str(mapping["provider_key"])
+        mapping_version = str(mapping["mapping_version"])
+        import_id = new_ulid()
+        now = now_ts()
+        staged: list[dict[str, Any]] = []
+        valid_count = 0
+        for index, raw in enumerate(records):
+            if not isinstance(raw, dict):
+                raise ValueError("each billing record must be an object")
+            normalized = {
+                key: self._billing_mapping_value(raw, source_path)
+                for key, source_path in field_map.items()
+            }
+            errors: list[str] = []
+            external_key = str(normalized.get("external_record_key") or f"row-{index + 1}").strip()
+            model_ref = str(normalized.get("model_ref") or "").strip()
+            operation = str(normalized.get("operation") or "").strip()
+            currency = str(normalized.get("currency") or "").strip().upper()
+            occurred_at: int | None = None
+            try:
+                occurred_at = int(normalized.get("occurred_at"))
+                if occurred_at < 0:
+                    raise ValueError
+            except (TypeError, ValueError, OverflowError):
+                errors.append("occurred_at must be a non-negative Unix timestamp")
+            if not model_ref:
+                errors.append("model_ref is required")
+            if not operation:
+                errors.append("operation is required")
+            if len(currency) != 3 or not currency.isascii() or not currency.isalpha():
+                errors.append("currency must be a three-letter ASCII code")
+            amount: str | None = None
+            try:
+                parsed_amount = Decimal(str(normalized.get("amount")))
+                if not parsed_amount.is_finite() or parsed_amount < 0:
+                    raise InvalidOperation
+                amount = format(parsed_amount, "f")
+            except (InvalidOperation, ValueError):
+                errors.append("amount must be a finite non-negative decimal")
+            token_values: dict[str, int | None] = {}
+            for token_name in ("input_tokens", "output_tokens"):
+                raw_token = normalized.get(token_name)
+                if raw_token in (None, ""):
+                    token_values[token_name] = None
+                    continue
+                try:
+                    token = int(raw_token)
+                    if token < 0:
+                        raise ValueError
+                    token_values[token_name] = token
+                except (TypeError, ValueError, OverflowError):
+                    token_values[token_name] = None
+                    errors.append(f"{token_name} must be a non-negative integer")
+            if not external_key or len(external_key) > 256:
+                errors.append("external_record_key must be 1 to 256 characters")
+            if errors:
+                match_status = "ignored"
+            else:
+                match_status = "pending"
+                valid_count += 1
+            staged.append({
+                "line_id": new_ulid(), "record_index": index,
+                "external_record_key": external_key,
+                "provider_request_id": str(normalized.get("provider_request_id") or "") or None,
+                "model_ref": model_ref or None, "operation": operation or None,
+                "occurred_at": occurred_at, "currency": currency or None,
+                "amount": amount, "input_tokens": token_values["input_tokens"],
+                "output_tokens": token_values["output_tokens"],
+                "raw_record_json": json.dumps(raw, ensure_ascii=False, separators=(",", ":"), default=str),
+                "normalized_record_json": json.dumps(normalized, ensure_ascii=False, separators=(",", ":"), default=str),
+                "validation_errors_json": json.dumps(errors, ensure_ascii=False),
+                "match_status": match_status,
+            })
+        with self._db.transaction() as conn:
+            existing = conn.execute(
+                "SELECT import_id FROM asset_review_billing_imports WHERE project_id = ? "
+                "AND provider_key = ? AND source_sha256 = ? AND mapping_version = ?",
+                (project_id, provider_key, source_sha256.lower(), mapping_version),
+            ).fetchone()
+            if existing is not None:
+                return self.get_billing_import(
+                    project_id=project_id, import_id=str(existing["import_id"])
+                ) or {}
+            conn.execute(
+                "INSERT INTO asset_review_billing_imports "
+                "(import_id, project_id, mapping_id, provider_key, mapping_version, "
+                "source_filename, source_sha256, status, record_count, valid_count, "
+                "invalid_count, imported_by, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'staged', ?, ?, ?, ?, ?, ?)",
+                (import_id, project_id, mapping_id, provider_key, mapping_version,
+                 source_filename, source_sha256.lower(), len(staged), valid_count,
+                 len(staged) - valid_count, imported_by, now, now),
+            )
+            for item in staged:
+                conn.execute(
+                    "INSERT INTO asset_review_billing_import_lines "
+                    "(line_id, import_id, project_id, record_index, external_record_key, "
+                    "provider_request_id, model_ref, operation, occurred_at, currency, amount, "
+                    "input_tokens, output_tokens, raw_record_json, normalized_record_json, "
+                    "validation_errors_json, match_status, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (item["line_id"], import_id, project_id, item["record_index"],
+                     item["external_record_key"], item["provider_request_id"], item["model_ref"],
+                     item["operation"], item["occurred_at"], item["currency"], item["amount"],
+                     item["input_tokens"], item["output_tokens"], item["raw_record_json"],
+                     item["normalized_record_json"], item["validation_errors_json"],
+                     item["match_status"], now),
+                )
+        return self.get_billing_import(project_id=project_id, import_id=import_id) or {}
+
+    def get_billing_import(
+        self, *, project_id: str, import_id: str
+    ) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_billing_imports WHERE project_id = ? AND import_id = ?",
+                (project_id, import_id),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_billing_imports(
+        self, *, project_id: str, limit: int = 50, offset: int = 0
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid billing import pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_imports WHERE project_id = ? "
+                "ORDER BY created_at DESC, import_id DESC LIMIT ? OFFSET ?",
+                (project_id, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_imports WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+        return {"items": [dict(row) for row in rows],
+                "total": int(total["total"] if total is not None else 0),
+                "limit": limit, "offset": offset}
+
+    def list_billing_import_lines(
+        self, *, project_id: str, import_id: str, match_status: str | None = None,
+        limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid billing import line pagination")
+        if match_status is not None and match_status not in {
+            "pending", "matched", "ambiguous", "unmatched", "mismatch", "ignored"
+        }:
+            raise ValueError("unsupported billing line match status")
+        where = ["project_id = ?", "import_id = ?"]
+        params: list[Any] = [project_id, import_id]
+        if match_status is not None:
+            where.append("match_status = ?")
+            params.append(match_status)
+        predicate = " AND ".join(where)
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_import_lines WHERE " + predicate
+                + " ORDER BY record_index LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_import_lines WHERE " + predicate,
+                tuple(params),
+            ).fetchone()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["raw_record"] = json.loads(item.pop("raw_record_json"))
+            item["normalized_record"] = json.loads(item.pop("normalized_record_json"))
+            item["validation_errors"] = json.loads(item.pop("validation_errors_json"))
+            item["discrepancy"] = json.loads(item.pop("discrepancy_json"))
+            items.append(item)
+        return {"items": items, "total": int(total["total"] if total is not None else 0),
+                "limit": limit, "offset": offset}
+
     def list_model_budget_revisions(
         self, *, project_id: str, budget_id: str, limit: int = 50, offset: int = 0
     ) -> list[dict[str, Any]]:
