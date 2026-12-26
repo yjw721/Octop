@@ -1211,6 +1211,10 @@ def test_billing_review_sla_policy_deadline_extension_and_overdue_queue(tmp_path
     assert repo.list_billing_task_extension_events(
         project_id=project_id, task_id=task["task_id"],
     )["total"] == 2
+    repo.review_billing_import_line(
+        project_id=project_id, import_id=staged["import_id"], line_id=task["line_id"],
+        actor_user_id=owner_id, decision="reject", rationale="账单记录经人工核验后忽略",
+    )
     repo.update_billing_review_task(
         project_id=project_id, task_id=task["task_id"], actor_user_id=owner_id,
         status="completed", comment="复核完成",
