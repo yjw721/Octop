@@ -2333,14 +2333,17 @@ class AssetReviewRepo:
         from decimal import Decimal, InvalidOperation
 
         normalized_currency = currency.strip().upper()
-        if len(normalized_currency) != 3 or not normalized_currency.isalpha():
-            raise ValueError("currency must be a three-letter ISO-style code")
+        if len(normalized_currency) != 3 or not normalized_currency.isascii() or not normalized_currency.isalpha():
+            raise ValueError("currency must be a three-letter ASCII currency code")
         try:
             amount = Decimal(str(budget_amount))
         except (InvalidOperation, ValueError):
             raise ValueError("budget_amount must be a finite positive decimal") from None
         if not amount.is_finite() or amount <= 0:
             raise ValueError("budget_amount must be a finite positive decimal")
+        normalized_amount = format(amount, "f")
+        if len(normalized_amount) > 64:
+            raise ValueError("budget_amount exceeds the supported precision")
         if isinstance(period_start, bool) or isinstance(period_end, bool) or period_start < 0 or period_end <= period_start:
             raise ValueError("budget period must be a valid half-open Unix timestamp range")
         if not isinstance(alert_thresholds, list) or not alert_thresholds:
@@ -2378,9 +2381,15 @@ class AssetReviewRepo:
                 ).fetchone()
                 if overlap is not None:
                     raise ValueError("enabled budgets for the same project and currency cannot overlap")
+            project_sql = "SELECT project_id FROM asset_review_projects WHERE project_id = ?"
+            if self._db.dialect == "postgresql":
+                project_sql += " FOR UPDATE"
+            project_row = conn.execute(project_sql, (project_id,)).fetchone()
+            if project_row is None:
+                raise LookupError("project not found")
             values = (
-                normalized_currency, format(amount, "f"), int(period_start), int(period_end),
-                json.dumps(normalized_thresholds, separators=(",", ":")), int(bool(enabled)), now,
+                normalized_currency, normalized_amount, int(period_start), int(period_end),
+                json.dumps(normalized_thresholds, separators=(",", ":")), bool(enabled), now,
             )
             if budget_id is None:
                 conn.execute(
