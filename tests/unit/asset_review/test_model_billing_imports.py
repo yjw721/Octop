@@ -589,4 +589,19 @@ def test_billing_mapping_must_pass_full_file_validation_before_publish(tmp_path:
     assert validations["total"] == 2
     assert validations["items"][0]["validation_status"] == "passed"
     assert validations["items"][1]["validation_status"] == "failed"
+    validation_id = validations["items"][0]["validation_id"]
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        with pool.transaction() as conn:
+            conn.execute(
+                "UPDATE asset_review_billing_mapping_validations "
+                "SET validation_status = 'failed' WHERE validation_id = ?",
+                (validation_id,),
+            )
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        with pool.transaction() as conn:
+            conn.execute(
+                "DELETE FROM asset_review_billing_mapping_validations "
+                "WHERE validation_id = ?",
+                (validation_id,),
+            )
     pool.close()
