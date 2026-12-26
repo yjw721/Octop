@@ -134,6 +134,28 @@ export interface AssetReviewModelInvocation {
   finished_at: number;
 }
 
+export interface AssetReviewModelCostSummary {
+  estimated_by_currency: Array<{
+    currency: string;
+    invocation_count: number;
+    total_cost: string;
+  }>;
+  estimated_by_model_and_pricing_version: Array<{
+    currency: string;
+    model_ref: string;
+    pricing_version: string;
+    invocation_count: number;
+    total_cost: string;
+  }>;
+  pricing_status_counts: Record<string, number>;
+  filters: {
+    report_id?: string | null;
+    created_after?: number | null;
+    created_before?: number | null;
+  };
+  billing_notice: string;
+}
+
 export interface AssetReviewProjectMember {
   project_id: string;
   user_id: number;
@@ -402,6 +424,20 @@ export const assetReviewApi = {
       `/asset-review/workflow-runs/${encodeURIComponent(runId)}/cancel`,
       { method: "POST" },
     ),
+  getModelInvocationCostSummary: (projectId: string, filters?: {
+    reportId?: string;
+    createdAfter?: number;
+    createdBefore?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.reportId) params.set("report_id", filters.reportId);
+    if (filters?.createdAfter !== undefined) params.set("created_after", String(filters.createdAfter));
+    if (filters?.createdBefore !== undefined) params.set("created_before", String(filters.createdBefore));
+    const query = params.toString();
+    return request<{ summary: AssetReviewModelCostSummary }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/model-invocation-cost-summary${query ? `?${query}` : ""}`,
+    );
+  },
   listModelInvocations: (projectId: string, reportId?: string) =>
     request<{ items: AssetReviewModelInvocation[] }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/model-invocations${reportId ? `?report_id=${encodeURIComponent(reportId)}` : ""}`,
