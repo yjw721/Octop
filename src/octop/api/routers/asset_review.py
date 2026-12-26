@@ -26,6 +26,9 @@ from octop.infra.asset_review.chapter_generation_agent import (
     DEFAULT_CHAPTER_GENERATION_AGENT_TYPE,
 )
 from octop.infra.asset_review.workflow_context import workflow_audit_fields
+from octop.infra.asset_review.model_invocation_config import (
+    load_model_invocation_settings,
+)
 from octop.infra.asset_review.workflow_orchestrator import analyze_workflow_recovery
 from octop.infra.asset_review.chapter_writer import (
     build_chapter_prompt,
@@ -1859,6 +1862,10 @@ async def generate_report_section(
         prompt_profile=prompt_profile,
     )
     model, model_ref = _choose_chapter_model(server, user, project, body)
+    try:
+        invocation_settings = load_model_invocation_settings()
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="model invocation configuration is invalid") from exc
     invocation_started = asyncio.get_running_loop().time()
     invocation_status = "succeeded"
     invocation_error = ""
@@ -1868,7 +1875,7 @@ async def generate_report_section(
             model.ainvoke(
                 [SystemMessage(content=prompt["system"]), HumanMessage(content=prompt["user"])]
             ),
-            timeout=150,
+            timeout=invocation_settings.timeout_seconds,
         )
     except asyncio.CancelledError:
         # Cancellation only stops the local await; it cannot prove the remote
