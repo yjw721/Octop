@@ -610,6 +610,19 @@ export interface AssetReviewBillingReviewTaskState {
   completed_at?: number | null;
 }
 
+export interface AssetReviewBillingReviewTaskEvidence {
+  evidence_id: string;
+  project_id: string;
+  task_id: string;
+  uploaded_by: number;
+  filename: string;
+  media_type: string;
+  byte_size: number;
+  sha256: string;
+  description: string;
+  created_at: number;
+}
+
 export interface AssetReviewBillingReviewTaskEvent {
   event_id: string;
   task_id: string;
@@ -1410,6 +1423,34 @@ export const assetReviewApi = {
   ) => request<{ items: AssetReviewBillingReviewTaskEvent[]; total: number; limit: number; offset: number }>(
     `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}/events?limit=${limit}&offset=${offset}`,
   ),
+  listBillingReviewTaskEvidence: (
+    projectId: string, taskId: string, limit = 50, offset = 0,
+  ) => request<{
+    items: AssetReviewBillingReviewTaskEvidence[];
+    total: number;
+    limit: number;
+    offset: number;
+  }>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}/evidence?limit=${limit}&offset=${offset}`,
+  ),
+  uploadBillingReviewTaskEvidence: (
+    projectId: string, taskId: string, file: File, description = "",
+  ) => request<{ evidence: AssetReviewBillingReviewTaskEvidence }>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}/evidence`,
+    {
+      method: "POST",
+      body: file,
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Asset-Review-Filename": encodeURIComponent(file.name),
+        "X-Asset-Review-Evidence-Description": encodeURIComponent(description),
+      },
+    },
+  ),
+  downloadBillingReviewTaskEvidence: (projectId: string, taskId: string, evidenceId: string) =>
+    requestBlob(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}/evidence/${encodeURIComponent(evidenceId)}/download`,
+    ),
   exportBillingImport: (
     projectId: string,
     importId: string,
