@@ -366,3 +366,23 @@ Migration 049 新增持久化副作用账本与事件表：
 **调用方约束：** 必须先调用 prepare，再通过 submitted 的原子状态转换取得一次性 dispatch 权限，然后才允许向 provider 发请求；provider 调用必须传递同一稳定 idempotency key。若进程在 submitted 后崩溃，账本状态不能证明请求是否到达 provider，应进入人工/对账流程，不可自动重发。
 
 本轮仅完成通用账本和 Repository 状态机，尚未把所有模型网关、文件存储或外部业务 API 适配器接入该账本，也未实现自动副作用对账。不得据此宣称端到端 exactly-once。
+
+
+## Provider 对账适配器与只读核查 API
+
+当前增量增加 `side_effect_reconciliation.py`：
+
+- `ProviderReconciliationAdapter` 定义异步只读查询契约：按 provider 幂等键及可选外部引用查询既有操作，不得创建或重放操作。
+- `ProviderReconciliationRegistry` 通过显式 provider 配置引用注册适配器；重复注册默认拒绝。
+- `ProviderReconciliationResult` 只允许携带状态、外部引用、响应摘要和错误分类，不承载原始 provider 响应。
+- `reconcile_workflow_side_effect` 只对 provider 明确确认的 succeeded/failed 结果写入账本；pending、not_found、unknown 均不改变账本状态、不授予重放权限。
+- provider 返回 not_found 不能直接证明请求未被处理，因为查询接口可能存在最终一致性延迟。必须保持待核查状态。
+- 对账确认可将 submitted 或 unknown 状态推进为 succeeded/failed，并追加账本事件；不允许由对账服务发起新的 provider 写操作。
+
+新增只读接口：
+
+`GET /asset-review/workflow-runs/{run_id}/side-effects`
+
+支持可选 `node_execution_id` 过滤，按项目权限隔离。响应剔除 provider 幂等键、请求/响应摘要及事件元数据，只展示必要状态和事件索引。
+
+**部署边界：** 当前提供适配器协议、注册中心和对账服务，但尚未绑定具体模型供应商、文档存储或外部业务 API，也尚未把注册中心注入生产 Server composition。没有已注册适配器时服务 fail-closed；不得把本地只读评估称为 provider 对账已完成。
