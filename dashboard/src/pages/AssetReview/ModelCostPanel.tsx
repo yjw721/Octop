@@ -8,6 +8,8 @@ import type { AssetReviewModelCostSummary, AssetReviewReport } from "../../api/m
 
 type CurrencyCost = AssetReviewModelCostSummary["estimated_by_currency"][number];
 type ModelCost = AssetReviewModelCostSummary["estimated_by_model_and_pricing_version"][number];
+type WorkflowCost = AssetReviewModelCostSummary["estimated_by_workflow_run_and_operation"][number];
+type OperationCost = AssetReviewModelCostSummary["estimated_by_operation"][number];
 
 const statusLabels: Record<string, string> = {
   estimated: "已估算",
@@ -78,6 +80,39 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
   const modelColumns: ColumnsType<ModelCost> = [
     { title: "模型引用", dataIndex: "model_ref", key: "model_ref", ellipsis: true },
     { title: "价格版本", dataIndex: "pricing_version", key: "pricing_version" },
+    { title: "币种", dataIndex: "currency", key: "currency", width: 90 },
+    { title: "调用数", dataIndex: "invocation_count", key: "invocation_count", align: "right" },
+    {
+      title: "估算金额",
+      dataIndex: "total_cost",
+      key: "total_cost",
+      align: "right",
+      render: (value: string, row) => `${row.currency} ${value}`,
+    },
+  ];
+
+  const workflowColumns: ColumnsType<WorkflowCost> = [
+    {
+      title: "工作流运行 ID",
+      dataIndex: "workflow_run_id",
+      key: "workflow_run_id",
+      ellipsis: true,
+      render: (value: string | null) => value || "直接调用（无工作流）",
+    },
+    { title: "操作", dataIndex: "operation", key: "operation" },
+    { title: "币种", dataIndex: "currency", key: "currency", width: 90 },
+    { title: "调用数", dataIndex: "invocation_count", key: "invocation_count", align: "right" },
+    {
+      title: "估算金额",
+      dataIndex: "total_cost",
+      key: "total_cost",
+      align: "right",
+      render: (value: string, row) => `${row.currency} ${value}`,
+    },
+  ];
+
+  const operationColumns: ColumnsType<OperationCost> = [
+    { title: "操作类型", dataIndex: "operation", key: "operation" },
     { title: "币种", dataIndex: "currency", key: "currency", width: 90 },
     { title: "调用数", dataIndex: "invocation_count", key: "invocation_count", align: "right" },
     {
@@ -163,6 +198,27 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
           pagination={{ pageSize: 8 }}
           scroll={{ x: 760 }}
           locale={{ emptyText: <Empty description="暂无模型价格版本成本记录" /> }}
+        />
+      </Card>
+      <Card size="small" title="按 Agent 工作流运行归集" style={{ marginTop: 16 }}>
+        <Table
+          rowKey={(row) => `${row.currency}:${row.workflow_run_id ?? "direct"}:${row.operation}`}
+          size="small"
+          columns={workflowColumns}
+          dataSource={summary?.estimated_by_workflow_run_and_operation ?? []}
+          pagination={{ pageSize: 8 }}
+          scroll={{ x: 760 }}
+          locale={{ emptyText: <Empty description="当前筛选条件下暂无工作流成本记录" /> }}
+        />
+      </Card>
+      <Card size="small" title="按操作类型归集" style={{ marginTop: 16 }}>
+        <Table
+          rowKey={(row) => `${row.currency}:${row.operation}`}
+          size="small"
+          columns={operationColumns}
+          dataSource={summary?.estimated_by_operation ?? []}
+          pagination={{ pageSize: 8 }}
+          locale={{ emptyText: <Empty description="当前筛选条件下暂无操作成本记录" /> }}
         />
       </Card>
       {summary ? (
