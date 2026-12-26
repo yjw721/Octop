@@ -212,7 +212,7 @@ def _report_or_404(repo: AssetReviewRepo, report_id: str, user: User) -> dict[st
         raise HTTPException(status_code=404, detail="report not found")
     allowed = (
         user.is_admin
-        or int(project["owner_user_id"]) == user.id
+        or repo.get_project_member_role(str(project["project_id"]), user.id) is not None
         or int(report.get("reviewer_user_id") or 0) == user.id
     )
     if not allowed:
@@ -290,7 +290,7 @@ async def upload_project_document(
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
-    _project_or_404(repo, project_id, user)
+    _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
     config = getattr(server.services, "config", None)
     max_upload = getattr(config, "max_upload_bytes", None)
     max_bytes = (
@@ -554,7 +554,7 @@ async def create_project_fact(
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
-    _project_or_404(repo, project_id, user)
+    _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
     try:
         fact = repo.create_fact_version(
             project_id=project_id,
