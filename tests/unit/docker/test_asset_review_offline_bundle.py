@@ -63,6 +63,10 @@ def test_offline_environment_template_contains_no_real_credentials() -> None:
     assert "OCTOP_DOCUMENTS_SERVICE=" in env_template
     assert "OCTOP_DOCUMENTS_MOUNT_TARGET=" in env_template
     assert "OCTOP_BACKUP_WRITER_SERVICES=" in env_template
+    assert "OCTOP_RESTORE_WRITER_SERVICES=" in env_template
+    assert "OCTOP_RESTORE_SAFETY_DIR=" in env_template
+    assert "OCTOP_RESTORE_MAX_DOCUMENT_FILES=" in env_template
+    assert "OCTOP_RESTORE_MAX_DOCUMENT_BYTES=" in env_template
 
 
 def test_offline_compose_overlays_resolve_when_compose_is_available(tmp_path: Path) -> None:
