@@ -73,7 +73,7 @@ def test_current_version_rejects_negative_schema_watermark() -> None:
 
 
 def test_run_migrations_refuses_database_newer_than_application(
-    monkeypatch: Any,
+    monkeypatch: Any, tmp_path: Any
 ) -> None:
     from octop.infra.db import migrate
 
@@ -91,7 +91,24 @@ def test_run_migrations_refuses_database_newer_than_application(
 
     class _Database:
         dialect = "sqlite"
+        path = tmp_path / "database.sqlite"
 
     with pytest.raises(RuntimeError, match="newer than this OCTOP build"):
         migrate.run_migrations(_Database())  # type: ignore[arg-type]
     assert called == []
+
+
+def test_sqlite_migration_lock_creates_owner_only_lock_file(tmp_path: Any) -> None:
+    import os
+
+    from octop.infra.db.migrate import _sqlite_migration_file_lock
+
+    class _Database:
+        path = tmp_path / "tenant.sqlite"
+
+    with _sqlite_migration_file_lock(_Database()):  # type: ignore[arg-type]
+        lock_path = tmp_path / "tenant.sqlite.migration.lock"
+        assert lock_path.exists()
+        assert lock_path.read_bytes() == b"0"
+        if os.name == "posix":
+            assert lock_path.stat().st_mode & 0o777 == 0o600
