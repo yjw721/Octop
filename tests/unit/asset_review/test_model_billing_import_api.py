@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from starlette.requests import Request
 from fastapi import HTTPException
 
 from octop.api.routers.asset_review import (
@@ -38,6 +39,9 @@ from octop.api.routers.asset_review import (
     get_project_billing_review_task_detail,
     update_project_billing_review_task,
     list_project_billing_review_task_events,
+    upload_project_billing_review_task_evidence,
+    list_project_billing_review_task_evidence,
+    download_project_billing_review_task_evidence,
     BillingReviewTaskGenerate,
     BillingReviewTaskWrite,
 )
@@ -820,7 +824,9 @@ async def test_unmatched_model_invocation_api_is_project_scoped(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
-async def test_billing_review_task_api_enforces_project_membership_and_assignment(tmp_path: Path) -> None:
+async def test_billing_review_task_api_enforces_project_membership_and_assignment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     pool = SqlitePool(tmp_path / "billing-review-task-api.sqlite3")
     run_migrations(pool)
     users = UserRepo(pool)
@@ -921,4 +927,39 @@ async def test_billing_review_task_api_enforces_project_membership_and_assignmen
             server=server, user=_user(outsider_id),
         )
     assert forbidden.value.status_code == 404
+    monkeypatch.setenv("OCTOP_ASSET_REVIEW_STORAGE_DIR", str(tmp_path / "private-evidence"))
+    payload = b"provider invoice evidence"
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+        "method": "POST", "scheme": "http", "path": "/", "raw_path": b"/",
+        "query_string": b"", "headers": [], "client": ("test", 1), "server": ("test", 80),
+    }
+
+    async def receive():
+        return {"type": "http.request", "body": payload, "more_body": False}
+
+    upload_request = Request(scope, receive)
+    uploaded = await upload_project_billing_review_task_evidence(
+        project_id=project_id, task_id=task_id, request=upload_request,
+        filename_header="provider-invoice.pdf",
+        description_header="供应商原始账单",
+        server=server, user=_user(assignee_id),
+    )
+    evidence = uploaded["evidence"]
+    assert evidence["filename"] == "provider-invoice.pdf"
+    assert evidence["sha256"] == hashlib.sha256(payload).hexdigest()
+    evidence_list = await list_project_billing_review_task_evidence(
+        project_id=project_id, task_id=task_id, server=server, user=_user(assignee_id),
+    )
+    assert evidence_list["total"] == 1
+    download = await download_project_billing_review_task_evidence(
+        project_id=project_id, task_id=task_id, evidence_id=evidence["evidence_id"],
+        server=server, user=_user(assignee_id),
+    )
+    assert download.filename == "provider-invoice.pdf"
+    with pytest.raises(HTTPException) as evidence_denied:
+        await list_project_billing_review_task_evidence(
+            project_id=project_id, task_id=task_id, server=server, user=_user(outsider_id),
+        )
+    assert evidence_denied.value.status_code == 404
     pool.close()
