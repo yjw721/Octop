@@ -245,7 +245,7 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
           style={{ minWidth: 240 }}
           loading={reportsLoading}
           value={reportId}
-          onChange={setReportId}
+          onChange={(value) => { setInvocationPage(1); setReportId(value); }}
           options={reports.map((report) => ({
             value: report.report_id,
             label: `${report.template_name} · V${report.version} · ${report.report_id}`,
@@ -254,14 +254,17 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
         <DatePicker.RangePicker
           allowClear
           value={dateRange}
-          onChange={(values) => setDateRange(values ? [values[0], values[1]] : [null, null])}
+          onChange={(values) => { setInvocationPage(1); setDateRange(values ? [values[0], values[1]] : [null, null]); }}
           placeholder={["开始日期", "结束日期"]}
         />
         <Button type="primary" onClick={() => void load()} loading={loading}>应用筛选</Button>
         <Button
           onClick={() => {
+            setInvocationPage(1);
             setReportId(undefined);
             setDateRange([null, null]);
+            setInvocationStatus(undefined);
+            setPricingStatus(undefined);
           }}
         >
           清除筛选
