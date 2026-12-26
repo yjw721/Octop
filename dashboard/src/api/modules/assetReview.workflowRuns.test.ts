@@ -92,3 +92,51 @@ describe("assetReviewApi.analyzeWorkflowRunRecovery", () => {
     );
   });
 });
+
+
+describe("assetReviewApi workflow recovery approvals", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("creates a human review request without sending a replay command", async () => {
+    vi.mocked(request).mockResolvedValue({
+      approval: { approval_id: "approval-1", status: "pending" },
+      replay_enqueued: false,
+    });
+
+    await assetReviewApi.requestWorkflowRecoveryApproval("run/one", "核查下游副作用");
+
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/workflow-runs/run%2Fone/recovery-approvals",
+      {
+        method: "POST",
+        body: JSON.stringify({ rationale: "核查下游副作用" }),
+      },
+    );
+  });
+
+  it("records an independent decision with its comment", async () => {
+    vi.mocked(request).mockResolvedValue({
+      approval: { approval_id: "approval-1", status: "approved" },
+      replay_enqueued: false,
+    });
+
+    await assetReviewApi.decideWorkflowRecoveryApproval(
+      "approval/one",
+      "approved",
+      "人工核查已完成",
+    );
+
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/recovery-approvals/approval%2Fone/decision",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          decision: "approved",
+          comment: "人工核查已完成",
+        }),
+      },
+    );
+  });
+});
