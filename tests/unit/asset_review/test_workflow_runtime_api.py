@@ -10,6 +10,7 @@ from octop.api.routers.asset_review import (
     WorkflowRunCreate,
     cancel_workflow_run,
     create_project_workflow_run,
+    enqueue_report_section_generation,
     get_workflow_run_detail,
     list_project_workflow_runs,
 )
@@ -97,5 +98,109 @@ async def test_workflow_run_api_enforces_project_membership_and_creator_cancel(
             run_id, server=server, user=_user(owner_id)
         )
         assert cancelled["run"]["status"] == "cancelled"
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_async_chapter_generation_uses_server_owned_workflow_and_idempotency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import octop.api.routers.asset_review as api
+
+    pool = SqlitePool(tmp_path / "async-chapter-generation.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(
+        username="async-chapter-owner", password_hash="hash", role="user"
+    )
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Async chapter project",
+        project_type="configurable",
+    )
+    document = repo.create_document(
+        project_id=str(project["project_id"]),
+        filename="async-template.docx",
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        byte_size=100,
+        sha256="b" * 64,
+        storage_key="async/template.docx",
+        created_by=owner_id,
+        document_id="01ARZ3NDEKTSV4RRFFQ69G5FAY",
+    )
+    template = repo.create_report_template(
+        project_id=str(project["project_id"]),
+        source_document_id=document["document_id"],
+        template_code="ASYNC-CHAPTER",
+        name="Async chapter template",
+        business_type="configurable",
+        report_type="valuation_report",
+        source_sha256=document["sha256"],
+        structure={},
+        variables=[],
+        created_by=owner_id,
+    )
+    report = repo.create_report_draft(
+        report_id="01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+        project_id=str(project["project_id"]),
+        template_id=template["template_id"],
+        template_version=template["version"],
+        standard_package_id=None,
+        subject_key=None,
+        period_key=None,
+        file_storage_key="async/report.docx",
+        file_sha256="c" * 64,
+        byte_size=100,
+        facts_snapshot=[],
+        generation_summary={},
+        sections=[
+            {
+                "section_code": "S-INTRO",
+                "section_name": "项目概况",
+                "ordinal": 1,
+                "generation_mode": "ai",
+                "required_field_codes": [],
+                "available_field_codes": [],
+                "missing_field_codes": [],
+                "content": "",
+                "status": "drafted",
+            }
+        ],
+        created_by=owner_id,
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    monkeypatch.setattr(api, "_choose_chapter_model", lambda *_args: (object(), "local/test"))
+    try:
+        first = await enqueue_report_section_generation(
+            str(report["report_id"]),
+            "S-INTRO",
+            api.ChapterGenerate(model_ref="local/test", allow_remote_model=False),
+            idempotency_key="chapter-job-1",
+            server=server,
+            user=_user(owner_id),
+        )
+        second = await enqueue_report_section_generation(
+            str(report["report_id"]),
+            "S-INTRO",
+            api.ChapterGenerate(model_ref="local/test", allow_remote_model=False),
+            idempotency_key="chapter-job-1",
+            server=server,
+            user=_user(owner_id),
+        )
+        assert first["run"]["run_id"] == second["run"]["run_id"]
+        assert first["run"]["status"] == "queued"
+        assert first["run"]["config"]["nodes"][0]["agent_type"] == (
+            api.DEFAULT_CHAPTER_GENERATION_AGENT_TYPE
+        )
+        assert first["run"]["input"] == {
+            "report_id": str(report["report_id"]),
+            "section_code": "S-INTRO",
+            "actor_user_id": owner_id,
+            "model_ref": "local/test",
+            "allow_remote_model": False,
+        }
+        assert len(first["run"]["nodes"]) == 1
     finally:
         pool.close()
