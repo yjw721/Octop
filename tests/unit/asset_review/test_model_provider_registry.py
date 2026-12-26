@@ -88,3 +88,23 @@ def test_registry_does_not_build_unregistered_or_non_chat_models() -> None:
     )
     with pytest.raises(ValueError, match="does not support chat"):
         registry.build("provider/embed")
+
+
+def test_registry_can_scope_construction_to_the_authorized_model_ref() -> None:
+    calls = []
+    provider = _provider(
+        "provider",
+        [
+            {"id": "selected"},
+            {"id": "unselected", "capabilities": {"tool_calling": "invalid"}},
+        ],
+    )
+    registry = ModelProviderRegistry.from_configured_providers(
+        [provider],
+        locality_resolver=lambda _row: "local",
+        model_factory=lambda _row, *, model_id: calls.append(model_id) or model_id,
+        model_refs={"PROVIDER/SELECTED"},
+    )
+    assert len(registry) == 1
+    assert registry.build("provider/selected") == "selected"
+    assert calls == ["selected"]
