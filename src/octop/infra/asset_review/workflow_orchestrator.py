@@ -96,6 +96,21 @@ class WorkflowSpec:
                 raise ValueError(
                     f"node {node.node_id!r} references unknown dependencies: {sorted(missing)}"
                 )
+            for source in node.input_mapping.values():
+                if source.startswith("$nodes."):
+                    parts = source.split(".")
+                    if len(parts) < 3 or not parts[1] or not all(parts[2:]):
+                        raise ValueError(
+                            f"node {node.node_id!r} has invalid node-output mapping {source!r}"
+                        )
+                    if parts[1] not in node.depends_on:
+                        raise ValueError(
+                            f"node {node.node_id!r} maps output from non-dependency {parts[1]!r}"
+                        )
+                elif source.startswith("$") and source != "$input":
+                    raise ValueError(
+                        f"node {node.node_id!r} has unsupported input mapping {source!r}"
+                    )
         spec = cls(workflow_id=workflow_id, max_concurrency=concurrency, nodes=nodes)
         spec.topological_layers()
         return spec
