@@ -23,6 +23,8 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [selectedMapping, setSelectedMapping] = useState<string>();
   const [sourceFilename, setSourceFilename] = useState("");
   const [recordsText, setRecordsText] = useState("");
+  const [billingFile, setBillingFile] = useState<File>();
+  const [sheetName, setSheetName] = useState("");
   const [linesOpen, setLinesOpen] = useState(false);
   const [activeImportId, setActiveImportId] = useState<string>();
   const [linePage, setLinePage] = useState(1);
@@ -104,6 +106,29 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       await Promise.all([load(), loadLines(result.import.import_id, 1)]);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "账单暂存失败");
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
+  const stageFileImport = async () => {
+    if (!selectedMapping || !billingFile) {
+      message.warning("请选择字段映射版本和 CSV/XLSX 文件");
+      return;
+    }
+    setImportLoading(true);
+    try {
+      const result = await assetReviewApi.createBillingFileImport(
+        projectId, selectedMapping, billingFile, sheetName.trim() || undefined,
+      );
+      message.success(`文件已解析并暂存：${result.parsed_record_count} 条`);
+      setActiveImportId(result.import.import_id);
+      setLinePage(1);
+      setLinesOpen(true);
+      setBillingFile(undefined);
+      await Promise.all([load(), loadLines(result.import.import_id, 1)]);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "账单文件导入失败");
     } finally {
       setImportLoading(false);
     }
@@ -254,6 +279,29 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           <Input placeholder="来源文件名" value={sourceFilename} onChange={(event) => setSourceFilename(event.target.value)} style={{ width: 240 }} />
           <Button type="primary" onClick={() => void stageImport()} loading={importLoading} disabled={!recordsText.trim() || !selectedMapping}>暂存账单 JSON</Button>
         </Space>
+        <Space wrap style={{ display: "flex", margin: "8px 0 12px" }}>
+          <input
+            type="file"
+            accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            onChange={(event) => setBillingFile(event.target.files?.[0])}
+          />
+          <Input
+            placeholder="Excel 工作表名称（多工作表时必填）"
+            value={sheetName}
+            onChange={(event) => setSheetName(event.target.value)}
+            style={{ width: 260 }}
+          />
+          <Button
+            onClick={() => void stageFileImport()}
+            loading={importLoading}
+            disabled={!selectedMapping || !billingFile}
+          >
+            上传 CSV/XLSX 并暂存
+          </Button>
+        </Space>
+        <Typography.Text type="secondary">
+          文件按原始列名解析，必须使用已配置的字段映射版本；多工作表 Excel 需明确指定工作表。仅支持 UTF-8 CSV 和 XLSX。
+        </Typography.Text>
         <TextArea
           value={recordsText}
           onChange={(event) => setRecordsText(event.target.value)}
