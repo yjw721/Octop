@@ -121,6 +121,8 @@ async def test_server_owns_optional_notification_worker_and_uses_env(monkeypatch
     monkeypatch.setenv("OCTOP_ASSET_REVIEW_NOTIFICATION_LEASE_SECONDS", "90")
     monkeypatch.setenv("OCTOP_ASSET_REVIEW_NOTIFICATION_POLL_SECONDS", "3.5")
     monkeypatch.setenv("OCTOP_ASSET_REVIEW_NOTIFICATION_BATCH_SIZE", "15")
+    monkeypatch.setenv("OCTOP_ASSET_REVIEW_NOTIFICATION_EVALUATION_INTERVAL_SECONDS", "120")
+    monkeypatch.setenv("OCTOP_ASSET_REVIEW_NOTIFICATION_EVALUATION_BATCH_SIZE", "80")
 
     server = OctopServer()
     database = object()
@@ -138,6 +140,8 @@ async def test_server_owns_optional_notification_worker_and_uses_env(monkeypatch
     assert worker.kwargs["lease_seconds"] == 90
     assert worker.kwargs["idle_poll_seconds"] == 3.5
     assert worker.kwargs["batch_size"] == 15
+    assert worker.kwargs["evaluation_interval_seconds"] == 120
+    assert worker.kwargs["evaluation_batch_size"] == 80
     assert worker.kwargs["repository"].db is database
     assert worker.kwargs["providers"].channel_keys == ("internal.test",)
 
