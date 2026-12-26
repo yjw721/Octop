@@ -147,3 +147,9 @@ def test_postgres_restore_requires_explicit_confirmation_and_checks_archive_firs
     assert script.index("pg_restore --list") < script.index("dropdb --if-exists")
     assert "dropdb --if-exists --force" in script
     assert "pg_restore --exit-on-error" in script
+
+
+def test_offline_export_includes_database_backup_and_restore_utilities() -> None:
+    script = (DOCKER_DIR / "export_asset_review_offline.sh").read_text(encoding="utf-8")
+    assert 'backup_asset_review_postgres.sh "$PACKAGE_DIR/deploy/docker/backup_asset_review_postgres.sh"' in script
+    assert 'restore_asset_review_postgres.sh "$PACKAGE_DIR/deploy/docker/restore_asset_review_postgres.sh"' in script
