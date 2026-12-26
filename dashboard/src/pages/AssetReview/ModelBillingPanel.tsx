@@ -9,6 +9,7 @@ import type {
   AssetReviewBillingReviewTaskEvent,
   AssetReviewBillingReviewTaskDetail,
   AssetReviewBillingReviewTaskEvidence,
+  AssetReviewBillingReviewTaskNote,
   AssetReviewProjectMember,
   AssetReviewBillingImport,
   AssetReviewBillingImportBatch,
@@ -105,6 +106,13 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [reviewTaskEvidenceLoading, setReviewTaskEvidenceLoading] = useState(false);
   const [reviewTaskEvidenceUploading, setReviewTaskEvidenceUploading] = useState(false);
   const [reviewTaskEvidenceDescription, setReviewTaskEvidenceDescription] = useState("");
+  const [reviewTaskNotes, setReviewTaskNotes] = useState<AssetReviewBillingReviewTaskNote[]>([]);
+  const [reviewTaskNotesLoading, setReviewTaskNotesLoading] = useState(false);
+  const [reviewTaskNoteType, setReviewTaskNoteType] = useState<AssetReviewBillingReviewTaskNote["note_type"]>("review");
+  const [reviewTaskNoteContent, setReviewTaskNoteContent] = useState("");
+  const [reviewTaskNoteParentId, setReviewTaskNoteParentId] = useState<string>();
+  const [reviewTaskNoteEvidenceIds, setReviewTaskNoteEvidenceIds] = useState<string[]>([]);
+  const [reviewTaskNoteSubmitting, setReviewTaskNoteSubmitting] = useState(false);
   const [reviewTaskHistoryOpen, setReviewTaskHistoryOpen] = useState(false);
   const [reviewTaskHistory, setReviewTaskHistory] = useState<AssetReviewBillingReviewTaskEvent[]>([]);
   const [reviewTaskHistoryLoading, setReviewTaskHistoryLoading] = useState(false);
@@ -223,9 +231,19 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     try {
       const detail = await assetReviewApi.getBillingReviewTaskDetail(projectId, task.task_id);
       setReviewTaskEvidenceLoading(true);
-      const evidence = await assetReviewApi.listBillingReviewTaskEvidence(projectId, task.task_id);
+      setReviewTaskEvidenceLoading(true);
+      setReviewTaskNotesLoading(true);
+      const [evidence, notes] = await Promise.all([
+        assetReviewApi.listBillingReviewTaskEvidence(projectId, task.task_id),
+        assetReviewApi.listBillingReviewTaskNotes(projectId, task.task_id),
+      ]);
       setReviewTaskEvidence(evidence.items);
+      setReviewTaskNotes(notes.items);
       setReviewTaskEvidenceLoading(false);
+      setReviewTaskNotesLoading(false);
+      setReviewTaskNoteContent("");
+      setReviewTaskNoteParentId(undefined);
+      setReviewTaskNoteEvidenceIds([]);
       setReviewTaskDetail(detail);
       setReviewTaskDetailOpen(true);
     } catch (error) {
@@ -233,6 +251,36 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       message.error(error instanceof Error ? error.message : "复核任务详情加载失败");
     } finally {
       setReviewTaskDetailLoading(false);
+    }
+  };
+
+  const submitReviewTaskNote = async () => {
+    if (!reviewTaskDetail || !reviewTaskNoteContent.trim()) {
+      message.warning("请填写复核意见内容");
+      return;
+    }
+    if (reviewTaskNoteType === "reply" && !reviewTaskNoteParentId) {
+      message.warning("请选择要回复的意见");
+      return;
+    }
+    setReviewTaskNoteSubmitting(true);
+    try {
+      await assetReviewApi.createBillingReviewTaskNote(projectId, reviewTaskDetail.task_id, {
+        note_type: reviewTaskNoteType,
+        content: reviewTaskNoteContent,
+        parent_note_id: reviewTaskNoteType === "reply" ? reviewTaskNoteParentId : undefined,
+        evidence_ids: reviewTaskNoteEvidenceIds,
+      });
+      const result = await assetReviewApi.listBillingReviewTaskNotes(projectId, reviewTaskDetail.task_id);
+      setReviewTaskNotes(result.items);
+      setReviewTaskNoteContent("");
+      setReviewTaskNoteParentId(undefined);
+      setReviewTaskNoteEvidenceIds([]);
+      message.success("复核意见已追加留存");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "提交复核意见失败");
+    } finally {
+      setReviewTaskNoteSubmitting(false);
     }
   };
 
@@ -1404,6 +1452,65 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
               ]}
               locale={{ emptyText: <Empty description="没有可展示的候选调用" /> }}
               scroll={{ x: 800 }}
+            />
+            <Typography.Title level={5}>复核意见与答复记录</Typography.Title>
+            <Space direction="vertical" style={{ width: "100%" }}>
+              <Select
+                value={reviewTaskNoteType}
+                onChange={(value) => {
+                  setReviewTaskNoteType(value);
+                  if (value !== "reply") setReviewTaskNoteParentId(undefined);
+                }}
+                options={[
+                  { label: "复核意见", value: "review" },
+                  { label: "答复意见", value: "reply" },
+                  { label: "最终决定", value: "decision" },
+                ]}
+                style={{ width: 180 }}
+              />
+              {reviewTaskNoteType === "reply" && (
+                <Select
+                  value={reviewTaskNoteParentId}
+                  onChange={setReviewTaskNoteParentId}
+                  placeholder="选择要回复的意见"
+                  options={reviewTaskNotes.map((note) => ({
+                    label: (note.note_type === "review" ? "复核意见" : note.note_type === "decision" ? "最终决定" : "答复") + " · " + note.content.slice(0, 60),
+                    value: note.note_id,
+                  }))}
+                  style={{ width: "100%" }}
+                />
+              )}
+              <TextArea
+                value={reviewTaskNoteContent}
+                onChange={(event) => setReviewTaskNoteContent(event.target.value)}
+                placeholder="填写复核意见、补充答复或最终决定；提交后不可覆盖或删除"
+                maxLength={10000}
+                rows={4}
+                showCount
+              />
+              <Select
+                mode="multiple"
+                value={reviewTaskNoteEvidenceIds}
+                onChange={setReviewTaskNoteEvidenceIds}
+                placeholder="关联本任务的证据附件（可选）"
+                options={reviewTaskEvidence.map((item) => ({ label: item.filename, value: item.evidence_id }))}
+                maxTagCount="responsive"
+                style={{ width: "100%" }}
+              />
+              <Button type="primary" loading={reviewTaskNoteSubmitting} onClick={() => void submitReviewTaskNote()}>
+                追加复核意见
+              </Button>
+            </Space>
+            <Table<AssetReviewBillingReviewTaskNote>
+              rowKey="note_id" size="small" pagination={false} loading={reviewTaskNotesLoading} dataSource={reviewTaskNotes}
+              columns={[
+                { title: "类型", dataIndex: "note_type", key: "note_type", render: (value: string) => value === "review" ? "复核意见" : value === "reply" ? "答复" : "最终决定" },
+                { title: "内容", dataIndex: "content", key: "content", render: (value: string) => <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginBottom: 0 }}>{value}</Typography.Paragraph> },
+                { title: "操作人", dataIndex: "created_by", key: "created_by" },
+                { title: "时间", dataIndex: "created_at", key: "created_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+                { title: "关联证据", dataIndex: "evidence", key: "evidence", render: (items: AssetReviewBillingReviewTaskNote["evidence"]) => items.length ? items.map((item) => item.filename).join("、") : "—" },
+              ]}
+              locale={{ emptyText: <Empty description="尚无复核意见记录" /> }} scroll={{ x: 900 }}
             />
             <Typography.Title level={5}>复核证据附件</Typography.Title>
             <Space wrap>
