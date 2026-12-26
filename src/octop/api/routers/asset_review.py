@@ -467,6 +467,17 @@ async def list_project_members(
     return {"items": repo.list_project_members(project_id)}
 
 
+@router.get("/projects/{project_id}/member-events")
+async def list_project_member_events(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {"items": repo.list_project_member_events(project_id)}
+
+
 @router.post("/projects/{project_id}/members", status_code=201)
 async def add_project_member(
     project_id: str,
