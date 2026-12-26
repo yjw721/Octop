@@ -178,6 +178,9 @@ def verify(args: argparse.Namespace) -> int:
     batch_dir = Path(args.batch_dir)
     if batch_dir.is_symlink() or not batch_dir.is_dir():
         raise ValueError("backup batch path must be a real directory")
+    batch_info = batch_dir.stat()
+    if batch_info.st_uid != os.geteuid() or batch_info.st_mode & 0o022:
+        raise ValueError("backup batch directory must be owned by the operator and not group/world writable")
     batch_dir = batch_dir.resolve(strict=True)
     batch_id = batch_dir.name
     if not _BATCH_ID.fullmatch(batch_id):
@@ -193,6 +196,9 @@ def verify(args: argparse.Namespace) -> int:
     match = re.fullmatch(r"([0-9a-f]{64})  manifest\.json\n?", checksum_line)
     if not match:
         raise ValueError("manifest checksum sidecar format is invalid")
+    manifest_info = _regular_file(manifest_path)
+    if manifest_info.st_size > 1024 * 1024:
+        raise ValueError("backup manifest exceeds the 1 MiB validation limit")
     manifest_digest, manifest_size = _digest(manifest_path)
     if manifest_digest != match.group(1):
         raise ValueError("manifest SHA-256 verification failed")
@@ -214,6 +220,8 @@ def verify(args: argparse.Namespace) -> int:
     documents = manifest["documents"]
     if database.get("dialect") != "postgresql":
         raise ValueError("backup database dialect is not PostgreSQL")
+    if database["schema_current_version"] != database["schema_latest_version"]:
+        raise ValueError("backup manifest does not describe an up-to-date database schema")
     for field in ("schema_current_version", "schema_latest_version"):
         value = database.get(field)
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
