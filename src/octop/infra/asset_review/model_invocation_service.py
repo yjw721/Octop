@@ -69,7 +69,7 @@ def _usage_value(
     return _non_negative_int(value)
 
 
-def _response_usage(response: Any) -> tuple[int | None, int | None, int | None]:
+def _response_usage(response: Any) -> tuple[int | None, int | None, int | None, int | None]:
     usage = getattr(response, "usage_metadata", None)
     if not isinstance(usage, dict):
         usage = {}
@@ -83,6 +83,7 @@ def _response_usage(response: Any) -> tuple[int | None, int | None, int | None]:
         _usage_value(usage, token_usage, "input_tokens", "prompt_tokens"),
         _usage_value(usage, token_usage, "output_tokens", "completion_tokens"),
         _usage_value(usage, token_usage, "total_tokens", "total_tokens"),
+        _usage_value(usage, token_usage, "cached_input_tokens", "cached_input_tokens"),
     )
 
 
@@ -101,7 +102,7 @@ class ModelInvocationService:
             0, int((asyncio.get_running_loop().time() - started) * 1000)
         )
         response_content = str(getattr(response, "content", "") or "")
-        input_tokens, output_tokens, total_tokens = _response_usage(response)
+        input_tokens, output_tokens, total_tokens, cached_input_tokens = _response_usage(response)
         return ModelInvocationResult(
             response=response,
             latency_ms=elapsed_ms,
@@ -110,4 +111,5 @@ class ModelInvocationService:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             total_tokens=total_tokens,
+            cached_input_tokens=cached_input_tokens,
         )
