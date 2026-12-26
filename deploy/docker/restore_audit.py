@@ -40,9 +40,17 @@ def _append_event(event: dict[str, Any]) -> None:
 
     if os.name != "posix":
         raise RuntimeError("restore audit logging requires POSIX no-follow file support")
-    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
+    directory_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
     nofollow = getattr(os, "O_NOFOLLOW", None)
-    if nofollow is None or not hasattr(os, "supports_dir_fd") or os.open not in os.supports_dir_fd:
+    if (
+        nofollow is None
+        or not hasattr(os, "supports_dir_fd")
+        or os.open not in os.supports_dir_fd
+    ):
         raise RuntimeError("restore audit logging requires directory-relative O_NOFOLLOW support")
 
     directory_fd = os.open(path.parent, directory_flags | nofollow)
@@ -52,7 +60,13 @@ def _append_event(event: dict[str, Any]) -> None:
             raise RuntimeError("restore audit directory must be an owned directory")
         os.fchmod(directory_fd, 0o700)
 
-        file_flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_CLOEXEC", 0) | nofollow
+        file_flags = (
+            os.O_WRONLY
+            | os.O_APPEND
+            | os.O_CREAT
+            | getattr(os, "O_CLOEXEC", 0)
+            | nofollow
+        )
         file_fd = os.open(path.name, file_flags, 0o600, dir_fd=directory_fd)
         try:
             file_info = os.fstat(file_fd)
@@ -105,7 +119,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if not re.fullmatch(r"[0-9a-f]{32}", args.operation_id):
         raise SystemExit("operation ID is invalid")
-    if not args.stage or len(args.stage) > 80 or not re.fullmatch(r"[a-z0-9_]+", args.stage):
+    if (
+        not args.stage
+        or len(args.stage) > 80
+        or not re.fullmatch(r"[a-z0-9_]+", args.stage)
+    ):
         raise SystemExit("restore stage is invalid")
     if args.duration_seconds < 0:
         raise SystemExit("duration must not be negative")
