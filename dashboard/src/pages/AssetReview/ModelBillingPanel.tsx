@@ -23,7 +23,6 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [sourceFilename, setSourceFilename] = useState("");
   const [recordsText, setRecordsText] = useState("");
   const [linesOpen, setLinesOpen] = useState(false);
-  const [selectedImport, setSelectedImport] = useState<string>();
   const [lines, setLines] = useState<AssetReviewBillingImportLine[]>([]);
   const [lineTotal, setLineTotal] = useState(0);
   const [linesLoading, setLinesLoading] = useState(false);
@@ -79,19 +78,12 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       if (!Array.isArray(records) || records.length === 0) {
         throw new Error("账单记录必须是非空 JSON 数组");
       }
-      const serialized = JSON.stringify(records);
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(serialized));
-      const sourceSha256 = Array.from(new Uint8Array(digest))
-        .map((value) => value.toString(16).padStart(2, "0"))
-        .join("");
       const result = await assetReviewApi.createBillingImport(projectId, {
         mapping_id: selectedMapping,
         source_filename: sourceFilename.trim() || "billing-records.json",
-        source_sha256: sourceSha256,
         records,
       });
       message.success(`账单已暂存：有效 ${result.import.valid_count} 条，无效 ${result.import.invalid_count} 条`);
-      setSelectedImport(result.import.import_id);
       setLinesOpen(true);
       await Promise.all([load(), loadLines(result.import.import_id)]);
     } catch (error) {
@@ -144,7 +136,6 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       title: "操作",
       key: "action",
       render: (_, row) => <Button size="small" onClick={() => {
-        setSelectedImport(row.import_id);
         setLinesOpen(true);
         void loadLines(row.import_id);
       }}>查看明细</Button>,
