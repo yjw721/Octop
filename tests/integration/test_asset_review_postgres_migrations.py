@@ -11,7 +11,7 @@ import pytest
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
 
 
-def test_asset_review_postgres_migrations_033_through_050() -> None:
+def test_asset_review_postgres_migrations_033_through_057() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -27,9 +27,9 @@ def test_asset_review_postgres_migrations_033_through_050() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 50
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 57
             ]
-            assert [version for version, _ in migrations] == list(range(33, 51))
+            assert [version for version, _ in migrations] == list(range(33, 58))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -58,7 +58,7 @@ def test_asset_review_postgres_migrations_033_through_050() -> None:
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 50
+            assert version == 57
 
             # A restored database can have an older watermark than its physical
             # schema; the later Asset Review migrations must be replay-safe.
@@ -88,6 +88,14 @@ def test_asset_review_postgres_migrations_033_through_050() -> None:
             assert delete_rule is not None
             assert delete_rule[0] == "r"
 
+            mapping_delete_rule = conn.execute(
+                "SELECT confdeltype FROM pg_constraint "
+                "WHERE conrelid = 'asset_review_billing_mapping_events'::regclass "
+                "AND conname = 'asset_review_billing_mapping_events_mapping_id_fkey'"
+            ).fetchone()
+            assert mapping_delete_rule is not None
+            assert mapping_delete_rule[0] == "r"
+
             workflow_tables = {
                 row[0]
                 for row in conn.execute(
@@ -108,6 +116,7 @@ def test_asset_review_postgres_migrations_033_through_050() -> None:
             assert "asset_review_workflow_recovery_approval_events" in workflow_tables
             assert "asset_review_workflow_side_effects" in workflow_tables
             assert "asset_review_workflow_side_effect_events" in workflow_tables
+            assert "asset_review_billing_mapping_events" in workflow_tables
             side_effect_columns = {
                 row[0]
                 for row in conn.execute(
