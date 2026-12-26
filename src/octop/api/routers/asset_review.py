@@ -434,7 +434,15 @@ async def delete_project_document(
 async def list_projects(
     server: OctopServer = Depends(get_server), user: User = Depends(current_user)
 ) -> dict[str, Any]:
-    return {"items": _repo(server).list_projects(user_id=user.id, is_admin=user.is_admin)}
+    repo = _repo(server)
+    items = repo.list_projects(user_id=user.id, is_admin=user.is_admin)
+    for project in items:
+        project["member_role"] = (
+            "admin"
+            if user.is_admin and int(project["owner_user_id"]) != user.id
+            else repo.get_project_member_role(str(project["project_id"]), user.id)
+        )
+    return {"items": items}
 
 
 @router.post("/projects", status_code=201)
@@ -460,7 +468,13 @@ async def get_project(
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
-    return {"project": _project_or_404(repo, project_id, user)}
+    project = _project_or_404(repo, project_id, user)
+    project["member_role"] = (
+        "admin"
+        if user.is_admin and int(project["owner_user_id"]) != user.id
+        else repo.get_project_member_role(project_id, user.id)
+    )
+    return {"project": project}
 
 
 @router.get("/projects/{project_id}/members")
