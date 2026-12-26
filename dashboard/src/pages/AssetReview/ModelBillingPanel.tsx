@@ -33,6 +33,14 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [sourceFilename, setSourceFilename] = useState("");
   const [recordsText, setRecordsText] = useState("");
   const [billingFile, setBillingFile] = useState<File>();
+  const [billingFiles, setBillingFiles] = useState<File[]>([]);
+  const [fileBatchResults, setFileBatchResults] = useState<Array<{
+    filename: string;
+    status: "succeeded" | "failed";
+    parsed_record_count?: number;
+    import_id?: string;
+    error?: string;
+  }>>([]);
   const [sheetName, setSheetName] = useState("");
   const [mappingPreview, setMappingPreview] = useState<Awaited<ReturnType<typeof assetReviewApi.previewBillingFileMapping>>>();
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -214,23 +222,58 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   };
 
   const stageFileImport = async () => {
-    if (!selectedMapping || !billingFile) {
-      message.warning("请选择字段映射版本和 CSV/XLSX 文件");
+    const files = billingFiles.length ? billingFiles : billingFile ? [billingFile] : [];
+    if (!selectedMapping || files.length === 0) {
+      message.warning("请选择字段映射版本和至少一个 CSV/XLSX 文件");
       return;
     }
     setImportLoading(true);
+    const outcomes: Array<{
+      filename: string;
+      status: "succeeded" | "failed";
+      parsed_record_count?: number;
+      import_id?: string;
+      error?: string;
+    }> = [];
+    let latestImportId: string | undefined;
     try {
-      const result = await assetReviewApi.createBillingFileImport(
-        projectId, selectedMapping, billingFile, sheetName.trim() || undefined,
-      );
-      message.success(`文件已解析并暂存：${result.parsed_record_count} 条`);
-      setActiveImportId(result.import.import_id);
-      setLinePage(1);
-      setLinesOpen(true);
+      for (const file of files) {
+        try {
+          const result = await assetReviewApi.createBillingFileImport(
+            projectId, selectedMapping, file, sheetName.trim() || undefined,
+          );
+          latestImportId = result.import.import_id;
+          outcomes.push({
+            filename: file.name,
+            status: "succeeded",
+            parsed_record_count: result.parsed_record_count,
+            import_id: result.import.import_id,
+          });
+        } catch (error) {
+          outcomes.push({
+            filename: file.name,
+            status: "failed",
+            error: error instanceof Error ? error.message : "文件导入失败",
+          });
+        }
+        setFileBatchResults([...outcomes]);
+      }
+      const succeeded = outcomes.filter((item) => item.status === "succeeded");
+      const failed = outcomes.length - succeeded.length;
+      if (succeeded.length) {
+        message.success(`批量处理完成：成功 ${succeeded.length} 个文件，失败 ${failed} 个文件`);
+        if (latestImportId) {
+          setActiveImportId(latestImportId);
+          setLinePage(1);
+          setLinesOpen(true);
+        }
+        await load();
+        if (latestImportId) await loadLines(latestImportId, 1);
+      } else {
+        message.error(`所有 ${failed} 个文件均未导入成功，请查看逐文件错误信息`);
+      }
       setBillingFile(undefined);
-      await Promise.all([load(), loadLines(result.import.import_id, 1)]);
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : "账单文件导入失败");
+      setBillingFiles([]);
     } finally {
       setImportLoading(false);
     }
@@ -418,8 +461,14 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
         <Space wrap style={{ display: "flex", margin: "8px 0 12px" }}>
           <input
             type="file"
+            multiple
             accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            onChange={(event) => setBillingFile(event.target.files?.[0])}
+            onChange={(event) => {
+              const files = Array.from(event.target.files ?? []);
+              setBillingFiles(files);
+              setBillingFile(files[0]);
+              setFileBatchResults([]);
+            }}
           />
           <Input
             placeholder="Excel 工作表名称（多工作表时必填）"
@@ -445,9 +494,9 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           <Button
             onClick={() => void stageFileImport()}
             loading={importLoading}
-            disabled={!selectedMapping || !billingFile || !mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}
+            disabled={!selectedMapping || billingFiles.length === 0 || !mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}
           >
-            上传 CSV/XLSX 并暂存
+            批量上传 CSV/XLSX 并暂存
           </Button>
         </Space>
         {selectedMapping && mappingValidations.length > 0 && (
@@ -517,6 +566,24 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
         <Typography.Text type="secondary">
           文件按原始列名解析，必须使用已配置的字段映射版本；多工作表 Excel 需明确指定工作表。仅支持 UTF-8 CSV 和 XLSX。
         </Typography.Text>
+        {fileBatchResults.length > 0 && (
+          <Card size="small" title="本次批量导入结果" style={{ marginTop: 12 }}>
+            <Table
+              rowKey={(row) => `${row.filename}:${row.import_id ?? row.error ?? "failed"}`}
+              size="small"
+              pagination={false}
+              dataSource={fileBatchResults}
+              columns={[
+                { title: "文件", dataIndex: "filename", key: "filename", ellipsis: true },
+                { title: "结果", dataIndex: "status", key: "status", render: (value: string) => <Tag color={value === "succeeded" ? "success" : "error"}>{value === "succeeded" ? "已暂存" : "失败"}</Tag> },
+                { title: "解析记录数", dataIndex: "parsed_record_count", key: "parsed_record_count", render: (value?: number) => value ?? "—" },
+                { title: "导入批次", dataIndex: "import_id", key: "import_id", render: (value?: string) => value ?? "—" },
+                { title: "错误信息", dataIndex: "error", key: "error", render: (value?: string) => value ? <Typography.Text type="danger">{value}</Typography.Text> : "—" },
+              ]}
+            />
+            <Typography.Text type="secondary">每个文件独立调用导入接口并独立提交；单个文件失败不会回滚其他已成功文件。重复文件由服务端项目级摘要和映射版本幂等规则处理。</Typography.Text>
+          </Card>
+        )}
         <TextArea
           value={recordsText}
           onChange={(event) => setRecordsText(event.target.value)}
