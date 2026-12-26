@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import json
 import logging
 import os
 import re
@@ -465,6 +466,7 @@ class OctopServer:
         max_attempts: int | None = None,
         evaluation_interval_seconds: int | None = None,
         evaluation_batch_size: int | None = None,
+        channel_policies: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         """Start the outbox delivery worker only when providers are explicitly registered."""
         if self.services is None:
@@ -525,6 +527,11 @@ class OctopServer:
                 evaluation_batch_size if evaluation_batch_size is not None else _setting(
                     "OCTOP_ASSET_REVIEW_NOTIFICATION_EVALUATION_BATCH_SIZE",
                     500, int, 1, 5000,
+                )
+            ),
+            channel_policies=(
+                channel_policies if channel_policies is not None else json.loads(
+                    os.environ.get("OCTOP_ASSET_REVIEW_NOTIFICATION_CHANNEL_POLICIES_JSON", "{}")
                 )
             ),
         )
