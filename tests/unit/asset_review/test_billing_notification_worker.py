@@ -30,6 +30,8 @@ class FakeRepository:
         self.claim_calls: list[dict[str, Any]] = []
         self.finished: list[dict[str, Any]] = []
         self.evaluations: list[dict[str, Any]] = []
+        self.validation_calls: list[dict[str, Any]] = []
+        self.validation_result = True
 
     def enqueue_due_billing_sla_notifications(self, **kwargs):
         self.evaluations.append(kwargs)
@@ -43,6 +45,10 @@ class FakeRepository:
         ][:kwargs["limit"]]
         self.items = [item for item in self.items if item not in available]
         return available
+
+    def validate_billing_notification_before_delivery(self, **kwargs):
+        self.validation_calls.append(kwargs)
+        return self.validation_result
 
     def finish_billing_notification(self, **kwargs):
         self.finished.append(kwargs)
@@ -85,6 +91,9 @@ async def test_worker_delivers_only_registered_channels_and_records_success() ->
     assert processed == 1
     assert [item["notification_id"] for item in provider.sent] == ["notification-one"]
     assert repository.claim_calls[0]["channel_keys"] == ("internal.test",)
+    assert repository.validation_calls == [{
+        "notification_id": "notification-one", "worker_id": "notification-worker",
+    }]
     assert repository.evaluations == [{"limit": 500}]
     assert repository.finished == [{
         "notification_id": "notification-one",
@@ -189,3 +198,22 @@ async def test_worker_evaluates_rules_on_configured_interval() -> None:
     await worker.run_once()
 
     assert repository.evaluations == [{"limit": 75}]
+
+
+@pytest.mark.asyncio
+async def test_worker_skips_provider_when_task_is_no_longer_deliverable() -> None:
+    provider = FakeProvider()
+    repository = FakeRepository([_notification("notification-stale")])
+    repository.validation_result = False
+    worker = BillingNotificationWorkerService(
+        repository=repository,
+        providers=_registry(provider),
+        worker_id="notification-worker",
+    )
+
+    processed = await worker.run_once()
+
+    assert processed == 1
+    assert provider.sent == []
+    assert repository.finished == []
+    assert repository.validation_calls[0]["notification_id"] == "notification-stale"
