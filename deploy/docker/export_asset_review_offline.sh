@@ -172,7 +172,7 @@ echo "Creating archive..."
 tar -czf "$ARCHIVE_PATH" -C "$TMP_ROOT" "$PACKAGE_NAME"
 gzip -t "$ARCHIVE_PATH"
 tar -tzf "$ARCHIVE_PATH" >/dev/null
-sha256sum "$ARCHIVE_PATH" > "$ARCHIVE_PATH.sha256"
+(cd "$OUTPUT_DIR" && sha256sum "$(basename "$ARCHIVE_PATH")" > "$(basename "$ARCHIVE_PATH").sha256")
 
 echo "Offline package created:"
 echo "  $ARCHIVE_PATH"
