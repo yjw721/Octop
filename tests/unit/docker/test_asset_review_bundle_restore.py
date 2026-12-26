@@ -254,3 +254,7 @@ def test_safety_snapshot_sealing_rejects_non_current_schema(tmp_path: Path) -> N
     assert result.returncode != 0
     assert "non-current database schema" in result.stderr
     assert not (batch / "manifest.json").exists()
+
+
+def test_bundle_restore_helper_compiles_as_python() -> None:
+    compile(HELPER.read_text(encoding="utf-8"), str(HELPER), "exec")
