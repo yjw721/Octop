@@ -48,18 +48,27 @@ class AssetReviewRepo:
                     ts,
                 ),
             )
+            conn.execute(
+                "INSERT INTO asset_review_project_members "
+                "(project_id, user_id, role, added_by, created_at) "
+                "VALUES (?, ?, 'project_owner', ?, ?)",
+                (project_id, owner_user_id, owner_user_id, ts),
+            )
         row = self.get_project(project_id)
         if row is None:
             raise RuntimeError("asset review project insert failed")
         return row
 
     def list_projects(self, *, user_id: int, is_admin: bool = False) -> list[dict[str, Any]]:
-        sql = "SELECT * FROM asset_review_projects"
+        sql = (
+            "SELECT DISTINCT p.* FROM asset_review_projects p "
+            "LEFT JOIN asset_review_project_members m ON m.project_id = p.project_id"
+        )
         params: tuple[Any, ...] = ()
         if not is_admin:
-            sql += " WHERE owner_user_id = ?"
-            params = (user_id,)
-        sql += " ORDER BY updated_at DESC, project_id"
+            sql += " WHERE p.owner_user_id = ? OR m.user_id = ?"
+            params = (user_id, user_id)
+        sql += " ORDER BY p.updated_at DESC, p.project_id"
         with self._db.connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         items = [dict(row) for row in rows]
@@ -132,13 +141,19 @@ class AssetReviewRepo:
                 "(project_id, user_id, role, added_by, created_at) VALUES (?, ?, ?, ?, ?)",
                 (project_id, user_id, role, added_by, ts),
             )
+            conn.execute(
+                "INSERT INTO asset_review_project_member_events "
+                "(event_id, project_id, user_id, action, from_role, to_role, actor_user_id, created_at) "
+                "VALUES (?, ?, ?, 'added', '', ?, ?, ?)",
+                (new_ulid(), project_id, user_id, role, added_by, ts),
+            )
         member = self.get_project_member(project_id, user_id)
         if member is None:
             raise RuntimeError("project member insert failed")
         return member
 
     def update_project_member_role(
-        self, *, project_id: str, user_id: int, role: str
+        self, *, project_id: str, user_id: int, role: str, changed_by: int
     ) -> dict[str, Any] | None:
         if role not in self._PROJECT_MEMBER_ROLES:
             raise ValueError("unsupported project member role")
@@ -151,16 +166,31 @@ class AssetReviewRepo:
                 return None
             if int(project["owner_user_id"]) == user_id:
                 raise ValueError("project owner role cannot be changed")
-            cursor = conn.execute(
-                "UPDATE asset_review_project_members SET role = ? "
+            current = conn.execute(
+                "SELECT role FROM asset_review_project_members "
                 "WHERE project_id = ? AND user_id = ?",
-                (role, project_id, user_id),
-            )
-            if cursor.rowcount == 0:
+                (project_id, user_id),
+            ).fetchone()
+            if current is None:
                 return None
+            previous_role = str(current["role"])
+            if previous_role != role:
+                conn.execute(
+                    "UPDATE asset_review_project_members SET role = ? "
+                    "WHERE project_id = ? AND user_id = ?",
+                    (role, project_id, user_id),
+                )
+                conn.execute(
+                    "INSERT INTO asset_review_project_member_events "
+                    "(event_id, project_id, user_id, action, from_role, to_role, actor_user_id, created_at) "
+                    "VALUES (?, ?, ?, 'role_changed', ?, ?, ?, ?)",
+                    (new_ulid(), project_id, user_id, previous_role, role, changed_by, now_ts()),
+                )
         return self.get_project_member(project_id, user_id)
 
-    def remove_project_member(self, *, project_id: str, user_id: int) -> bool:
+    def remove_project_member(
+        self, *, project_id: str, user_id: int, removed_by: int
+    ) -> bool:
         with self._db.transaction() as conn:
             project_sql = "SELECT owner_user_id FROM asset_review_projects WHERE project_id = ?"
             if self._db.dialect == "postgresql":
@@ -170,11 +200,24 @@ class AssetReviewRepo:
                 return False
             if int(project["owner_user_id"]) == user_id:
                 raise ValueError("project owner cannot be removed from project")
-            cursor = conn.execute(
+            current = conn.execute(
+                "SELECT role FROM asset_review_project_members "
+                "WHERE project_id = ? AND user_id = ?",
+                (project_id, user_id),
+            ).fetchone()
+            if current is None:
+                return False
+            conn.execute(
                 "DELETE FROM asset_review_project_members WHERE project_id = ? AND user_id = ?",
                 (project_id, user_id),
             )
-            return cursor.rowcount > 0
+            conn.execute(
+                "INSERT INTO asset_review_project_member_events "
+                "(event_id, project_id, user_id, action, from_role, to_role, actor_user_id, created_at) "
+                "VALUES (?, ?, ?, 'removed', ?, '', ?, ?)",
+                (new_ulid(), project_id, user_id, str(current["role"]), removed_by, now_ts()),
+            )
+            return True
 
     def get_project_member_role(self, project_id: str, user_id: int) -> str | None:
         if (project := self.get_project(project_id)) is None:
