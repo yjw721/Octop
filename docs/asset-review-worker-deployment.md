@@ -1187,7 +1187,7 @@ PostgreSQL，则使用前述外部数据库部署方式，不启用 offline over
 ## PostgreSQL backup and restore for offline deployments
 
 The offline Compose stack includes a PostgreSQL service named `postgres`.
-The repository provides two operator scripts:
+The offline export script includes both operator scripts in the delivered package under `deploy/docker/`, so recovery tooling is available without the source repository. The repository provides two operator scripts:
 
 - `deploy/docker/backup_asset_review_postgres.sh`: creates a PostgreSQL
   custom-format dump, validates its archive directory listing, and writes a
