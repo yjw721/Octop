@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -347,5 +348,110 @@ async def test_manual_retry_is_authorized_audited_and_limited_to_single_node(
         assert unchanged is not None
         assert unchanged["status"] == "failed"
         assert all(item["status"] == "failed" for item in unchanged["nodes"])
+    finally:
+        pool.close()
+
+
+
+@pytest.mark.asyncio
+async def test_cancelled_chapter_generation_records_ambiguous_provider_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import octop.api.routers.asset_review as api
+
+    pool = SqlitePool(tmp_path / "cancelled-chapter-generation.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(
+        username="cancelled-chapter-owner", password_hash="hash", role="user"
+    )
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Cancelled chapter project",
+        project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    document = repo.create_document(
+        project_id=project_id,
+        filename="cancelled-template.docx",
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        byte_size=100,
+        sha256="d" * 64,
+        storage_key="cancelled/template.docx",
+        created_by=owner_id,
+        document_id="01ARZ3NDEKTSV4RRFFQ69G5FB0",
+    )
+    template = repo.create_report_template(
+        project_id=project_id,
+        source_document_id=document["document_id"],
+        template_code="CANCELLED-CHAPTER",
+        name="Cancelled chapter template",
+        business_type="configurable",
+        report_type="valuation_report",
+        source_sha256=document["sha256"],
+        structure={},
+        variables=[],
+        created_by=owner_id,
+    )
+    report = repo.create_report_draft(
+        report_id="01ARZ3NDEKTSV4RRFFQ69G5FB1",
+        project_id=project_id,
+        template_id=template["template_id"],
+        template_version=template["version"],
+        standard_package_id=None,
+        subject_key=None,
+        period_key=None,
+        file_storage_key="cancelled/report.docx",
+        file_sha256="e" * 64,
+        byte_size=100,
+        facts_snapshot=[],
+        generation_summary={},
+        sections=[
+            {
+                "section_code": "S-CANCEL",
+                "section_name": "取消测试章节",
+                "ordinal": 1,
+                "generation_mode": "ai",
+                "required_field_codes": [],
+                "available_field_codes": [],
+                "missing_field_codes": [],
+                "content": "",
+                "status": "drafted",
+            }
+        ],
+        created_by=owner_id,
+    )
+    entered_provider = asyncio.Event()
+
+    class _BlockingModel:
+        async def ainvoke(self, _messages):
+            entered_provider.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(
+        api, "_choose_chapter_model", lambda *_args: (_BlockingModel(), "local/test")
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    try:
+        task = asyncio.create_task(
+            api.generate_report_section(
+                str(report["report_id"]),
+                "S-CANCEL",
+                api.ChapterGenerate(model_ref="local/test", allow_remote_model=False),
+                server=server,
+                user=_user(owner_id),
+            )
+        )
+        await asyncio.wait_for(entered_provider.wait(), timeout=2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        invocations = repo.list_model_invocations(project_id=project_id)
+        assert len(invocations) == 1
+        assert invocations[0]["status"] == "timed_out"
+        assert invocations[0]["error_category"] == "cancelled_outcome_unknown"
+        assert invocations[0]["workflow_run_id"] is None
+        assert invocations[0]["node_execution_id"] is None
     finally:
         pool.close()
