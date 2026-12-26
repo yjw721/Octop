@@ -45,6 +45,8 @@ class BillingNotificationWorkerService:
             raise ValueError("batch_size must be between 1 and 200")
         if not 0.1 <= float(send_timeout_seconds) <= 3600:
             raise ValueError("send_timeout_seconds must be between 0.1 and 3600")
+        if float(send_timeout_seconds) >= lease_seconds:
+            raise ValueError("send_timeout_seconds must be shorter than lease_seconds")
         if retry_base_seconds < 0 or retry_max_seconds < retry_base_seconds:
             raise ValueError("invalid notification retry backoff")
         if not 1 <= max_attempts <= 100:
