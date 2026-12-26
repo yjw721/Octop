@@ -909,8 +909,8 @@ longer in `dead` state cannot be replayed again.
 Provider adapters may raise `BillingNotificationDeliveryError` with a stable
 category, retryability and optional retry-after delay. The convenience errors
 `BillingNotificationRateLimited` and `BillingNotificationPermanentError` cover
-rate limiting and non-retryable rejections. Rate-limit delays are bounded by
-the configured maximum backoff. Non-retryable failures go directly to the dead
+rate limiting and non-retryable rejections. Exponential backoff is bounded by the configured maximum; an explicit
+provider `Retry-After` value is treated as a minimum and may exceed that cap. Non-retryable failures go directly to the dead
 letter state and require the audited manual replay procedure after remediation.
 Unclassified exceptions remain retryable and use exponential backoff.
 
