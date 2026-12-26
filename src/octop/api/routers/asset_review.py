@@ -29,6 +29,9 @@ from octop.infra.asset_review.workflow_context import workflow_audit_fields
 from octop.infra.asset_review.model_invocation_config import (
     load_model_invocation_settings,
 )
+from octop.infra.asset_review.model_provider_registry import (
+    ModelProviderRegistry,
+)
 from octop.infra.asset_review.workflow_orchestrator import analyze_workflow_recovery
 from octop.infra.asset_review.chapter_writer import (
     build_chapter_prompt,
@@ -1771,7 +1774,17 @@ def _choose_chapter_model(
     ):
         raise HTTPException(status_code=403, detail="user is not allowed to use this model")
     try:
-        model = build_probe_chat_model(chosen_provider, model_id=chosen_model_id)
+        model_registry = ModelProviderRegistry.from_configured_providers(
+            providers,
+            locality_resolver=lambda provider: (
+                "local" if _is_local_model_endpoint(provider) else "remote"
+            ),
+            model_factory=build_probe_chat_model,
+        )
+        registration = model_registry.get(model_ref)
+        if registration is None or not registration.capabilities.chat:
+            raise ValueError("selected chat model is not registered")
+        model = model_registry.build(model_ref)
     except Exception as exc:
         raise HTTPException(
             status_code=503, detail="configured model could not be initialized"
