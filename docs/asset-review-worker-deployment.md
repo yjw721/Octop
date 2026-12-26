@@ -1284,6 +1284,7 @@ from schema mutation:
   as application startup. It verifies that no pending versions remain.
 - Each apply attempt appends `started` and terminal `succeeded` / `failed`
   records to `$OCTOP_HOME/logs/database-migrations.jsonl` (or the default
+The CLI redacts exception messages from terminal output because database-driver errors may embed connection details; it reports only the exception class and directs operators to protected logs and database-server logs.
   Octop home). Records contain versions, dialect, timestamps, duration and
   exception type only; database URLs, credentials and exception messages are
   excluded. On POSIX the log is opened without following symlinks, verified as
