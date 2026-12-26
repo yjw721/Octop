@@ -11,7 +11,7 @@ import pytest
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
 
 
-def test_asset_review_postgres_migrations_033_through_044() -> None:
+def test_asset_review_postgres_migrations_033_through_045() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -27,9 +27,9 @@ def test_asset_review_postgres_migrations_033_through_044() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 44
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 45
             ]
-            assert [version for version, _ in migrations] == list(range(33, 45))
+            assert [version for version, _ in migrations] == list(range(33, 46))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -58,21 +58,21 @@ def test_asset_review_postgres_migrations_033_through_044() -> None:
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 44
+            assert version == 45
 
             # A restored database can have an older watermark than its physical
             # schema; the later Asset Review migrations must be replay-safe.
             replay_migrations = {
                 version_number: path
                 for version_number, path in migrations
-                if version_number in {41, 42, 43, 44}
+                if version_number in {41, 42, 43, 44, 45}
             }
-            for version_number in (41, 42, 43, 44):
+            for version_number in (41, 42, 43, 44, 45):
                 with conn.transaction():
                     _apply_postgresql_migration(
                         conn, replay_migrations[version_number].read_text(encoding="utf-8")
                     )
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 44
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 45
 
             legacy = conn.execute(
                 "SELECT sheet_role, canonical_field_code FROM asset_review_standard_items "
@@ -100,6 +100,20 @@ def test_asset_review_postgres_migrations_033_through_044() -> None:
             assert "asset_review_report_issue_events" in workflow_tables
             assert "asset_review_project_members" in workflow_tables
             assert "asset_review_project_member_events" in workflow_tables
+            assert "asset_review_workflow_runs" in workflow_tables
+            assert "asset_review_workflow_nodes" in workflow_tables
+            assert "asset_review_workflow_events" in workflow_tables
+            workflow_node_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s AND table_name = 'asset_review_workflow_nodes'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {
+                "retry_delay_seconds", "lease_token", "lease_expires_at", "heartbeat_at"
+            }.issubset(workflow_node_columns)
             owner_membership = conn.execute(
                 "SELECT role FROM asset_review_project_members "
                 "WHERE project_id = 'legacy-project' AND user_id = 1"
