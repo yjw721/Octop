@@ -30,12 +30,14 @@ def test_model_cost_summary_attributes_estimates_to_workflow_and_operation(tmp_p
         project_id=project_id,
     )
     workflow_run_id = str(workflow["run_id"])
+    node_execution_id = str(workflow["nodes"][0]["node_execution_id"])
     pricing_snapshot = {"model_ref": "local/model", "pricing_version": "v1"}
 
     repo.record_model_invocation(
         project_id=project_id,
         report_id=None,
         workflow_run_id=workflow_run_id,
+        node_execution_id=node_execution_id,
         actor_user_id=owner_id,
         model_ref="local/model",
         operation="chapter_generation",
@@ -113,6 +115,32 @@ def test_model_cost_summary_attributes_estimates_to_workflow_and_operation(tmp_p
         "invocation_count": 1,
         "total_cost": "0.00010000",
     }]
+    assert summary["estimated_by_agent_node"] == [
+        {
+            "currency": "USD",
+            "workflow_run_id": workflow_run_id,
+            "node_execution_id": node_execution_id,
+            "node_id": "chapter",
+            "agent_type": "test.chapter",
+            "model_ref": "local/model",
+            "pricing_version": "v1",
+            "operation": "chapter_generation",
+            "invocation_count": 1,
+            "total_cost": "0.00030000",
+        },
+        {
+            "currency": "USD",
+            "workflow_run_id": None,
+            "node_execution_id": None,
+            "node_id": None,
+            "agent_type": None,
+            "model_ref": "local/model",
+            "pricing_version": "v1",
+            "operation": "manual_validation",
+            "invocation_count": 1,
+            "total_cost": "0.00010000",
+        },
+    ]
     assert sorted(summary["estimated_by_operation"], key=lambda item: item["operation"]) == [
         {
             "currency": "USD",
