@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from octop.infra.db.migrate import run_migrations
+from octop.infra.db.pool import SqlitePool
+from octop.infra.db.repos.asset_review import AssetReviewRepo
+from octop.infra.db.repos.users import UserRepo
+
+
+def test_model_cost_summary_attributes_estimates_to_workflow_and_operation(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "model-invocation-costs.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="cost-summary-owner", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Cost attribution project",
+        project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    workflow = repo.create_workflow_run(
+        workflow_config={
+            "workflow_id": "cost-attribution-test",
+            "nodes": [{"node_id": "chapter", "agent_type": "test.chapter"}],
+        },
+        input_data={},
+        created_by=owner_id,
+        project_id=project_id,
+    )
+    workflow_run_id = str(workflow["run_id"])
+    pricing_snapshot = {"model_ref": "local/model", "pricing_version": "v1"}
+
+    repo.record_model_invocation(
+        project_id=project_id,
+        report_id=None,
+        workflow_run_id=workflow_run_id,
+        actor_user_id=owner_id,
+        model_ref="local/model",
+        operation="chapter_generation",
+        status="succeeded",
+        latency_ms=100,
+        input_tokens=100,
+        output_tokens=50,
+        total_tokens=150,
+        pricing_version="v1",
+        pricing_currency="USD",
+        pricing_snapshot=pricing_snapshot,
+        input_cost="0.00010000",
+        output_cost="0.00020000",
+        cached_input_cost="0.00000000",
+        total_cost="0.00030000",
+        pricing_status="estimated",
+        created_at=100,
+        finished_at=101,
+    )
+    repo.record_model_invocation(
+        project_id=project_id,
+        report_id=None,
+        actor_user_id=owner_id,
+        model_ref="local/model",
+        operation="manual_validation",
+        status="succeeded",
+        latency_ms=80,
+        input_tokens=20,
+        output_tokens=10,
+        total_tokens=30,
+        pricing_version="v1",
+        pricing_currency="USD",
+        pricing_snapshot=pricing_snapshot,
+        input_cost="0.00005000",
+        output_cost="0.00005000",
+        cached_input_cost="0.00000000",
+        total_cost="0.00010000",
+        pricing_status="estimated",
+        created_at=110,
+        finished_at=111,
+    )
+    repo.record_model_invocation(
+        project_id=project_id,
+        report_id=None,
+        actor_user_id=owner_id,
+        model_ref="unpriced/model",
+        operation="chapter_generation",
+        status="succeeded",
+        latency_ms=50,
+        input_tokens=None,
+        output_tokens=None,
+        pricing_status="usage_incomplete",
+        created_at=120,
+        finished_at=121,
+    )
+
+    summary = repo.summarize_model_invocation_costs(project_id=project_id)
+
+    assert summary["estimated_by_currency"] == [{
+        "currency": "USD",
+        "invocation_count": 2,
+        "total_cost": "0.00040000",
+    }]
+    workflow_groups = summary["estimated_by_workflow_run_and_operation"]
+    assert workflow_groups == [{
+        "currency": "USD",
+        "workflow_run_id": workflow_run_id,
+        "operation": "chapter_generation",
+        "invocation_count": 1,
+        "total_cost": "0.00030000",
+    }, {
+        "currency": "USD",
+        "workflow_run_id": None,
+        "operation": "manual_validation",
+        "invocation_count": 1,
+        "total_cost": "0.00010000",
+    }]
+    assert summary["estimated_by_operation"] == [
+        {
+            "currency": "USD",
+            "operation": "chapter_generation",
+            "invocation_count": 1,
+            "total_cost": "0.00030000",
+        },
+        {
+            "currency": "USD",
+            "operation": "manual_validation",
+            "invocation_count": 1,
+            "total_cost": "0.00010000",
+        },
+    ]
+    assert summary["pricing_status_counts"]["usage_incomplete"] == 1
+    pool.close()
