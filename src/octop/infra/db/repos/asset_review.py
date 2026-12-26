@@ -1160,7 +1160,7 @@ class AssetReviewRepo:
             if str(report_row["workflow_status"]) not in {"drafting", "rectification"}:
                 raise ValueError("chapter drafts cannot change after report submission")
             section_query = (
-                "SELECT section_id FROM asset_review_report_sections "
+                "SELECT section_id, status FROM asset_review_report_sections "
                 "WHERE report_id = ? AND section_code = ?"
             )
             if self._db.dialect == "postgresql":
@@ -1168,6 +1168,8 @@ class AssetReviewRepo:
             section_row = conn.execute(section_query, (report_id, section_code)).fetchone()
             if section_row is None:
                 raise ValueError("report section does not exist")
+            if str(section_row["status"]) == "reviewed":
+                raise ValueError("reviewed report sections cannot be overwritten")
             version_row = conn.execute(
                 "SELECT COALESCE(MAX(version), 0) + 1 AS next_version "
                 "FROM asset_review_chapter_drafts WHERE report_id = ? AND section_code = ?",
