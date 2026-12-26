@@ -1,0 +1,86 @@
+# Asset Review multi-process deployment overlay.
+#
+# Requires an external PostgreSQL database. Do not use SQLite for separate
+# containers: each process has its own filesystem and SQLite is not a shared
+# multi-process service boundary.
+#
+# From repository root:
+#   OCTOP_DATABASE_URL='postgresql://user:password@db-host:5432/octop' \
+#   docker compose -f deploy/docker/docker-compose.yml \
+#     -f deploy/docker/docker-compose.asset-review-workers.yml up -d --build
+#
+# Notification delivery is opt-in because a real Provider adapter must be
+# registered by an installed OCTOP extension before that worker can start:
+#   docker compose -f deploy/docker/docker-compose.yml \
+#     -f deploy/docker/docker-compose.asset-review-workers.yml \
+#     --profile notification-delivery up -d
+
+services:
+  # Keep the web process focused on HTTP requests; workers run independently.
+  octop:
+    environment:
+      OCTOP_DATABASE_DRIVER: postgresql
+      OCTOP_DATABASE_URL: ${OCTOP_DATABASE_URL:?set OCTOP_DATABASE_URL to a shared PostgreSQL DSN}
+      OCTOP_ASSET_REVIEW_WORKER_ENABLED: "0"
+      OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED: "0"
+      OCTOP_ASSET_REVIEW_STORAGE_DIR: /data/asset-review-documents
+    volumes:
+      - asset-review-documents:/data/asset-review-documents
+
+  asset-review-workflow-worker:
+    extends:
+      file: docker-compose.yml
+      service: octop
+    container_name: octop-asset-review-workflow-worker
+    entrypoint: ["octop"]
+    command:
+      - asset-review-workflow-worker
+      - --worker-id
+      - ${OCTOP_ASSET_REVIEW_WORKER_ID:-asset-review-workflow-01}
+    ports: []
+    volumes:
+      - asset-review-workflow-state:/data/.octop
+      - asset-review-documents:/data/asset-review-documents
+    environment:
+      OCTOP_DATABASE_DRIVER: postgresql
+      OCTOP_DATABASE_URL: ${OCTOP_DATABASE_URL:?set OCTOP_DATABASE_URL to a shared PostgreSQL DSN}
+      OCTOP_ASSET_REVIEW_STORAGE_DIR: /data/asset-review-documents
+      OCTOP_ASSET_REVIEW_WORKER_ID: ${OCTOP_ASSET_REVIEW_WORKER_ID:-asset-review-workflow-01}
+      OCTOP_ASSET_REVIEW_WORKER_ENABLED: "1"
+      OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED: "0"
+    depends_on:
+      octop:
+        condition: service_healthy
+    restart: unless-stopped
+
+  asset-review-notification-worker:
+    extends:
+      file: docker-compose.yml
+      service: octop
+    container_name: octop-asset-review-notification-worker
+    profiles: ["notification-delivery"]
+    entrypoint: ["octop"]
+    command:
+      - asset-review-notification-worker
+      - --worker-id
+      - ${OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID:-asset-review-notification-01}
+    ports: []
+    volumes:
+      - asset-review-notification-state:/data/.octop
+      - asset-review-documents:/data/asset-review-documents
+    environment:
+      OCTOP_DATABASE_DRIVER: postgresql
+      OCTOP_DATABASE_URL: ${OCTOP_DATABASE_URL:?set OCTOP_DATABASE_URL to a shared PostgreSQL DSN}
+      OCTOP_ASSET_REVIEW_STORAGE_DIR: /data/asset-review-documents
+      OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID: ${OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ID:-asset-review-notification-01}
+      OCTOP_ASSET_REVIEW_WORKER_ENABLED: "0"
+      OCTOP_ASSET_REVIEW_NOTIFICATION_WORKER_ENABLED: "1"
+    depends_on:
+      octop:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  asset-review-workflow-state:
+  asset-review-notification-state:
+  asset-review-documents:
