@@ -97,7 +97,10 @@ async def test_orchestrator_observes_registry_replacement_after_construction() -
     registry.register(AgentDefinition(agent_type="custom.live", handler=_handler))
     orchestrator = WorkflowOrchestrator(registry)
 
-    async def replacement(_context):
+    seen_context = {}
+
+    async def replacement(context):
+        seen_context.update(context)
         return {"handler_version": "2"}
 
     registry.register(
@@ -137,7 +140,7 @@ async def test_durable_worker_observes_registry_replacement_after_construction()
             }
 
         def get_workflow_run(self, _run_id):
-            return {"workflow_id": "report-writing", "input": {}, "nodes": []}
+            return {"run_id": "run-1", "workflow_id": "report-writing", "input": {}, "nodes": []}
 
         def finish_workflow_node(self, **kwargs):
             self.output = kwargs["output"]
@@ -169,4 +172,6 @@ async def test_durable_worker_observes_registry_replacement_after_construction()
 
     assert result["status"] == "succeeded"
     assert repository.output == {"handler_version": "2"}
+    assert seen_context["workflow_run_id"] == "run-1"
+    assert seen_context["node_execution_id"] == "node-1"
 
