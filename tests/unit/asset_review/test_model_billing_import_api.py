@@ -15,6 +15,8 @@ from octop.api.routers.asset_review import (
     review_project_billing_import_line,
     create_project_billing_import,
     create_project_billing_import_batch,
+    retry_project_billing_import_batch_item,
+    recover_stale_project_billing_import_batch_items,
     create_project_billing_file_import,
     preview_project_billing_file_mapping,
     inspect_project_billing_workbook,
@@ -662,4 +664,14 @@ async def test_billing_import_batch_api_tracks_success_and_file_failure(tmp_path
     assert persisted["items"][0]["import_id"] == good_result["import"]["import_id"]
     assert persisted["items"][1]["status"] == "failed"
     assert persisted["items"][1]["error_message"]
+    retried = await retry_project_billing_import_batch_item(
+        project_id=project_id, batch_id=batch["batch_id"],
+        batch_item_id=bad["batch_item_id"], server=server, user=_user(owner_id),
+    )
+    assert retried["batch"]["items"][1]["status"] == "pending"
+    recovered = await recover_stale_project_billing_import_batch_items(
+        project_id=project_id, stale_after_seconds=60, batch_id=batch["batch_id"],
+        server=server, user=_user(owner_id),
+    )
+    assert recovered["recovered_count"] == 0
     pool.close()
