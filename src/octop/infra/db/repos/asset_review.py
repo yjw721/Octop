@@ -2306,6 +2306,141 @@ class AssetReviewRepo:
             },
         }
 
+    def list_model_budgets(self, *, project_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_model_budgets WHERE project_id = ? "
+                "ORDER BY period_start DESC, currency ASC, created_at DESC",
+                (project_id,),
+            ).fetchall()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["enabled"] = bool(item["enabled"])
+            try:
+                item["alert_thresholds"] = json.loads(item.pop("alert_thresholds_json"))
+            except (TypeError, json.JSONDecodeError):
+                item["alert_thresholds"] = []
+            items.append(item)
+        return items
+
+    def save_model_budget(
+        self, *, project_id: str, actor_user_id: int, currency: str,
+        budget_amount: str, period_start: int, period_end: int,
+        alert_thresholds: list[float], enabled: bool = True,
+        budget_id: str | None = None,
+    ) -> dict[str, Any]:
+        from decimal import Decimal, InvalidOperation
+
+        normalized_currency = currency.strip().upper()
+        if len(normalized_currency) != 3 or not normalized_currency.isalpha():
+            raise ValueError("currency must be a three-letter ISO-style code")
+        try:
+            amount = Decimal(str(budget_amount))
+        except (InvalidOperation, ValueError):
+            raise ValueError("budget_amount must be a finite positive decimal") from None
+        if not amount.is_finite() or amount <= 0:
+            raise ValueError("budget_amount must be a finite positive decimal")
+        if isinstance(period_start, bool) or isinstance(period_end, bool) or period_start < 0 or period_end <= period_start:
+            raise ValueError("budget period must be a valid half-open Unix timestamp range")
+        if not isinstance(alert_thresholds, list) or not alert_thresholds:
+            raise ValueError("at least one alert threshold is required")
+        normalized_thresholds: list[float] = []
+        for threshold in alert_thresholds:
+            if isinstance(threshold, bool):
+                raise ValueError("alert thresholds must be percentages greater than 0 and at most 100")
+            try:
+                value = float(threshold)
+            except (TypeError, ValueError):
+                raise ValueError("alert thresholds must be percentages greater than 0 and at most 100") from None
+            if not 0 < value <= 100:
+                raise ValueError("alert thresholds must be percentages greater than 0 and at most 100")
+            if value not in normalized_thresholds:
+                normalized_thresholds.append(value)
+        normalized_thresholds.sort()
+        now = now_ts()
+        target_id = budget_id or new_ulid()
+        with self._db.transaction() as conn:
+            if budget_id is not None:
+                existing = conn.execute(
+                    "SELECT budget_id FROM asset_review_model_budgets "
+                    "WHERE budget_id = ? AND project_id = ?",
+                    (target_id, project_id),
+                ).fetchone()
+                if existing is None:
+                    raise LookupError("model budget not found")
+            if enabled:
+                overlap = conn.execute(
+                    "SELECT budget_id FROM asset_review_model_budgets "
+                    "WHERE project_id = ? AND currency = ? AND enabled = 1 "
+                    "AND period_start < ? AND period_end > ? AND budget_id <> ? LIMIT 1",
+                    (project_id, normalized_currency, period_end, period_start, target_id),
+                ).fetchone()
+                if overlap is not None:
+                    raise ValueError("enabled budgets for the same project and currency cannot overlap")
+            values = (
+                normalized_currency, format(amount, "f"), int(period_start), int(period_end),
+                json.dumps(normalized_thresholds, separators=(",", ":")), int(bool(enabled)), now,
+            )
+            if budget_id is None:
+                conn.execute(
+                    "INSERT INTO asset_review_model_budgets "
+                    "(budget_id, project_id, currency, budget_amount, period_start, period_end, "
+                    "alert_thresholds_json, enabled, created_by, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (target_id, project_id, *values[:6], actor_user_id, now, now),
+                )
+            else:
+                conn.execute(
+                    "UPDATE asset_review_model_budgets SET currency = ?, budget_amount = ?, "
+                    "period_start = ?, period_end = ?, alert_thresholds_json = ?, enabled = ?, "
+                    "updated_at = ? WHERE budget_id = ? AND project_id = ?",
+                    (*values, target_id, project_id),
+                )
+            row = conn.execute(
+                "SELECT * FROM asset_review_model_budgets WHERE budget_id = ? AND project_id = ?",
+                (target_id, project_id),
+            ).fetchone()
+        item = dict(row)
+        item["enabled"] = bool(item["enabled"])
+        item["alert_thresholds"] = json.loads(item.pop("alert_thresholds_json"))
+        return item
+
+    def summarize_model_budget(self, *, budget: dict[str, Any]) -> dict[str, Any]:
+        from decimal import Decimal
+
+        start = int(budget["period_start"])
+        end = int(budget["period_end"])
+        currency = str(budget["currency"])
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT total_cost FROM asset_review_model_invocations "
+                "WHERE project_id = ? AND pricing_currency = ? AND pricing_status = 'estimated' "
+                "AND total_cost IS NOT NULL AND created_at >= ? AND created_at < ?",
+                (str(budget["project_id"]), currency, start, end),
+            ).fetchall()
+        consumed = sum((Decimal(str(row["total_cost"])) for row in rows), Decimal(0))
+        limit = Decimal(str(budget["budget_amount"]))
+        ratio = (consumed / limit * Decimal(100)) if limit else Decimal(0)
+        thresholds = [float(value) for value in budget.get("alert_thresholds", [])]
+        reached = [value for value in thresholds if ratio >= Decimal(str(value))]
+        return {
+            "budget_id": str(budget["budget_id"]),
+            "project_id": str(budget["project_id"]),
+            "currency": currency,
+            "budget_amount": format(limit, "f"),
+            "consumed_amount": format(consumed.quantize(Decimal("0.00000001")), "f"),
+            "remaining_amount": format((limit - consumed).quantize(Decimal("0.00000001")), "f"),
+            "consumption_percent": float(ratio.quantize(Decimal("0.01"))),
+            "alert_thresholds": thresholds,
+            "reached_thresholds": reached,
+            "estimated_invocation_count": len(rows),
+            "period_start": start,
+            "period_end": end,
+            "enabled": bool(budget["enabled"]),
+            "over_budget": consumed > limit,
+        }
+
     def summarize_model_invocation_costs(
         self, *, project_id: str, report_id: str | None = None,
         created_after: int | None = None, created_before: int | None = None,
