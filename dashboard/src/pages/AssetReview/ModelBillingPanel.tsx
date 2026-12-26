@@ -8,6 +8,7 @@ import type {
   AssetReviewBillingImport,
   AssetReviewBillingImportBatch,
   AssetReviewBillingImportLine,
+  AssetReviewUnbilledInvocation,
   AssetReviewBillingMapping,
   AssetReviewBillingMappingEvent,
   AssetReviewBillingMappingValidation,
@@ -73,6 +74,12 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [analyticsStatus, setAnalyticsStatus] = useState<string>();
   const [analyticsStartDate, setAnalyticsStartDate] = useState("");
   const [analyticsEndDate, setAnalyticsEndDate] = useState("");
+  const [unbilledOpen, setUnbilledOpen] = useState(false);
+  const [unbilledLoading, setUnbilledLoading] = useState(false);
+  const [unbilledItems, setUnbilledItems] = useState<AssetReviewUnbilledInvocation[]>([]);
+  const [unbilledTotal, setUnbilledTotal] = useState(0);
+  const [unbilledPage, setUnbilledPage] = useState(1);
+  const unbilledPageSize = 50;
 
 
 
@@ -115,6 +122,33 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       .finally(() => { if (active) setAnalyticsLoading(false); });
     return () => { active = false; };
   }, [projectId]);
+
+  const loadUnbilledInvocations = async (page = 1) => {
+    setUnbilledLoading(true);
+    try {
+      const createdAfter = analyticsStartDate
+        ? Math.floor(new Date(`${analyticsStartDate}T00:00:00`).getTime() / 1000)
+        : undefined;
+      const createdBefore = analyticsEndDate
+        ? Math.floor((new Date(`${analyticsEndDate}T00:00:00`).getTime() + 86400000) / 1000)
+        : undefined;
+      const result = await assetReviewApi.listUnbilledModelInvocations(projectId, {
+        modelRef: analyticsModel.trim() || undefined,
+        createdAfter,
+        createdBefore,
+        limit: unbilledPageSize,
+        offset: (page - 1) * unbilledPageSize,
+      });
+      setUnbilledItems(result.items);
+      setUnbilledTotal(result.total);
+      setUnbilledPage(page);
+      setUnbilledOpen(true);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "平台侧未关联调用明细加载失败");
+    } finally {
+      setUnbilledLoading(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setMappingLoading(true);
@@ -611,7 +645,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
         <Row gutter={[12, 12]}>
           <Col xs={12} md={6}><Statistic title="账单记录" value={billingAnalytics?.total_lines ?? 0} /></Col>
           <Col xs={12} md={6}><Statistic title="待处理 / 未匹配 / 多候选" value={billingAnalytics?.billing_only_line_count ?? 0} /></Col>
-          <Col xs={12} md={6}><Statistic title="平台侧未关联调用" value={billingAnalytics?.platform_only_invocation_count ?? 0} /></Col>
+          <Col xs={12} md={6}><Card size="small"><Button type="link" style={{ padding: 0 }} onClick={() => void loadUnbilledInvocations(1)}>平台侧未关联调用明细</Button><Statistic value={billingAnalytics?.platform_only_invocation_count ?? 0} /></Card></Col>
           <Col xs={12} md={6}><Statistic title="存在差异" value={billingAnalytics?.match_status_counts.mismatch ?? 0} /></Col>
         </Row>
         <Alert type="info" showIcon style={{ margin: "12px 0" }} message="金额按币种独立统计；仅估算状态有效且币种一致的成本参与比较。缺失成本与缺失 Token 不按零处理。平台侧未关联调用数为项目级指标，不等同于当前供应商账单漏单数。" />
@@ -1008,6 +1042,43 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             ),
           }}
           locale={{ emptyText: <Empty description="当前批次没有账单明细" /> }}
+        />
+      </Modal>
+      <Modal
+        title={`平台侧未关联调用（${unbilledTotal}）`}
+        open={unbilledOpen}
+        onCancel={() => setUnbilledOpen(false)}
+        footer={<Button onClick={() => setUnbilledOpen(false)}>关闭</Button>}
+        width={1100}
+      >
+        <Alert
+          type="info"
+          showIcon
+          message="此列表仅表示当前项目中尚未关联任何账单明细的平台模型调用，不据此断言供应商漏单；需结合账单覆盖范围和导入批次判断。"
+          style={{ marginBottom: 12 }}
+        />
+        <Table
+          rowKey="invocation_id"
+          size="small"
+          loading={unbilledLoading}
+          dataSource={unbilledItems}
+          pagination={{
+            current: unbilledPage, pageSize: unbilledPageSize, total: unbilledTotal,
+            showSizeChanger: false,
+            onChange: (page) => void loadUnbilledInvocations(page),
+          }}
+          scroll={{ x: 1000 }}
+          columns={[
+            { title: "调用 ID", dataIndex: "invocation_id", key: "invocation_id", ellipsis: true },
+            { title: "模型", dataIndex: "model_ref", key: "model_ref", ellipsis: true },
+            { title: "操作", dataIndex: "operation", key: "operation" },
+            { title: "调用时间", dataIndex: "created_at", key: "created_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+            { title: "状态", dataIndex: "status", key: "status" },
+            { title: "Input / Output Token", key: "tokens", render: (_, row) => `${row.input_tokens ?? "—"} / ${row.output_tokens ?? "—"}` },
+            { title: "成本", key: "cost", render: (_, row) => row.pricing_status === "estimated" && row.total_cost != null ? `${row.pricing_currency ?? ""} ${row.total_cost}` : "不可比较" },
+            { title: "请求 ID", dataIndex: "provider_request_id", key: "provider_request_id", ellipsis: true },
+          ]}
+          locale={{ emptyText: <Empty description="没有未关联的平台模型调用" /> }}
         />
       </Modal>
       <Modal
