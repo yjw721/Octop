@@ -1182,7 +1182,7 @@ def test_billing_review_sla_policy_deadline_extension_and_overdue_queue(tmp_path
         requested_due_at=int(task["due_at"]) + 3600, rationale="补充核验所需资料",
     )
     assert extension["status"] == "pending"
-    with pytest.raises(Exception, match="UNIQUE constraint failed"):
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed"):
         repo.create_billing_task_extension_request(
             project_id=project_id, task_id=task["task_id"], requested_by=owner_id,
             requested_due_at=int(task["due_at"]) + 7200, rationale="重复申请",
