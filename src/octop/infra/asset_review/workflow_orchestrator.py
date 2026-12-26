@@ -225,6 +225,7 @@ def analyze_workflow_recovery(workflow_run: JsonMapping) -> dict[str, Any]:
         "blocked_downstream_nodes": blockers,
         "unaffected_node_ids": sorted(configured_ids - affected),
         "requires_operator_review": bool(blockers) or not failed_ids,
+        "requires_operator_approval": True,
         "automatic_replay_permitted": False,
         "automatic_replay_reason": (
             "replay requires an explicit business side-effect policy and "
