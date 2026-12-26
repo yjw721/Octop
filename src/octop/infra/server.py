@@ -463,6 +463,8 @@ class OctopServer:
         retry_base_seconds: int | None = None,
         retry_max_seconds: int | None = None,
         max_attempts: int | None = None,
+        evaluation_interval_seconds: int | None = None,
+        evaluation_batch_size: int | None = None,
     ) -> None:
         """Start the outbox delivery worker only when providers are explicitly registered."""
         if self.services is None:
@@ -512,6 +514,18 @@ class OctopServer:
             ),
             max_attempts=max_attempts if max_attempts is not None else _setting(
                 "OCTOP_ASSET_REVIEW_NOTIFICATION_MAX_ATTEMPTS", 5, int, 1, 100,
+            ),
+            evaluation_interval_seconds=(
+                evaluation_interval_seconds if evaluation_interval_seconds is not None else _setting(
+                    "OCTOP_ASSET_REVIEW_NOTIFICATION_EVALUATION_INTERVAL_SECONDS",
+                    60, int, 5, 86400,
+                )
+            ),
+            evaluation_batch_size=(
+                evaluation_batch_size if evaluation_batch_size is not None else _setting(
+                    "OCTOP_ASSET_REVIEW_NOTIFICATION_EVALUATION_BATCH_SIZE",
+                    500, int, 1, 5000,
+                )
             ),
         )
         await service.start()
