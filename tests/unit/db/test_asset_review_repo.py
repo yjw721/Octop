@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from octop.infra.asset_review.configuration_snapshot import build_configuration_snapshot
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
-from octop.infra.asset_review.configuration_snapshot import build_configuration_snapshot
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.db.repos.users import UserRepo
 
