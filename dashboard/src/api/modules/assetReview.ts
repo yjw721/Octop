@@ -602,6 +602,34 @@ export interface AssetReviewBillingTaskExtensionRequest {
   decided_at?: number | null;
 }
 
+export interface AssetReviewBillingSlaMetrics {
+  total_tasks: number;
+  sla_tasks: number;
+  completed_tasks: number;
+  completed_on_time: number;
+  completed_late: number;
+  active_overdue: number;
+  completion_rate: number | null;
+  on_time_rate: number | null;
+  average_processing_seconds: number | null;
+  average_lateness_seconds: number | null;
+  average_active_overdue_seconds: number | null;
+}
+
+export interface AssetReviewBillingSlaSummary {
+  project_id: string;
+  as_of: number;
+  filters: {
+    assigned_to: number | null;
+    task_type: string | null;
+    created_after: number | null;
+    created_before: number | null;
+  };
+  overall: AssetReviewBillingSlaMetrics;
+  by_task_type: Array<AssetReviewBillingSlaMetrics & { key: string }>;
+  by_assignee: Array<AssetReviewBillingSlaMetrics & { key: string; label: string }>;
+}
+
 export interface AssetReviewBillingOverdueTask extends Pick<
   AssetReviewBillingReviewTask,
   "task_id" | "project_id" | "task_type" | "sla_policy_id" | "due_at" | "status" | "assigned_to" | "created_at" | "updated_at"
@@ -1474,6 +1502,21 @@ export const assetReviewApi = {
     request<{ items: AssetReviewBillingSlaPolicyRevision[]; total: number; limit: number; offset: number }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-sla-policies/${encodeURIComponent(policyId)}/revisions?limit=${limit}&offset=${offset}`,
     ),
+  getBillingReviewSlaSummary: (
+    projectId: string,
+    filters: { assignedTo?: number; taskType?: string; createdAfter?: number; createdBefore?: number; asOf?: number } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (filters.assignedTo !== undefined) params.set("assigned_to", String(filters.assignedTo));
+    if (filters.taskType) params.set("task_type", filters.taskType);
+    if (filters.createdAfter !== undefined) params.set("created_after", String(filters.createdAfter));
+    if (filters.createdBefore !== undefined) params.set("created_before", String(filters.createdBefore));
+    if (filters.asOf !== undefined) params.set("as_of", String(filters.asOf));
+    const query = params.toString();
+    return request<AssetReviewBillingSlaSummary>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/sla-summary${query ? `?${query}` : ""}`,
+    );
+  },
   listOverdueBillingReviewTasks: (
     projectId: string, filters: { assignedTo?: number; asOf?: number; limit?: number; offset?: number } = {},
   ) => {
