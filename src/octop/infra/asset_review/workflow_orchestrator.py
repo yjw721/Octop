@@ -23,6 +23,8 @@ class RetryPolicy:
     @classmethod
     def from_mapping(cls, value: JsonMapping | None) -> "RetryPolicy":
         raw = value or {}
+        if not isinstance(raw, Mapping):
+            raise ValueError("retry policy must be an object")
         attempts = int(raw.get("max_attempts", 1))
         delay = float(raw.get("delay_seconds", 0.0))
         if attempts < 1 or attempts > 20:
@@ -50,8 +52,11 @@ class WorkflowNode:
         timeout = float(value.get("timeout_seconds", 300.0))
         if timeout <= 0 or timeout > 86400:
             raise ValueError("node timeout_seconds must be between 0 and 86400")
+        raw_dependencies = value.get("depends_on") or []
+        if not isinstance(raw_dependencies, Sequence) or isinstance(raw_dependencies, (str, bytes)):
+            raise ValueError(f"node {node_id!r} depends_on must be an array")
         dependencies = tuple(
-            str(item).strip() for item in (value.get("depends_on") or []) if str(item).strip()
+            str(item).strip() for item in raw_dependencies if str(item).strip()
         )
         if node_id in dependencies:
             raise ValueError(f"node {node_id!r} cannot depend on itself")
@@ -85,6 +90,8 @@ class WorkflowSpec:
         raw_nodes = value.get("nodes")
         if not isinstance(raw_nodes, Sequence) or isinstance(raw_nodes, (str, bytes)) or not raw_nodes:
             raise ValueError("workflow nodes must be a non-empty array")
+        if any(not isinstance(item, Mapping) for item in raw_nodes):
+            raise ValueError("each workflow node must be an object")
         nodes = tuple(WorkflowNode.from_mapping(item) for item in raw_nodes)
         node_ids = [node.node_id for node in nodes]
         if len(node_ids) != len(set(node_ids)):
