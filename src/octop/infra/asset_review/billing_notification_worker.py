@@ -75,16 +75,28 @@ class BillingNotificationWorkerService:
         configured_policies = dict(channel_policies or {})
         unknown_channels = set(configured_policies) - set(providers.channel_keys)
         if unknown_channels:
-            raise ValueError(f"channel policies reference unregistered channels: {sorted(unknown_channels)}")
+            raise ValueError(
+                f"channel policies reference unregistered channels: {sorted(unknown_channels)}"
+            )
         self._channel_policies: dict[str, dict[str, float | int]] = {}
         for channel_key in providers.channel_keys:
             policy = dict(configured_policies.get(channel_key, {}))
-            max_concurrency = int(policy.get("max_concurrency", 1))
-            min_interval_seconds = float(policy.get("min_interval_seconds", 0.0))
+            raw_concurrency = policy.get("max_concurrency", 1)
+            raw_interval = policy.get("min_interval_seconds", 0.0)
+            if isinstance(raw_concurrency, bool) or not isinstance(raw_concurrency, int):
+                raise ValueError(f"channel {channel_key} max_concurrency must be an integer")
+            if isinstance(raw_interval, bool) or not isinstance(raw_interval, (int, float)):
+                raise ValueError(f"channel {channel_key} min_interval_seconds must be numeric")
+            max_concurrency = raw_concurrency
+            min_interval_seconds = float(raw_interval)
             if not 1 <= max_concurrency <= batch_size:
-                raise ValueError(f"channel {channel_key} max_concurrency must be between 1 and batch_size")
+                raise ValueError(
+                    f"channel {channel_key} max_concurrency must be between 1 and batch_size"
+                )
             if not 0.0 <= min_interval_seconds <= 3600.0:
-                raise ValueError(f"channel {channel_key} min_interval_seconds must be between 0 and 3600")
+                raise ValueError(
+                    f"channel {channel_key} min_interval_seconds must be between 0 and 3600"
+                )
             self._channel_policies[channel_key] = {
                 "max_concurrency": max_concurrency,
                 "min_interval_seconds": min_interval_seconds,
@@ -94,7 +106,13 @@ class BillingNotificationWorkerService:
         self._last_evaluation_monotonic: float | None = None
         self._stop_event: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
-        self._metrics: dict[str, Any] = {"iterations": 0, "claimed": 0, "sent": 0, "failed": 0, "dead_lettered": 0, "cancelled_before_send": 0, "provider_errors_by_category": {}, "last_iteration_at": None, "last_success_at": None, "last_error_at": None, "last_error_category": None}
+        self._metrics: dict[str, Any] = {
+            "iterations": 0, "claimed": 0, "sent": 0, "failed": 0,
+            "dead_lettered": 0, "cancelled_before_send": 0,
+            "provider_errors_by_category": {}, "last_iteration_at": None,
+            "last_success_at": None, "last_error_at": None,
+            "last_error_category": None,
+        }
 
     @property
     def running(self) -> bool:
@@ -132,7 +150,10 @@ class BillingNotificationWorkerService:
             max_claims = min(self._batch_size, int(policy["max_concurrency"]))
             interval = float(policy["min_interval_seconds"])
             if interval > 0:
-                lease_safe_slots = max(1, int((self._lease_seconds - self._send_timeout_seconds) // interval) + 1)
+                lease_safe_slots = max(
+                    1,
+                    int((self._lease_seconds - self._send_timeout_seconds) // interval) + 1,
+                )
                 max_claims = min(max_claims, lease_safe_slots)
             claimed = self._repository.claim_billing_notifications(
                 worker_id=self._worker_id,
