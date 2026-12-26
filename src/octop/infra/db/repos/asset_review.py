@@ -6846,14 +6846,35 @@ class AssetReviewRepo:
             row = conn.execute(query, (notification_id,)).fetchone()
             if row is None:
                 raise LookupError("billing notification not found")
-            if (
-                row["status"] != "processing"
-                or row["lease_owner"] != worker_id
-                or int(row["lease_expires_at"] or 0) <= renewed_at
-                or row["task_status"] not in {"open", "assigned", "in_progress"}
-                or row["current_due_at"] is None
-                or int(row["current_due_at"]) != int(row["task_due_at"])
-            ):
+            lease_is_owned = (
+                row["status"] == "processing"
+                and row["lease_owner"] == worker_id
+                and int(row["lease_expires_at"] or 0) > renewed_at
+            )
+            if not lease_is_owned:
+                return False
+            task_is_active = row["task_status"] in {"open", "assigned", "in_progress"}
+            deadline_is_current = (
+                row["current_due_at"] is not None
+                and int(row["current_due_at"]) == int(row["task_due_at"])
+            )
+            if not task_is_active or not deadline_is_current:
+                reason = "task_state_or_deadline_changed_during_delivery"
+                conn.execute(
+                    "UPDATE asset_review_billing_notification_outbox "
+                    "SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL, "
+                    "updated_at = ?, last_error = 'task state or deadline changed during delivery' "
+                    "WHERE notification_id = ? AND status = 'processing' AND lease_owner = ?",
+                    (renewed_at, notification_id, worker_id),
+                )
+                conn.execute(
+                    "INSERT INTO asset_review_billing_notification_events "
+                    "(event_id, project_id, notification_id, event_type, attempt_number, "
+                    "worker_id, detail_json, created_at) VALUES (?, ?, ?, 'cancelled', ?, ?, ?, ?)",
+                    (new_ulid(), row["project_id"], notification_id,
+                     int(row["attempt_count"]), worker_id,
+                     json.dumps({"reason": reason}, sort_keys=True), renewed_at),
+                )
                 return False
             updated = conn.execute(
                 "UPDATE asset_review_billing_notification_outbox "
