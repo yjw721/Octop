@@ -1496,6 +1496,10 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
             "WHERE project_id = ? AND task_id = ?",
             (project_id, task["task_id"]),
         )
+    assert repo.renew_billing_notification_lease(
+        notification_id=processing_id, worker_id="notification-worker-c",
+        lease_seconds=30, now=10882,
+    ) is False
     assert repo.validate_billing_notification_before_delivery(
         notification_id=processing_id, worker_id="notification-worker-c", now=10882,
     ) is False
