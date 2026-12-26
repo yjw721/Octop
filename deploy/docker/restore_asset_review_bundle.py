@@ -122,7 +122,10 @@ def _extract_documents(archive_path: Path, destination: Path) -> dict[str, int]:
                 source = archive.extractfile(member)
                 if source is None:
                     raise ValueError("document archive regular file has no data stream")
-                nofollow = getattr(os, "O_NOFOLLOW", None)\n                if nofollow is None:\n                    raise ValueError("safe document extraction requires O_NOFOLLOW support")\n                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow
+                nofollow = getattr(os, "O_NOFOLLOW", None)
+                if nofollow is None:
+                    raise ValueError("safe document extraction requires O_NOFOLLOW support")
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow
                 descriptor = os.open(target, flags, 0o600)
                 try:
                     with os.fdopen(descriptor, "wb", closefd=True) as output:
@@ -175,8 +178,14 @@ def verify(args: argparse.Namespace) -> int:
     if manifest_digest != match.group(1):
         raise ValueError("manifest SHA-256 verification failed")
 
-    manifest = json.loads(\n        manifest_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object\n    )
-    if (\n        not isinstance(manifest, dict)\n        or isinstance(manifest.get("manifest_version"), bool)\n        or manifest.get("manifest_version") != 1\n    ):
+    manifest = json.loads(
+        manifest_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object
+    )
+    if (
+        not isinstance(manifest, dict)
+        or isinstance(manifest.get("manifest_version"), bool)
+        or manifest.get("manifest_version") != 1
+    ):
         raise ValueError("unsupported backup manifest version")
     if manifest.get("batch_id") != batch_id:
         raise ValueError("manifest batch ID does not match its directory")
