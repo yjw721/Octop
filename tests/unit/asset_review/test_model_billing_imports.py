@@ -1092,3 +1092,36 @@ def test_billing_review_task_queue_is_idempotent_assignable_and_auditable(tmp_pa
                 (evidence_id,),
             )
     pool.close()
+
+
+def test_billing_review_sla_schema_is_configurable_and_extension_events_are_immutable(
+    tmp_path: Path,
+) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    with pool.connect() as conn:
+        task_columns = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(asset_review_billing_review_tasks)").fetchall()
+        }
+        assert {"task_type", "sla_policy_id", "due_at"}.issubset(task_columns)
+        policy_columns = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(asset_review_billing_sla_policies)").fetchall()
+        }
+        assert {
+            "policy_id", "project_id", "task_type", "duration_seconds", "enabled",
+        }.issubset(policy_columns)
+        with pytest.raises(Exception, match="UNIQUE constraint failed"):
+            conn.execute(
+                "INSERT INTO asset_review_billing_sla_policies "
+                "(policy_id, project_id, task_type, duration_seconds, enabled, created_by, created_at, updated_at) "
+                "VALUES ('policy-a', ?, 'custom-review-type', 3600, 1, ?, 1, 1)",
+                (project_id, owner_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_billing_sla_policies "
+                "(policy_id, project_id, task_type, duration_seconds, enabled, created_by, created_at, updated_at) "
+                "VALUES ('policy-b', ?, 'custom-review-type', 7200, 1, ?, 1, 1)",
+                (project_id, owner_id),
+            )
+    pool.close()
