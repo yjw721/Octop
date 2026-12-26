@@ -106,7 +106,15 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     }
   }, [analyticsCurrency, analyticsEndDate, analyticsModel, analyticsProvider, analyticsStartDate, analyticsStatus, projectId]);
 
-  useEffect(() => { void loadBillingAnalytics(); }, [loadBillingAnalytics]);
+  useEffect(() => {
+    let active = true;
+    setAnalyticsLoading(true);
+    assetReviewApi.getBillingAnalytics(projectId)
+      .then((result) => { if (active) setBillingAnalytics(result); })
+      .catch((error) => { if (active) message.error(error instanceof Error ? error.message : "账单统计与差异分析加载失败"); })
+      .finally(() => { if (active) setAnalyticsLoading(false); });
+    return () => { active = false; };
+  }, [projectId]);
 
   const load = useCallback(async () => {
     setMappingLoading(true);
