@@ -101,3 +101,40 @@ def test_pricing_registry_requires_an_effective_version() -> None:
         registry.resolve("unknown/model", at=150)
     with pytest.raises(LookupError, match="no unique effective"):
         registry.resolve("configured-provider/configured-model", at=99)
+
+
+def test_deployment_pricing_loader_reads_configured_file(tmp_path) -> None:
+    import json
+
+    from octop.infra.asset_review.model_pricing_config import (
+        MODEL_PRICING_FILE_ENV,
+        load_model_pricing_registry,
+    )
+
+    path = tmp_path / "model-pricing.json"
+    path.write_text(json.dumps({"entries": [{
+        "model_ref": "provider/model", "pricing_version": "v1",
+        "currency": "USD", "input_per_million": "1",
+        "output_per_million": "2", "effective_from": 100,
+    }]}), encoding="utf-8")
+    registry = load_model_pricing_registry({MODEL_PRICING_FILE_ENV: str(path)})
+    assert registry is not None
+    assert registry.resolve("provider/model", at=100).pricing_version == "v1"
+
+
+def test_deployment_pricing_loader_returns_none_when_not_configured() -> None:
+    from octop.infra.asset_review.model_pricing_config import load_model_pricing_registry
+
+    assert load_model_pricing_registry({}) is None
+
+
+def test_deployment_pricing_loader_rejects_invalid_config(tmp_path) -> None:
+    from octop.infra.asset_review.model_pricing_config import (
+        MODEL_PRICING_FILE_ENV,
+        load_model_pricing_registry,
+    )
+
+    path = tmp_path / "invalid-pricing.json"
+    path.write_text('{"entries": "not-an-array"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="entries array"):
+        load_model_pricing_registry({MODEL_PRICING_FILE_ENV: str(path)})
