@@ -600,7 +600,10 @@ export default function AssetReviewPage() {
       <StandardPackagesPanel />
       {selected ? (
         <>
-          <ProjectMembersPanel projectId={selected.project_id} />
+          <ProjectMembersPanel
+            projectId={selected.project_id}
+            canManage={selected.member_role === "project_owner" || selected.member_role === "admin"}
+          />
           <ReportTemplatesPanel
             projectId={selected.project_id}
             businessType={selected.project_type}
@@ -645,7 +648,7 @@ export default function AssetReviewPage() {
           title={selected ? selected.name : "项目工作区"}
           style={{ minWidth: 0 }}
           extra={
-            selected ? (
+            selected && ["project_owner", "preparer", "admin"].includes(selected.member_role ?? "") ? (
               <Button icon={<Plus size={14} />} onClick={() => setFactModalOpen(true)}>
                 新增事实
               </Button>
@@ -682,22 +685,24 @@ export default function AssetReviewPage() {
                 <Typography.Title level={5} style={{ margin: 0 }}>
                   项目资料
                 </Typography.Title>
-                <Space>
-                  <input
-                    ref={uploadInput}
-                    type="file"
-                    accept=".pdf,.docx,.xlsx,.xlsm,.csv,.txt,.md"
-                    style={{ display: "none" }}
-                    onChange={(event) => void uploadDocument(event.target.files?.[0])}
-                  />
-                  <Button
-                    icon={<FileUp size={14} />}
-                    loading={uploading}
-                    onClick={() => uploadInput.current?.click()}
-                  >
-                    上传资料
-                  </Button>
-                </Space>
+                {["project_owner", "preparer", "admin"].includes(selected.member_role ?? "") ? (
+                  <Space>
+                    <input
+                      ref={uploadInput}
+                      type="file"
+                      accept=".pdf,.docx,.xlsx,.xlsm,.csv,.txt,.md"
+                      style={{ display: "none" }}
+                      onChange={(event) => void uploadDocument(event.target.files?.[0])}
+                    />
+                    <Button
+                      icon={<FileUp size={14} />}
+                      loading={uploading}
+                      onClick={() => uploadInput.current?.click()}
+                    >
+                      上传资料
+                    </Button>
+                  </Space>
+                ) : null}
               </div>
               <Table
                 rowKey="document_id"
