@@ -1293,3 +1293,16 @@ This is an operator entry point, not a release-acceptance substitute. The
 migration lock coordinates cooperating OCTOP processes, not manual DDL or
 external migration tools that do not acquire the same advisory lock.
 SQLite continues to use its existing migration path.
+
+
+### Application/database schema compatibility check
+
+The migration status command also compares the installed schema watermark with
+the newest migration bundled in the running application. If the database
+watermark is ahead of the application migration set, status reports
+`code_behind_database=true` and `up_to_date=false`. The operator CLI refuses
+to apply migrations in this state. This prevents an older offline package from
+silently treating a newer database as current; deploy the matching or newer
+application release instead. A database watermark that cannot be read because
+of a real SQL/connection error is surfaced as an error rather than being
+silently interpreted as version zero.
