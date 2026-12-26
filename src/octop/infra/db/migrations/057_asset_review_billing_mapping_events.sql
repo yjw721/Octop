@@ -19,3 +19,14 @@ FROM asset_review_billing_mapping_profiles;
 CREATE INDEX idx_asset_review_billing_mapping_events_profile
   ON asset_review_billing_mapping_events(project_id, mapping_id, created_at DESC);
 UPDATE _schema_version SET version = 57;
+
+CREATE TRIGGER trg_asset_review_billing_mapping_events_no_update
+BEFORE UPDATE ON asset_review_billing_mapping_events
+BEGIN
+  SELECT RAISE(ABORT, 'billing mapping audit events are immutable');
+END;
+CREATE TRIGGER trg_asset_review_billing_mapping_events_no_delete
+BEFORE DELETE ON asset_review_billing_mapping_events
+BEGIN
+  SELECT RAISE(ABORT, 'billing mapping audit events are immutable');
+END;
