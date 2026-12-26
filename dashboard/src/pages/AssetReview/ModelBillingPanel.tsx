@@ -379,10 +379,13 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             placeholder="选择字段映射版本"
             style={{ minWidth: 280 }}
             value={selectedMapping}
-            onChange={setSelectedMapping}
+            onChange={(value) => {
+              setSelectedMapping(value);
+              void loadMappingValidations(value);
+            }}
             options={mappings.map((item) => ({
               value: item.mapping_id,
-              label: `${item.provider_key} · ${item.mapping_version}`,
+              label: `${item.provider_key} · ${item.mapping_version} · ${item.enabled ? "已发布" : "待验证/已停用"}`,
             }))}
           />
           <Input placeholder="来源文件名" value={sourceFilename} onChange={(event) => setSourceFilename(event.target.value)} style={{ width: 240 }} />
@@ -401,6 +404,14 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             style={{ width: 260 }}
           />
           <Button onClick={() => void previewFileMapping()} loading={previewLoading} disabled={!selectedMapping || !billingFile}>预览字段映射</Button>
+          <Button onClick={() => void validateMappingFile()} loading={mappingValidationLoading} disabled={!selectedMapping || !billingFile}>全文件验证版本</Button>
+          <Button
+            type="primary"
+            onClick={() => void publishMapping()}
+            loading={mappingPublishLoading}
+            disabled={!selectedMapping || mappings.find((item) => item.mapping_id === selectedMapping)?.enabled
+              || !mappingValidations.length || mappingValidations[0].validation_status !== "passed"}
+          >验证通过后发布</Button>
           <Button
             onClick={() => void stageFileImport()}
             loading={importLoading}
@@ -409,6 +420,28 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             上传 CSV/XLSX 并暂存
           </Button>
         </Space>
+        {selectedMapping && mappingValidations.length > 0 && (
+          <Card size="small" title="映射版本验证记录" style={{ marginBottom: 12 }}>
+            <Table
+              rowKey="validation_id"
+              size="small"
+              dataSource={mappingValidations}
+              loading={mappingValidationLoading}
+              pagination={{ pageSize: 5 }}
+              columns={[
+                { title: "验证文件", dataIndex: "source_filename", key: "source_filename" },
+                { title: "状态", dataIndex: "validation_status", key: "validation_status", render: (value: string) => <Tag color={value === "passed" ? "success" : "error"}>{value === "passed" ? "通过" : "未通过"}</Tag> },
+                { title: "记录数", dataIndex: "record_count", key: "record_count" },
+                { title: "有效 / 无效", key: "counts", render: (_, row) => row.valid_count + " / " + row.invalid_count },
+                { title: "验证时间", dataIndex: "created_at", key: "created_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+                { title: "问题", key: "issues", render: (_, row) => row.result.issues.length ? <Typography.Text type="danger">{row.result.issues.length}{row.result.issues_truncated ? "+" : ""} 条问题</Typography.Text> : <Tag color="success">无错误</Tag> },
+              ]}
+            />
+            {mappingValidations[0].validation_status === "failed" && (
+              <Alert type="warning" showIcon message="最新一次全文件验证未通过，必须修正映射或账单数据并重新验证后才能发布。" />
+            )}
+          </Card>
+        )}
         {mappingPreview && (
           <Card size="small" title={`映射预览：${mappingPreview.provider_key} · ${mappingPreview.mapping_version}`} style={{ marginBottom: 12 }}>
             <Space wrap>
