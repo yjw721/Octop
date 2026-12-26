@@ -70,3 +70,28 @@ def test_current_version_rejects_negative_schema_watermark() -> None:
 
     with pytest.raises(RuntimeError, match="negative database schema version"):
         _current_version(_NegativeDatabase())  # type: ignore[arg-type]
+
+
+def test_run_migrations_refuses_database_newer_than_application(
+    monkeypatch: Any,
+) -> None:
+    from octop.infra.db import migrate
+
+    monkeypatch.setattr(migrate, "migration_status", lambda _db: {
+        "dialect": "sqlite",
+        "current_version": 12,
+        "latest_version": 10,
+        "pending_versions": [],
+        "pending_count": 0,
+        "code_behind_database": True,
+        "up_to_date": False,
+    })
+    called: list[object] = []
+    monkeypatch.setattr(migrate, "_run_migrations_unlocked", lambda db: called.append(db))
+
+    class _Database:
+        dialect = "sqlite"
+
+    with pytest.raises(RuntimeError, match="newer than this OCTOP build"):
+        migrate.run_migrations(_Database())  # type: ignore[arg-type]
+    assert called == []
