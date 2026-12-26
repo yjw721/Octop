@@ -114,3 +114,59 @@ async def test_orchestrator_observes_registry_replacement_after_construction() -
 
     assert result.status == "succeeded"
     assert result.nodes["dynamic"].output == {"handler_version": "2"}
+
+@pytest.mark.asyncio
+async def test_durable_worker_observes_registry_replacement_after_construction() -> None:
+    from octop.infra.asset_review.workflow_orchestrator import WorkflowWorker
+
+    registry = AgentRegistry()
+    registry.register(AgentDefinition(agent_type="custom.live", handler=_handler))
+
+    class RepositoryStub:
+        def claim_workflow_node(self, **_kwargs):
+            return {
+                "node_execution_id": "node-1",
+                "lease_token": "lease-1",
+                "run_id": "run-1",
+                "agent_type": "custom.live",
+                "node_id": "section",
+                "depends_on": [],
+                "input_mapping": {},
+                "timeout_seconds": 5,
+                "retry_delay_seconds": 0,
+            }
+
+        def get_workflow_run(self, _run_id):
+            return {"workflow_id": "report-writing", "input": {}, "nodes": []}
+
+        def finish_workflow_node(self, **kwargs):
+            self.output = kwargs["output"]
+            return {"status": "succeeded"}
+
+        def heartbeat_workflow_node(self, **_kwargs):
+            return True
+
+        def fail_workflow_node(self, **kwargs):
+            raise AssertionError(f"unexpected worker failure: {kwargs}")
+
+    repository = RepositoryStub()
+    worker = WorkflowWorker(
+        repository=repository,
+        handlers=registry,
+        worker_id="registry-worker",
+        lease_seconds=9,
+    )
+
+    async def replacement(_context):
+        return {"handler_version": "2"}
+
+    registry.register(
+        AgentDefinition(agent_type="custom.live", handler=replacement, version="2"),
+        replace=True,
+    )
+
+    result = await worker.run_once()
+
+    assert result["status"] == "succeeded"
+    assert repository.output == {"handler_version": "2"}
+
