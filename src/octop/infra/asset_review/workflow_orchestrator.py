@@ -10,6 +10,8 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Mapping, Sequence
 
+from octop.infra.asset_review.agent_registry import AgentRegistry
+
 
 JsonMapping = Mapping[str, Any]
 NodeHandler = Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
@@ -177,7 +179,7 @@ class WorkflowExecution:
 class WorkflowOrchestrator:
     """Execute a validated, configuration-defined DAG using registered handlers."""
 
-    def __init__(self, handlers: Mapping[str, NodeHandler]) -> None:
+    def __init__(self, handlers: Mapping[str, NodeHandler] | AgentRegistry) -> None:
         self._handlers = dict(handlers)
 
     async def execute(
@@ -268,7 +270,7 @@ class WorkflowWorker:
         self,
         *,
         repository: Any,
-        handlers: Mapping[str, NodeHandler],
+        handlers: Mapping[str, NodeHandler] | AgentRegistry,
         worker_id: str,
         lease_seconds: int = 60,
     ) -> None:
