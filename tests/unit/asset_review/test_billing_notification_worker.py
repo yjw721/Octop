@@ -5,6 +5,9 @@ from typing import Any
 
 import pytest
 
+from octop.infra.asset_review.billing_notification_errors import (
+    BillingNotificationWorkerIdentityConflict,
+)
 from octop.infra.asset_review.billing_notification_providers import (
     BillingNotificationDeliveryError,
     BillingNotificationPermanentError,
@@ -472,3 +475,22 @@ async def test_worker_persists_running_heartbeats_and_graceful_stop() -> None:
     assert repository.worker_states[-1]["status"] == "stopped"
     assert repository.worker_states[-1]["instance_token"] == repository.worker_states[0]["instance_token"]
     assert repository.worker_states[-1]["metrics"]["running"] is False
+
+
+@pytest.mark.asyncio
+async def test_worker_refuses_start_when_another_active_instance_owns_worker_id() -> None:
+    class ConflictingRepository(FakeRepository):
+        def record_billing_notification_worker_state(self, **kwargs):
+            raise BillingNotificationWorkerIdentityConflict(
+                "notification worker_id is owned by another active instance"
+            )
+
+    worker = BillingNotificationWorkerService(
+        repository=ConflictingRepository([]), providers=_registry(FakeProvider()),
+        worker_id="shared-worker-id",
+    )
+
+    with pytest.raises(BillingNotificationWorkerIdentityConflict):
+        await worker.start()
+
+    assert worker.running is False
