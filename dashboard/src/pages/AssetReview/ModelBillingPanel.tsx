@@ -453,7 +453,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           loading={mappingHistoryLoading}
           pagination={{ pageSize: 10 }}
           columns={[
-            { title: "事件", dataIndex: "event_type", key: "event_type", render: (value: string) => ({ created: "创建", enabled: "启用", disabled: "停用" }[value] ?? value) },
+            { title: "事件", dataIndex: "event_type", key: "event_type", render: (value: string) => (({ created: "创建", enabled: "启用", disabled: "停用" } as Record<string, string>)[value] ?? value) },
             { title: "原状态", dataIndex: "from_enabled", key: "from_enabled", render: (value?: boolean | null) => value == null ? "—" : value ? "启用" : "停用" },
             { title: "新状态", dataIndex: "to_enabled", key: "to_enabled", render: (value: boolean) => value ? "启用" : "停用" },
             { title: "操作人", dataIndex: "actor_user_id", key: "actor_user_id" },
