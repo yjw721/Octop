@@ -2501,7 +2501,7 @@ class AssetReviewRepo:
         self, *, project_id: str, report_id: str | None = None,
         created_after: int | None = None, created_before: int | None = None,
     ) -> dict[str, Any]:
-        """Aggregate estimates by currency, model version, workflow run and operation."""
+        """Aggregate estimates by currency, workflow, Agent node, model and operation."""
         if not project_id.strip():
             raise ValueError("project_id is required")
         if created_after is not None and created_after < 0:
@@ -2538,9 +2538,17 @@ class AssetReviewRepo:
         currencies: dict[str, dict[str, Any]] = {}
         model_groups: dict[tuple[str, str, str], dict[str, Any]] = {}
         workflow_groups: dict[tuple[str, str | None, str], dict[str, Any]] = {}
-        agent_node_groups: dict[tuple[str, str | None, str | None, str | None, str | None, str, str, str], dict[str, Any]] = {}
+        agent_node_groups: dict[
+            tuple[str, str | None, str | None, str | None, str | None, str, str, str],
+            dict[str, Any],
+        ] = {}
         operation_groups: dict[tuple[str, str], dict[str, Any]] = {}
-        statuses = {"estimated": 0, "usage_incomplete": 0, "pricing_unavailable": 0, "not_estimated": 0}
+        statuses = {
+            "estimated": 0,
+            "usage_incomplete": 0,
+            "pricing_unavailable": 0,
+            "not_estimated": 0,
+        }
         for row in rows:
             item = dict(row)
             status = str(item["pricing_status"])
@@ -2549,33 +2557,53 @@ class AssetReviewRepo:
                 continue
             currency = str(item["pricing_currency"])
             amount = Decimal(str(item["total_cost"]))
-            currencies.setdefault(currency, {"currency": currency, "invocation_count": 0, "total_cost": Decimal(0)})
+            currencies.setdefault(
+                currency,
+                {"currency": currency, "invocation_count": 0, "total_cost": Decimal(0)},
+            )
             currencies[currency]["invocation_count"] += 1
             currencies[currency]["total_cost"] += amount
 
             model_key = (currency, str(item["model_ref"]), str(item["pricing_version"]))
-            model_group = model_groups.setdefault(model_key, {
-                "currency": currency, "model_ref": model_key[1], "pricing_version": model_key[2],
-                "invocation_count": 0, "total_cost": Decimal(0),
-            })
+            model_group = model_groups.setdefault(
+                model_key,
+                {
+                    "currency": currency,
+                    "model_ref": model_key[1],
+                    "pricing_version": model_key[2],
+                    "invocation_count": 0,
+                    "total_cost": Decimal(0),
+                },
+            )
             model_group["invocation_count"] += 1
             model_group["total_cost"] += amount
 
             workflow_run_id = str(item["workflow_run_id"]) if item["workflow_run_id"] else None
             operation = str(item["operation"])
             workflow_key = (currency, workflow_run_id, operation)
-            workflow_group = workflow_groups.setdefault(workflow_key, {
-                "currency": currency, "workflow_run_id": workflow_run_id, "operation": operation,
-                "invocation_count": 0, "total_cost": Decimal(0),
-            })
+            workflow_group = workflow_groups.setdefault(
+                workflow_key,
+                {
+                    "currency": currency,
+                    "workflow_run_id": workflow_run_id,
+                    "operation": operation,
+                    "invocation_count": 0,
+                    "total_cost": Decimal(0),
+                },
+            )
             workflow_group["invocation_count"] += 1
             workflow_group["total_cost"] += amount
 
             operation_key = (currency, operation)
-            operation_group = operation_groups.setdefault(operation_key, {
-                "currency": currency, "operation": operation,
-                "invocation_count": 0, "total_cost": Decimal(0),
-            })
+            operation_group = operation_groups.setdefault(
+                operation_key,
+                {
+                    "currency": currency,
+                    "operation": operation,
+                    "invocation_count": 0,
+                    "total_cost": Decimal(0),
+                },
+            )
             operation_group["invocation_count"] += 1
             operation_group["total_cost"] += amount
 
@@ -2585,27 +2613,41 @@ class AssetReviewRepo:
             node_id = str(item["node_id"]) if item["node_id"] else None
             agent_type = str(item["agent_type"]) if item["agent_type"] else None
             agent_node_key = (
-                currency, workflow_run_id, node_execution_id, node_id, agent_type,
-                str(item["model_ref"]), str(item["pricing_version"]), operation,
+                currency,
+                workflow_run_id,
+                node_execution_id,
+                node_id,
+                agent_type,
+                str(item["model_ref"]),
+                str(item["pricing_version"]),
+                operation,
             )
-            agent_node_group = agent_node_groups.setdefault(agent_node_key, {
-                "currency": currency,
-                "workflow_run_id": workflow_run_id,
-                "node_execution_id": node_execution_id,
-                "node_id": node_id,
-                "agent_type": agent_type,
-                "model_ref": str(item["model_ref"]),
-                "pricing_version": str(item["pricing_version"]),
-                "operation": operation,
-                "invocation_count": 0,
-                "total_cost": Decimal(0),
-            })
+            agent_node_group = agent_node_groups.setdefault(
+                agent_node_key,
+                {
+                    "currency": currency,
+                    "workflow_run_id": workflow_run_id,
+                    "node_execution_id": node_execution_id,
+                    "node_id": node_id,
+                    "agent_type": agent_type,
+                    "model_ref": str(item["model_ref"]),
+                    "pricing_version": str(item["pricing_version"]),
+                    "operation": operation,
+                    "invocation_count": 0,
+                    "total_cost": Decimal(0),
+                },
+            )
             agent_node_group["invocation_count"] += 1
             agent_node_group["total_cost"] += amount
 
         def serialize(items: dict[Any, dict[str, Any]]) -> list[dict[str, Any]]:
             return [
-                {**item, "total_cost": format(item["total_cost"].quantize(Decimal("0.00000001")), "f")}
+                {
+                    **item,
+                    "total_cost": format(
+                        item["total_cost"].quantize(Decimal("0.00000001")), "f"
+                    ),
+                }
                 for item in items.values()
             ]
 
@@ -2616,7 +2658,11 @@ class AssetReviewRepo:
             "estimated_by_agent_node": serialize(agent_node_groups),
             "estimated_by_operation": serialize(operation_groups),
             "pricing_status_counts": statuses,
-            "filters": {"report_id": report_id, "created_after": created_after, "created_before": created_before},
+            "filters": {
+                "report_id": report_id,
+                "created_after": created_after,
+                "created_before": created_before,
+            },
             "billing_notice": "Application estimates only; not provider invoices or settled charges.",
         }
 
