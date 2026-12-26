@@ -606,6 +606,7 @@ export interface AssetReviewBillingSlaMetrics {
   total_tasks: number;
   sla_tasks: number;
   completed_tasks: number;
+  cancelled_tasks: number;
   completed_on_time: number;
   completed_late: number;
   active_overdue: number;
