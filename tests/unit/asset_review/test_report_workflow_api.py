@@ -139,6 +139,19 @@ async def test_report_workflow_api_enforces_reviewer_and_owner_boundaries(
             user=_user(owner_id),
         )
         assert submitted["report"]["workflow_status"] == "submitted"
+        with pytest.raises(ValueError, match="active report assignments"):
+            repo.remove_project_member(
+                project_id=str(report["project_id"]),
+                user_id=reviewer_id,
+                removed_by=owner_id,
+            )
+        with pytest.raises(ValueError, match="active report assignments"):
+            repo.update_project_member_role(
+                project_id=str(report["project_id"]),
+                user_id=reviewer_id,
+                role="viewer",
+                changed_by=owner_id,
+            )
         replacement_reviewer_id = UserRepo(pool).create(
             username="report-workflow-replacement-reviewer",
             password_hash="hash",
@@ -189,6 +202,14 @@ async def test_report_workflow_api_enforces_reviewer_and_owner_boundaries(
             server=server, user=_user(replacement_reviewer_id)
         )
         assert [item["report_id"] for item in inbox["items"]] == [report_id]
+        with pytest.raises(HTTPException) as former_reviewer_error:
+            await review_report_submission(
+                report_id,
+                ReportReview(decision="approve"),
+                server=server,
+                user=_user(reviewer_id),
+            )
+        assert former_reviewer_error.value.status_code == 409
 
         reviewer_view = await get_project_report(
             report_id,
