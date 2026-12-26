@@ -5,6 +5,7 @@ import { RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
 import type {
   AssetReviewBillingImport,
+  AssetReviewBillingImportBatch,
   AssetReviewBillingImportLine,
   AssetReviewBillingMapping,
   AssetReviewBillingMappingEvent,
@@ -23,6 +24,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [mappingHistoryOpen, setMappingHistoryOpen] = useState(false);
   const [mappingHistoryLoading, setMappingHistoryLoading] = useState(false);
   const [imports, setImports] = useState<AssetReviewBillingImport[]>([]);
+  const [billingBatches, setBillingBatches] = useState<AssetReviewBillingImportBatch[]>([]);
   const [mappingLoading, setMappingLoading] = useState(false);
   const [importLoading, setImportLoading] = useState(false);
   const [providerKey, setProviderKey] = useState("");
@@ -67,14 +69,16 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const load = useCallback(async () => {
     setMappingLoading(true);
     try {
-      const [mappingResult, importResult] = await Promise.all([
+      const [mappingResult, importResult, batchResult] = await Promise.all([
         assetReviewApi.listBillingMappingProfiles(projectId, true).catch(() =>
           assetReviewApi.listBillingMappingProfiles(projectId),
         ),
         assetReviewApi.listBillingImports(projectId, 50, 0),
+        assetReviewApi.listBillingImportBatches(projectId, 20, 0),
       ]);
       setMappings(mappingResult.items);
       setImports(importResult.items);
+      setBillingBatches(batchResult.items);
       const nextMappingId = mappingResult.items.some((item) => item.mapping_id === selectedMapping)
         ? selectedMapping
         : mappingResult.items[0]?.mapping_id;
@@ -242,6 +246,17 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       message.warning("请选择字段映射版本和至少一个 CSV/XLSX 文件");
       return;
     }
+    const selectedSheets = files.map((file) => {
+      const key = fileSelectionKey(file);
+      return worksheetSelections[key] || (files.length === 1 ? sheetName.trim() : "");
+    });
+    if (files.some((file, index) => {
+      const options = worksheetOptions[fileSelectionKey(file)] ?? [];
+      return options.length > 1 && !selectedSheets[index];
+    })) {
+      message.warning("请为每个多工作表工作簿选择工作表");
+      return;
+    }
     setImportLoading(true);
     const outcomes: Array<{
       filename: string;
@@ -251,17 +266,25 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       error?: string;
     }> = [];
     let latestImportId: string | undefined;
+    let batchId: string | undefined;
     try {
-      for (const file of files) {
+      const created = await assetReviewApi.createBillingImportBatch(
+        projectId,
+        selectedMapping,
+        files.map((file, index) => ({
+          source_filename: file.name,
+          source_sheet_name: selectedSheets[index],
+        })),
+      );
+      batchId = created.batch.batch_id;
+      setBillingBatches((current) => [created.batch, ...current.filter((item) => item.batch_id !== batchId)]);
+      for (let index = 0; index < files.length; index += 1) {
+        const file = files[index];
+        const batchItem = created.batch.items[index];
         try {
-          const selectedSheet = worksheetSelections[fileSelectionKey(file)]
-            || (files.length === 1 ? sheetName.trim() : "");
-          const availableSheets = worksheetOptions[fileSelectionKey(file)] ?? [];
-          if (availableSheets.length > 1 && !selectedSheet) {
-            throw new Error("该工作簿包含多个非空工作表，请先选择要导入的工作表");
-          }
           const result = await assetReviewApi.createBillingFileImport(
-            projectId, selectedMapping, file, selectedSheet || undefined,
+            projectId, selectedMapping, file, selectedSheets[index] || undefined,
+            batchId, batchItem.batch_item_id,
           );
           latestImportId = result.import.import_id;
           outcomes.push({
@@ -278,6 +301,11 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           });
         }
         setFileBatchResults([...outcomes]);
+        const refreshed = await assetReviewApi.getBillingImportBatch(projectId, batchId);
+        setBillingBatches((current) => [
+          refreshed.batch,
+          ...current.filter((item) => item.batch_id !== batchId),
+        ]);
       }
       const succeeded = outcomes.filter((item) => item.status === "succeeded");
       const failed = outcomes.length - succeeded.length;
@@ -292,9 +320,12 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
         if (latestImportId) await loadLines(latestImportId, 1);
       } else {
         message.error(`所有 ${failed} 个文件均未导入成功，请查看逐文件错误信息`);
+        await load();
       }
       setBillingFile(undefined);
       setBillingFiles([]);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "创建批量导入任务失败");
     } finally {
       setImportLoading(false);
     }
@@ -658,6 +689,41 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             pagination={false}
             scroll={{ x: 850 }}
             locale={{ emptyText: <Empty description="暂无账单导入批次" /> }}
+          />
+        </Card>
+        <Card size="small" title="批量导入任务历史" style={{ marginTop: 12 }}>
+          <Table
+            rowKey="batch_id"
+            size="small"
+            dataSource={billingBatches}
+            loading={mappingLoading}
+            pagination={{ pageSize: 5 }}
+            expandable={{
+              expandedRowRender: (batch) => (
+                <Table
+                  rowKey="batch_item_id"
+                  size="small"
+                  pagination={false}
+                  dataSource={batch.items}
+                  columns={[
+                    { title: "文件", dataIndex: "source_filename", key: "source_filename" },
+                    { title: "工作表", dataIndex: "source_sheet_name", key: "source_sheet_name", render: (value: string) => value || "—" },
+                    { title: "状态", dataIndex: "status", key: "status", render: (value: string) => <Tag color={value === "succeeded" ? "success" : value === "failed" ? "error" : "processing"}>{value}</Tag> },
+                    { title: "记录数", dataIndex: "parsed_record_count", key: "parsed_record_count", render: (value?: number | null) => value ?? "—" },
+                    { title: "尝试次数", dataIndex: "attempt_count", key: "attempt_count" },
+                    { title: "错误", dataIndex: "error_message", key: "error_message", render: (value: string) => value || "—" },
+                    { title: "导入批次 ID", dataIndex: "import_id", key: "import_id", render: (value?: string | null) => value || "—" },
+                  ]}
+                />
+              ),
+            }}
+            columns={[
+              { title: "批次 ID", dataIndex: "batch_id", key: "batch_id" },
+              { title: "文件数", key: "files", render: (_, row) => `${row.succeeded_files} / ${row.total_files} 成功，${row.failed_files} 失败` },
+              { title: "状态", dataIndex: "status", key: "status", render: (value: string) => <Tag color={value === "completed" ? "success" : value === "partial" || value === "failed" ? "warning" : "processing"}>{value}</Tag> },
+              { title: "创建时间", dataIndex: "created_at", key: "created_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+            ]}
+            locale={{ emptyText: <Empty description="暂无批量导入任务" /> }}
           />
         </Card>
       </Card>
