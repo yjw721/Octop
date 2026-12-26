@@ -61,3 +61,34 @@ describe("assetReviewApi.retryWorkflowRun", () => {
     );
   });
 });
+
+
+describe("assetReviewApi.analyzeWorkflowRunRecovery", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("requests the read-only recovery analysis endpoint for an encoded run id", async () => {
+    vi.mocked(request).mockResolvedValue({
+      analysis: {
+        run_id: "run/one",
+        run_status: "failed",
+        failed_node_ids: ["writer"],
+        affected_node_ids: ["writer", "assemble"],
+        candidate_pending_node_ids: ["assemble"],
+        blocked_downstream_nodes: [],
+        unaffected_node_ids: ["source"],
+        requires_operator_review: false,
+        requires_operator_approval: true,
+        automatic_replay_permitted: false,
+        automatic_replay_reason: "operator approval required",
+      },
+    });
+
+    await assetReviewApi.analyzeWorkflowRunRecovery("run/one");
+
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/workflow-runs/run%2Fone/recovery-analysis",
+    );
+  });
+});
