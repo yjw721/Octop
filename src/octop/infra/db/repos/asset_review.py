@@ -2436,10 +2436,14 @@ class AssetReviewRepo:
             ).fetchone()
             if project is None:
                 raise LookupError("project not found")
-            existing = conn.execute(
+            existing_sql = (
                 "SELECT mapping_id, enabled FROM asset_review_billing_mapping_profiles "
-                "WHERE project_id = ? AND provider_key = ? AND mapping_version = ?",
-                (project_id, provider, version),
+                "WHERE project_id = ? AND provider_key = ? AND mapping_version = ?"
+            )
+            if self._db.dialect == "postgresql":
+                existing_sql += " FOR UPDATE"
+            existing = conn.execute(
+                existing_sql, (project_id, provider, version)
             ).fetchone()
             if existing is not None:
                 target_id = str(existing["mapping_id"])
