@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 from octop.infra.asset_review.billing_notification_providers import (
+    BillingNotificationDeliveryError,
     BillingNotificationProviderRegistry,
 )
 
@@ -72,6 +73,7 @@ class BillingNotificationWorkerService:
         self._last_evaluation_monotonic: float | None = None
         self._stop_event: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
+        self._metrics: dict[str, Any] = {"iterations": 0, "claimed": 0, "sent": 0, "failed": 0, "dead_lettered": 0, "cancelled_before_send": 0, "provider_errors_by_category": {}, "last_iteration_at": None, "last_success_at": None, "last_error_at": None, "last_error_category": None}
 
     @property
     def running(self) -> bool:
@@ -81,7 +83,17 @@ class BillingNotificationWorkerService:
     def worker_id(self) -> str:
         return self._worker_id
 
+    @property
+    def metrics(self) -> dict[str, Any]:
+        snapshot = dict(self._metrics)
+        snapshot["provider_errors_by_category"] = dict(self._metrics["provider_errors_by_category"])
+        snapshot["running"] = self.running
+        snapshot["worker_id"] = self._worker_id
+        return snapshot
+
     async def run_once(self) -> int:
+        self._metrics["iterations"] += 1
+        self._metrics["last_iteration_at"] = int(time.time())
         """Evaluate due rules on schedule, then deliver one bounded outbox batch."""
         monotonic_now = time.monotonic()
         if (
@@ -98,6 +110,7 @@ class BillingNotificationWorkerService:
             limit=self._batch_size,
             channel_keys=self._providers.channel_keys,
         )
+        self._metrics["claimed"] += len(items)
         for item in items:
             provider = self._providers.get(str(item.get("channel_key") or ""))
             if provider is None:
@@ -116,6 +129,7 @@ class BillingNotificationWorkerService:
                 notification_id=str(item["notification_id"]),
                 worker_id=self._worker_id,
             ):
+                self._metrics["cancelled_before_send"] += 1
                 continue
             try:
                 await asyncio.wait_for(
@@ -125,27 +139,35 @@ class BillingNotificationWorkerService:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                structured = exc if isinstance(exc, BillingNotificationDeliveryError) else None
+                category = structured.category if structured is not None else ("timeout" if isinstance(exc, TimeoutError) else "provider_error")
+                retryable = structured.retryable if structured is not None else True
+                retry_after = structured.retry_after_seconds if structured is not None else None
+                retry_delay = self._retry_delay(int(item["attempt_count"]))
+                if retry_after is not None:
+                    retry_delay = min(max(retry_after, 0), self._retry_max_seconds)
                 error = f"{type(exc).__name__}: {exc}"
-                self._repository.finish_billing_notification(
-                    notification_id=item["notification_id"],
-                    worker_id=self._worker_id,
-                    succeeded=False,
-                    error=error,
-                    retry_after_seconds=self._retry_delay(int(item["attempt_count"])),
+                result = self._repository.finish_billing_notification(
+                    notification_id=item["notification_id"], worker_id=self._worker_id,
+                    succeeded=False, error=error, error_category=category,
+                    retryable=retryable, retry_after_seconds=retry_delay,
                     max_attempts=self._max_attempts,
                 )
-                logger.warning(
-                    "Billing notification delivery failed (notification_id=%s, channel=%s)",
-                    item.get("notification_id"),
-                    item.get("channel_key"),
-                )
+                counts = self._metrics["provider_errors_by_category"]
+                counts[category] = counts.get(category, 0) + 1
+                self._metrics["failed"] += 1
+                if result.get("status") == "dead":
+                    self._metrics["dead_lettered"] += 1
+                self._metrics["last_error_at"] = int(time.time())
+                self._metrics["last_error_category"] = category
+                logger.warning("Billing notification delivery failed (notification_id=%s, channel=%s, category=%s)", item.get("notification_id"), item.get("channel_key"), category)
             else:
                 self._repository.finish_billing_notification(
-                    notification_id=item["notification_id"],
-                    worker_id=self._worker_id,
-                    succeeded=True,
-                    max_attempts=self._max_attempts,
+                    notification_id=item["notification_id"], worker_id=self._worker_id,
+                    succeeded=True, max_attempts=self._max_attempts,
                 )
+                self._metrics["sent"] += 1
+                self._metrics["last_success_at"] = int(time.time())
         return len(items)
 
     def _retry_delay(self, attempt: int) -> int:
