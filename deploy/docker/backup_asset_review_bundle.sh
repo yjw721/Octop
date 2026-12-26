@@ -7,11 +7,11 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="${OCTOP_COMPOSE_ENV_FILE:-$REPO_ROOT/.env}"
 OUTPUT_DIR="${OCTOP_BACKUP_DIR:-$REPO_ROOT/dist/backups}"
 PROJECT_NAME="${OCTOP_COMPOSE_PROJECT:-asset-review}"
-PG_USER="${OCTOP_PG_USER:-octop}"
-PG_DB="${OCTOP_PG_DB:-octop}"
-DOCUMENTS_SERVICE="${OCTOP_DOCUMENTS_SERVICE:-octop}"
-DOCUMENTS_TARGET="${OCTOP_DOCUMENTS_MOUNT_TARGET:-/data/asset-review-documents}"
-WRITER_SERVICES_CONFIG="${OCTOP_BACKUP_WRITER_SERVICES:-octop asset-review-workflow-worker asset-review-notification-worker}"
+PG_USER="${OCTOP_PG_USER:-}"
+PG_DB="${OCTOP_PG_DB:-}"
+DOCUMENTS_SERVICE="${OCTOP_DOCUMENTS_SERVICE:-}"
+DOCUMENTS_TARGET="${OCTOP_DOCUMENTS_MOUNT_TARGET:-}"
+WRITER_SERVICES_CONFIG="${OCTOP_BACKUP_WRITER_SERVICES:-}"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BATCH_ID="${OCTOP_BACKUP_BATCH_ID:-asset-review-$TIMESTAMP-$(python3 -c 'import secrets; print(secrets.token_hex(6))')}"
 
@@ -22,6 +22,43 @@ for command_name in docker sha256sum python3 tar; do
     }
 done
 [ -f "$ENV_FILE" ] || { echo "Compose env file not found: $ENV_FILE" >&2; exit 1; }
+
+# Read only the operator-owned, non-secret backup settings from the Compose
+# env file. Never source the file as shell code.
+read_env_setting() {
+    python3 - "$ENV_FILE" "$1" <<'PY'
+import sys
+
+path, wanted = sys.argv[1:]
+with open(path, encoding="utf-8") as stream:
+    for raw_line in stream:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        key, separator, value = line.partition("=")
+        if not separator or key.strip() != wanted:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].rstrip()
+        print(value)
+        break
+PY
+}
+PG_USER="${PG_USER:-$(read_env_setting OCTOP_PG_USER)}"
+PG_DB="${PG_DB:-$(read_env_setting OCTOP_PG_DB)}"
+DOCUMENTS_SERVICE="${DOCUMENTS_SERVICE:-$(read_env_setting OCTOP_DOCUMENTS_SERVICE)}"
+DOCUMENTS_TARGET="${DOCUMENTS_TARGET:-$(read_env_setting OCTOP_DOCUMENTS_MOUNT_TARGET)}"
+WRITER_SERVICES_CONFIG="${WRITER_SERVICES_CONFIG:-$(read_env_setting OCTOP_BACKUP_WRITER_SERVICES)}"
+PG_USER="${PG_USER:-octop}"
+PG_DB="${PG_DB:-octop}"
+DOCUMENTS_SERVICE="${DOCUMENTS_SERVICE:-octop}"
+DOCUMENTS_TARGET="${DOCUMENTS_TARGET:-/data/asset-review-documents}"
+WRITER_SERVICES_CONFIG="${WRITER_SERVICES_CONFIG:-octop asset-review-workflow-worker asset-review-notification-worker}"
 case "$BATCH_ID" in
     ""|.*|*[!A-Za-z0-9._-]*) echo "Invalid backup batch ID." >&2; exit 2 ;;
 esac
