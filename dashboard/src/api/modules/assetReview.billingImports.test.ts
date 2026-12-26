@@ -701,3 +701,34 @@ describe("assetReviewApi billing SLA contracts", () => {
   });
 
 });
+
+
+  it("requeues a dead-letter notification with an explicit audit rationale", async () => {
+    vi.mocked(request).mockResolvedValueOnce({
+      notification_id: "notification-one",
+      project_id: "project-one",
+      task_id: "task-one",
+      rule_id: "rule-one",
+      channel_key: "internal.inbox",
+      dedupe_key: "dedupe-one",
+      payload: {},
+      status: "pending",
+      attempt_count: 0,
+      available_at: 200,
+      created_at: 100,
+      updated_at: 200,
+    });
+
+    const result = await assetReviewApi.replayDeadBillingNotification(
+      "project-one", "notification-one", "provider credentials repaired",
+    );
+
+    expect(result.status).toBe("pending");
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/billing-notifications/notification-one/replay",
+      {
+        method: "POST",
+        body: JSON.stringify({ rationale: "provider credentials repaired" }),
+      },
+    );
+  });
