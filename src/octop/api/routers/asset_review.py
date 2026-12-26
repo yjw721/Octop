@@ -24,6 +24,7 @@ from octop.infra.agents.providers.model_flags import is_chat_eligible_model
 from octop.infra.agents.providers.probe import build_probe_chat_model
 from octop.infra.asset_review.chapter_writer import (
     build_chapter_prompt,
+    build_citation_trace,
     build_evidence_manifest,
     parse_chapter_response,
     resolve_prompt_profile,
@@ -1683,6 +1684,24 @@ async def list_chapter_draft_events(
         raise HTTPException(status_code=404, detail="report not found")
     _report_or_404(repo, str(report["report_id"]), user)
     return {"items": repo.list_chapter_draft_events(draft_id)}
+
+
+@router.get("/chapter-drafts/{draft_id}/provenance")
+async def get_chapter_draft_provenance(
+    draft_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Return value-bearing source evidence and prompt hashes for an auditable chapter draft."""
+    repo = _repo(server)
+    draft = repo.get_chapter_draft(draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="chapter draft not found")
+    report = repo.get_report(str(draft["report_id"]))
+    if report is None:
+        raise HTTPException(status_code=404, detail="report not found")
+    _report_or_404(repo, str(report["report_id"]), user)
+    return {"provenance": build_citation_trace(draft)}
 
 
 @router.get("/review-inbox")
