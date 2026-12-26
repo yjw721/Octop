@@ -1,0 +1,177 @@
+"""Lifecycle-managed worker for the project-scoped billing notification outbox.
+
+Delivery is at-least-once: providers must deduplicate using notification_id or
+dedupe_key because a process may stop after remote acceptance but before the
+database records success.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Mapping
+from typing import Any
+
+from octop.infra.asset_review.billing_notification_providers import (
+    BillingNotificationProviderRegistry,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class BillingNotificationWorkerService:
+    def __init__(
+        self,
+        *,
+        repository: Any,
+        providers: BillingNotificationProviderRegistry,
+        worker_id: str,
+        lease_seconds: int = 60,
+        idle_poll_seconds: float = 2.0,
+        batch_size: int = 20,
+        send_timeout_seconds: float = 30.0,
+        retry_base_seconds: int = 60,
+        retry_max_seconds: int = 3600,
+        max_attempts: int = 5,
+    ) -> None:
+        if not worker_id.strip():
+            raise ValueError("worker_id is required")
+        if not providers:
+            raise ValueError("notification worker requires at least one registered provider")
+        if lease_seconds < 5 or lease_seconds > 3600:
+            raise ValueError("lease_seconds must be between 5 and 3600")
+        if not 0.05 <= float(idle_poll_seconds) <= 60:
+            raise ValueError("idle_poll_seconds must be between 0.05 and 60")
+        if not 1 <= batch_size <= 200:
+            raise ValueError("batch_size must be between 1 and 200")
+        if not 0.1 <= float(send_timeout_seconds) <= 3600:
+            raise ValueError("send_timeout_seconds must be between 0.1 and 3600")
+        if retry_base_seconds < 0 or retry_max_seconds < retry_base_seconds:
+            raise ValueError("invalid notification retry backoff")
+        if not 1 <= max_attempts <= 100:
+            raise ValueError("max_attempts must be between 1 and 100")
+        self._repository = repository
+        self._providers = providers
+        self._worker_id = worker_id
+        self._lease_seconds = lease_seconds
+        self._idle_poll_seconds = float(idle_poll_seconds)
+        self._batch_size = batch_size
+        self._send_timeout_seconds = float(send_timeout_seconds)
+        self._retry_base_seconds = retry_base_seconds
+        self._retry_max_seconds = retry_max_seconds
+        self._max_attempts = max_attempts
+        self._stop_event: asyncio.Event | None = None
+        self._task: asyncio.Task[None] | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    @property
+    def worker_id(self) -> str:
+        return self._worker_id
+
+    async def run_once(self) -> int:
+        """Claim only configured channels and process one bounded batch."""
+        items = self._repository.claim_billing_notifications(
+            worker_id=self._worker_id,
+            lease_seconds=self._lease_seconds,
+            limit=self._batch_size,
+            channel_keys=self._providers.channel_keys,
+        )
+        for item in items:
+            provider = self._providers.get(str(item.get("channel_key") or ""))
+            if provider is None:
+                # This should only occur if a provider registry is mutated while
+                # running. Fail safely; never dispatch through an unknown channel.
+                self._repository.finish_billing_notification(
+                    notification_id=item["notification_id"],
+                    worker_id=self._worker_id,
+                    succeeded=False,
+                    error="notification provider is no longer registered",
+                    retry_after_seconds=self._retry_delay(int(item["attempt_count"])),
+                    max_attempts=self._max_attempts,
+                )
+                continue
+            try:
+                await asyncio.wait_for(
+                    provider.send(item),
+                    timeout=self._send_timeout_seconds,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"
+                self._repository.finish_billing_notification(
+                    notification_id=item["notification_id"],
+                    worker_id=self._worker_id,
+                    succeeded=False,
+                    error=error,
+                    retry_after_seconds=self._retry_delay(int(item["attempt_count"])),
+                    max_attempts=self._max_attempts,
+                )
+                logger.warning(
+                    "Billing notification delivery failed (notification_id=%s, channel=%s)",
+                    item.get("notification_id"),
+                    item.get("channel_key"),
+                )
+            else:
+                self._repository.finish_billing_notification(
+                    notification_id=item["notification_id"],
+                    worker_id=self._worker_id,
+                    succeeded=True,
+                    max_attempts=self._max_attempts,
+                )
+        return len(items)
+
+    def _retry_delay(self, attempt: int) -> int:
+        exponent = max(0, min(attempt - 1, 30))
+        delay = self._retry_base_seconds * (2**exponent)
+        return min(delay, self._retry_max_seconds)
+
+    async def start(self) -> None:
+        if self.running:
+            return
+        if self._task is not None and not self._task.done():
+            return
+        self._stop_event = asyncio.Event()
+        self._task = asyncio.create_task(
+            self._run_forever(self._stop_event),
+            name=f"asset-review-billing-notification-worker:{self._worker_id}",
+        )
+
+    async def _run_forever(self, stop_event: asyncio.Event) -> None:
+        while not stop_event.is_set():
+            try:
+                processed = await self.run_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Billing notification worker iteration failed")
+                processed = 0
+            if processed == 0 and not stop_event.is_set():
+                try:
+                    await asyncio.wait_for(
+                        stop_event.wait(), timeout=self._idle_poll_seconds,
+                    )
+                except TimeoutError:
+                    pass
+
+    async def stop(self) -> None:
+        task = self._task
+        stop_event = self._stop_event
+        if task is None:
+            return
+        if stop_event is not None:
+            stop_event.set()
+        try:
+            await task
+        finally:
+            self._task = None
+            self._stop_event = None
+
+    async def __aenter__(self) -> BillingNotificationWorkerService:
+        await self.start()
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
+        await self.stop()
