@@ -40,6 +40,7 @@ def _append_migration_log(log_dir: Path, record: dict[str, Any]) -> None:
             )
         flags |= nofollow_flag
     flags |= getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
     descriptor = os.open(path, flags, 0o600)
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
