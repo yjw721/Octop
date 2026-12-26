@@ -1889,6 +1889,7 @@ async def validate_project_billing_mapping_profile(
     try:
         records = parse_billing_file(
             content, filename=filename, sheet_name=sheet_name, max_rows=10000,
+            max_file_bytes=payload_limit,
         )
         return {"validation": repo.validate_billing_mapping_profile(
             project_id=project_id, mapping_id=mapping_id, actor_user_id=user.id,
@@ -2147,7 +2148,7 @@ async def inspect_project_billing_workbook(
     if len(content) > payload_limit:
         raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
     try:
-        return inspect_billing_workbook(content)
+        return inspect_billing_workbook(content, max_file_bytes=payload_limit)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -2209,6 +2210,7 @@ async def create_project_billing_file_import(
             raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
         records = parse_billing_file(
             content, filename=filename, sheet_name=sheet_name, max_rows=10000,
+            max_file_bytes=payload_limit,
         )
         imported = repo.create_billing_import(
             project_id=project_id,
@@ -2287,6 +2289,7 @@ async def preview_project_billing_file_mapping(
     try:
         records = parse_billing_file(
             content, filename=filename, sheet_name=sheet_name, max_rows=10000,
+            max_file_bytes=payload_limit,
         )
         field_map = profile.get("mapping", {}).get("field_map", {})
         required_fields = {
