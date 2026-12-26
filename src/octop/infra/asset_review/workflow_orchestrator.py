@@ -277,7 +277,9 @@ class WorkflowWorker:
         if not worker_id.strip():
             raise ValueError("worker_id is required")
         self._repository = repository
-        self._handlers = dict(handlers)
+        # Keep the registry live so explicitly approved replacements are visible
+        # to subsequently claimed nodes. Plain mappings remain isolated snapshots.
+        self._handlers = handlers if isinstance(handlers, AgentRegistry) else dict(handlers)
         self._worker_id = worker_id
         self._lease_seconds = max(5, min(int(lease_seconds), 3600))
 
