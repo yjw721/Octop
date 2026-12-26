@@ -87,6 +87,8 @@ cp deploy/docker/docker-compose.yml "$PACKAGE_DIR/deploy/docker/docker-compose.y
 cp deploy/docker/docker-compose.asset-review-workers.yml "$PACKAGE_DIR/deploy/docker/docker-compose.asset-review-workers.yml"
 cp deploy/docker/docker-compose.asset-review-offline.yml "$PACKAGE_DIR/deploy/docker/docker-compose.asset-review-offline.yml"
 cp deploy/docker/postgres/init-vector.sql "$PACKAGE_DIR/deploy/docker/postgres/init-vector.sql"
+cp deploy/docker/backup_asset_review_postgres.sh "$PACKAGE_DIR/deploy/docker/backup_asset_review_postgres.sh"
+cp deploy/docker/restore_asset_review_postgres.sh "$PACKAGE_DIR/deploy/docker/restore_asset_review_postgres.sh"
 cp docs/asset-review-worker-deployment.md "$PACKAGE_DIR/docs/asset-review-worker-deployment.md"
 cp deploy/docker/asset-review-offline.env.example "$PACKAGE_DIR/.env.example"
 
