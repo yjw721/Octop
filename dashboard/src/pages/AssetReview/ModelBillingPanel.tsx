@@ -255,6 +255,8 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             expandedRowRender: (row) => (
               <Space direction="vertical" style={{ width: "100%" }}>
                 {row.validation_errors.map((error) => <Typography.Text type="danger" key={error}>{error}</Typography.Text>)}
+                <Typography.Text type="secondary">对账差异与匹配依据</Typography.Text>
+                <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(row.discrepancy, null, 2)}</pre>
                 <Typography.Text type="secondary">原始记录</Typography.Text>
                 <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(row.raw_record, null, 2)}</pre>
               </Space>
