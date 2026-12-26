@@ -151,6 +151,10 @@ def test_postgres_restore_requires_explicit_confirmation_and_checks_archive_firs
     assert 'ACTUAL_DIGEST="$(sha256sum "$BACKUP_PATH")"' in script
     assert 'LOCK_DIR="$LOCK_ROOT/octop-restore-${LOCK_KEY}.lock"' in script
     assert 'mkdir "$LOCK_DIR"' in script
+    assert 'OCTOP_RESTORE_WRITER_SERVICES:-octop asset-review-workflow-worker asset-review-notification-worker' in script
+    assert 'compose ps --services --filter status=running' in script
+    assert 'Refusing restore while application service' in script
+    assert script.index('compose ps --services --filter status=running') < script.index("pg_restore --list")
     assert "pg_restore --list" in script
     assert script.index("pg_restore --list") < script.index("dropdb --if-exists")
     assert "dropdb --if-exists --force" in script
