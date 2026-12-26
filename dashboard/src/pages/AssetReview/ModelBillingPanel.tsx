@@ -381,6 +381,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             value={selectedMapping}
             onChange={(value) => {
               setSelectedMapping(value);
+              setMappingValidations([]);
               void loadMappingValidations(value);
             }}
             options={mappings.map((item) => ({
@@ -389,7 +390,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             }))}
           />
           <Input placeholder="来源文件名" value={sourceFilename} onChange={(event) => setSourceFilename(event.target.value)} style={{ width: 240 }} />
-          <Button type="primary" onClick={() => void stageImport()} loading={importLoading} disabled={!recordsText.trim() || !selectedMapping}>暂存账单 JSON</Button>
+          <Button type="primary" onClick={() => void stageImport()} loading={importLoading} disabled={!recordsText.trim() || !selectedMapping || !mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}>暂存账单 JSON</Button>
         </Space>
         <Space wrap style={{ display: "flex", margin: "8px 0 12px" }}>
           <input
@@ -403,7 +404,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             onChange={(event) => setSheetName(event.target.value)}
             style={{ width: 260 }}
           />
-          <Button onClick={() => void previewFileMapping()} loading={previewLoading} disabled={!selectedMapping || !billingFile}>预览字段映射</Button>
+          <Button onClick={() => void previewFileMapping()} loading={previewLoading} disabled={!selectedMapping || !billingFile || !mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}>预览字段映射</Button>
           <Button onClick={() => void validateMappingFile()} loading={mappingValidationLoading} disabled={!selectedMapping || !billingFile}>全文件验证版本</Button>
           <Button
             type="primary"
