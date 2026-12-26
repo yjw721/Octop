@@ -3607,6 +3607,202 @@ class AssetReviewRepo:
         result["discrepancy"] = json.loads(result.pop("discrepancy_json"))
         return result
 
+    def generate_billing_review_tasks(
+        self, *, project_id: str, actor_user_id: int, import_id: str | None = None,
+    ) -> dict[str, int]:
+        """Idempotently create review tasks for unresolved, actionable billing lines."""
+        where = [
+            "l.project_id = ?",
+            "l.match_status IN ('ambiguous', 'unmatched', 'mismatch')",
+        ]
+        params: list[Any] = [project_id]
+        if import_id is not None:
+            where.append("l.import_id = ?")
+            params.append(import_id)
+        predicate = " AND ".join(where)
+        created_at = now_ts()
+        created = 0
+        with self._db.transaction() as conn:
+            if import_id is not None:
+                found = conn.execute(
+                    "SELECT 1 FROM asset_review_billing_imports WHERE project_id = ? AND import_id = ?",
+                    (project_id, import_id),
+                ).fetchone()
+                if found is None:
+                    raise LookupError("billing import not found")
+            rows = conn.execute(
+                "SELECT l.line_id, l.import_id FROM asset_review_billing_import_lines l "
+                f"WHERE {predicate} ORDER BY l.created_at, l.line_id",
+                tuple(params),
+            ).fetchall()
+            for row in rows:
+                task_id = new_ulid()
+                result = conn.execute(
+                    "INSERT INTO asset_review_billing_review_tasks "
+                    "(task_id, project_id, import_id, line_id, status, created_by, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, 'open', ?, ?, ?) ON CONFLICT(project_id, line_id) DO NOTHING",
+                    (task_id, project_id, row["import_id"], row["line_id"],
+                     actor_user_id, created_at, created_at),
+                )
+                if result.rowcount:
+                    created += 1
+                    conn.execute(
+                        "INSERT INTO asset_review_billing_review_task_events "
+                        "(event_id, task_id, project_id, actor_user_id, event_type, to_status, comment, created_at) "
+                        "VALUES (?, ?, ?, ?, 'created', 'open', '', ?)",
+                        (new_ulid(), task_id, project_id, actor_user_id, created_at),
+                    )
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_review_tasks WHERE project_id = ? "
+                + ("AND import_id = ?" if import_id is not None else ""),
+                (project_id, import_id) if import_id is not None else (project_id,),
+            ).fetchone()
+        return {"created": created, "total": int(total["total"] if total is not None else 0)}
+
+    def list_billing_review_tasks(
+        self, *, project_id: str, status: str | None = None,
+        assigned_to: int | None = None, import_id: str | None = None,
+        limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid billing review task pagination")
+        allowed = {"open", "assigned", "in_progress", "completed", "cancelled"}
+        if status is not None and status not in allowed:
+            raise ValueError("unsupported billing review task status")
+        where = ["t.project_id = ?"]
+        params: list[Any] = [project_id]
+        for column, value in (
+            ("t.status", status), ("t.assigned_to", assigned_to), ("t.import_id", import_id),
+        ):
+            if value is not None:
+                where.append(f"{column} = ?")
+                params.append(value)
+        predicate = " AND ".join(where)
+        select = (
+            "SELECT t.task_id, t.project_id, t.import_id, t.line_id, t.status, "
+            "t.assigned_to, t.created_by, t.created_at, t.updated_at, t.completed_at, "
+            "u.username AS assignee_username, l.record_index, l.external_record_key, "
+            "l.provider_request_id, l.model_ref, l.operation, l.occurred_at, l.currency, "
+            "l.amount, l.input_tokens, l.output_tokens, l.match_status, l.discrepancy_json, "
+            "i.provider_key, i.source_filename "
+            "FROM asset_review_billing_review_tasks t "
+            "JOIN asset_review_billing_import_lines l ON l.project_id = t.project_id "
+            "AND l.import_id = t.import_id AND l.line_id = t.line_id "
+            "JOIN asset_review_billing_imports i ON i.project_id = t.project_id "
+            "AND i.import_id = t.import_id "
+            "LEFT JOIN users u ON u.id = t.assigned_to "
+            f"WHERE {predicate}"
+        )
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                select + " ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'assigned' THEN 1 "
+                "WHEN 'in_progress' THEN 2 ELSE 3 END, t.updated_at, t.task_id LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_review_tasks t WHERE " + predicate,
+                tuple(params),
+            ).fetchone()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["discrepancy"] = json.loads(item.pop("discrepancy_json") or "{}")
+            items.append(item)
+        return {"items": items, "total": int(total["total"] if total is not None else 0),
+                "limit": limit, "offset": offset}
+
+    def update_billing_review_task(
+        self, *, project_id: str, task_id: str, actor_user_id: int,
+        assigned_to: int | None = None, update_assignee: bool = False,
+        status: str | None = None, comment: str = "",
+    ) -> dict[str, Any]:
+        allowed = {"open", "assigned", "in_progress", "completed", "cancelled"}
+        if status is not None and status not in allowed:
+            raise ValueError("unsupported billing review task status")
+        comment = comment.strip()
+        if len(comment) > 4000:
+            raise ValueError("task comment cannot exceed 4000 characters")
+        with self._db.transaction() as conn:
+            query = (
+                "SELECT t.*, l.match_status AS line_match_status FROM "
+                "asset_review_billing_review_tasks t JOIN asset_review_billing_import_lines l "
+                "ON l.project_id = t.project_id AND l.import_id = t.import_id AND l.line_id = t.line_id "
+                "WHERE t.project_id = ? AND t.task_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE OF t"
+            row = conn.execute(query, (project_id, task_id)).fetchone()
+            if row is None:
+                raise LookupError("billing review task not found")
+            previous_status = str(row["status"])
+            previous_assignee = row["assigned_to"]
+            next_assignee = assigned_to if update_assignee else previous_assignee
+            next_status = status if status is not None else previous_status
+            if update_assignee and next_assignee is not None and next_status == "open":
+                next_status = "assigned"
+            if update_assignee and next_assignee is None and next_status == "assigned":
+                next_status = "open"
+            if next_status == "completed" and row["line_match_status"] not in {"matched", "ignored"}:
+                raise ValueError("billing line must be manually confirmed or rejected before completing the task")
+            if previous_status == "cancelled" and next_status != "cancelled":
+                raise ValueError("cancelled billing review tasks cannot be reopened")
+            if previous_status == "completed" and next_status not in {"completed", "open"}:
+                raise ValueError("completed billing review tasks can only remain completed or be reopened")
+            now = now_ts()
+            completed_at = now if next_status == "completed" else (
+                None if next_status == "open" else row["completed_at"]
+            )
+            conn.execute(
+                "UPDATE asset_review_billing_review_tasks SET assigned_to = ?, status = ?, "
+                "updated_at = ?, completed_at = ? WHERE project_id = ? AND task_id = ?",
+                (next_assignee, next_status, now, completed_at, project_id, task_id),
+            )
+            if previous_assignee != next_assignee:
+                conn.execute(
+                    "INSERT INTO asset_review_billing_review_task_events "
+                    "(event_id, task_id, project_id, actor_user_id, event_type, from_status, to_status, "
+                    "from_assignee, to_assignee, comment, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (new_ulid(), task_id, project_id, actor_user_id,
+                     "assigned" if next_assignee is not None else "unassigned",
+                     previous_status, next_status, previous_assignee, next_assignee, comment, now),
+                )
+            if previous_status != next_status:
+                conn.execute(
+                    "INSERT INTO asset_review_billing_review_task_events "
+                    "(event_id, task_id, project_id, actor_user_id, event_type, from_status, to_status, "
+                    "from_assignee, to_assignee, comment, created_at) "
+                    "VALUES (?, ?, ?, ?, 'status_changed', ?, ?, ?, ?, ?, ?)",
+                    (new_ulid(), task_id, project_id, actor_user_id, previous_status, next_status,
+                     previous_assignee, next_assignee, comment, now),
+                )
+            updated = conn.execute(
+                "SELECT * FROM asset_review_billing_review_tasks WHERE project_id = ? AND task_id = ?",
+                (project_id, task_id),
+            ).fetchone()
+        return dict(updated)
+
+    def list_billing_review_task_events(
+        self, *, project_id: str, task_id: str, limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid billing review task event pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_review_task_events "
+                "WHERE project_id = ? AND task_id = ? ORDER BY created_at DESC, event_id DESC "
+                "LIMIT ? OFFSET ?",
+                (project_id, task_id, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_review_task_events "
+                "WHERE project_id = ? AND task_id = ?",
+                (project_id, task_id),
+            ).fetchone()
+        return {"items": [dict(row) for row in rows],
+                "total": int(total["total"] if total is not None else 0),
+                "limit": limit, "offset": offset}
+
     def list_billing_reconciliation_events(
         self, *, project_id: str, import_id: str, line_id: str | None = None,
         limit: int = 50, offset: int = 0,
