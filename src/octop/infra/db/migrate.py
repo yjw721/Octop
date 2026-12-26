@@ -3301,6 +3301,7 @@ def run_migrations(db: DatabasePool) -> None:
     SQLite keeps its existing migration path and database locking semantics.
     """
     if db.dialect != "postgresql":
+        _assert_schema_compatible_with_application(db)
         _run_migrations_unlocked(db)
         return
 
@@ -3328,6 +3329,7 @@ def run_migrations(db: DatabasePool) -> None:
                     "Timed out waiting for the PostgreSQL schema migration lock "
                     f"after {timeout:g} seconds. Another process may be migrating."
                 )
+            _assert_schema_compatible_with_application(db)
             _run_migrations_unlocked(db)
         finally:
             if acquired:
@@ -3351,3 +3353,13 @@ def migration_status(db: DatabasePool) -> dict[str, Any]:
         "code_behind_database": code_behind_database,
         "up_to_date": not pending and not code_behind_database,
     }
+
+
+def _assert_schema_compatible_with_application(db: DatabasePool) -> None:
+    """Prevent an older application build from migrating a newer database."""
+    status = migration_status(db)
+    if status["code_behind_database"]:
+        raise RuntimeError(
+            "The database schema is newer than this OCTOP build; "
+            "refusing to run migrations from an older application version."
+        )
