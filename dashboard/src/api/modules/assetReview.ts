@@ -1656,6 +1656,11 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-notifications${query ? `?${query}` : ""}`,
     );
   },
+  replayDeadBillingNotification: (projectId: string, notificationId: string, rationale: string) =>
+    request<AssetReviewBillingNotification>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-notifications/${encodeURIComponent(notificationId)}/replay`,
+      { method: "POST", body: JSON.stringify({ rationale }) },
+    ),
   listBillingNotificationEvents: (projectId: string, notificationId: string, limit = 100, offset = 0) =>
     request<{ items: AssetReviewBillingNotificationEvent[]; total: number; limit: number; offset: number }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-notifications/${encodeURIComponent(notificationId)}/events?limit=${limit}&offset=${offset}`,
