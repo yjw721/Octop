@@ -8,7 +8,9 @@ from fastapi import HTTPException
 
 from octop.api.routers.asset_review import (
     BillingImportWrite,
-    BillingMappingWrite,\n    BillingLineReviewWrite,\n    review_project_billing_import_line,
+    BillingMappingWrite,
+    BillingLineReviewWrite,
+    review_project_billing_import_line,
     create_project_billing_import,
     list_project_billing_import_lines,
     reconcile_project_billing_import,
