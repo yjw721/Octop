@@ -22,7 +22,18 @@ describe("assetReviewApi.getModelInvocationCostSummary", () => {
         ],
         estimated_by_model_and_pricing_version: [],
         estimated_by_workflow_run_and_operation: [],
-        estimated_by_agent_node: [],
+        estimated_by_agent_node: [{
+          currency: "USD",
+          workflow_run_id: "run-one",
+          node_execution_id: "node-execution-one",
+          node_id: "chapter",
+          agent_type: "asset_review.chapter_generation",
+          model_ref: "local/model",
+          pricing_version: "pricing-v1",
+          operation: "chapter_generation",
+          invocation_count: 2,
+          total_cost: "0.01250000",
+        }],
         estimated_by_operation: [],
         pricing_status_counts: {
           estimated: 3,
@@ -42,6 +53,9 @@ describe("assetReviewApi.getModelInvocationCostSummary", () => {
     );
     expect(result.summary.estimated_by_currency).toHaveLength(2);
     expect(result.summary.pricing_status_counts.usage_incomplete).toBe(1);
+    expect(result.summary.estimated_by_agent_node[0].agent_type).toBe(
+      "asset_review.chapter_generation",
+    );
   });
 
   it("encodes optional report and time-window filters", async () => {
