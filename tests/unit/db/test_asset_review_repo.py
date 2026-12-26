@@ -98,7 +98,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
             "SELECT 1 FROM sqlite_master WHERE type = 'table' "
             "AND name = 'asset_review_standard_package_events'"
         ).fetchone()
-    assert upgraded_version == 48
+    assert upgraded_version == 49
     assert upgraded_table is not None
 
 
@@ -1392,3 +1392,62 @@ def test_workflow_side_effect_ledger_rejects_invalid_hashes_and_outcomes(
         )
     with pytest.raises(ValueError, match="terminal status"):
         repo.finish_workflow_side_effect(effect_id="missing", status="prepared")
+
+
+def test_workflow_side_effect_ledger_prevents_provider_key_reuse(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    run, node_execution_id = _create_idempotent_side_effect_workflow(repo, owner_id)
+    repo.prepare_workflow_side_effect(
+        run_id=run["run_id"],
+        node_execution_id=node_execution_id,
+        effect_key="provider-call-a",
+        effect_type="valuation_submit",
+        provider_ref="provider-config",
+        provider_idempotency_key="provider-global-key",
+        request_sha256="e" * 64,
+    )
+    with pytest.raises(ValueError, match="already assigned"):
+        repo.prepare_workflow_side_effect(
+            run_id=run["run_id"],
+            node_execution_id=node_execution_id,
+            effect_key="provider-call-b",
+            effect_type="valuation_submit",
+            provider_ref="provider-config",
+            provider_idempotency_key="provider-global-key",
+            request_sha256="f" * 64,
+        )
+
+
+def test_workflow_side_effect_dispatch_claim_is_single_winner(
+    db: SqlitePool, owner_id: int
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    repo = AssetReviewRepo(db)
+    run, node_execution_id = _create_idempotent_side_effect_workflow(repo, owner_id)
+    prepared = repo.prepare_workflow_side_effect(
+        run_id=run["run_id"],
+        node_execution_id=node_execution_id,
+        effect_key="concurrent-provider-call",
+        effect_type="valuation_submit",
+        provider_ref="provider-config",
+        provider_idempotency_key="concurrent-provider-key",
+        request_sha256="1" * 64,
+    )
+
+    def claim() -> str:
+        try:
+            result = repo.mark_workflow_side_effect_submitted(
+                effect_id=prepared["effect_id"], actor="worker"
+            )
+        except ValueError:
+            return "lost"
+        return "won" if result["dispatch_permitted"] else "lost"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(lambda _: claim(), range(2)))
+    assert sorted(outcomes) == ["lost", "won"]
+    events = repo.list_workflow_side_effects(run_id=run["run_id"])[0]["events"]
+    assert [event["event_type"] for event in events] == ["prepared", "submitted"]
