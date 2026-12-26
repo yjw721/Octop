@@ -31,10 +31,6 @@ CREATE TABLE asset_review_billing_review_task_events (
 );
 CREATE INDEX idx_asset_review_billing_review_task_events
   ON asset_review_billing_review_task_events(project_id, task_id, created_at DESC);
-CREATE TRIGGER trg_asset_review_billing_review_task_events_no_update
-BEFORE UPDATE ON asset_review_billing_review_task_events
-BEGIN SELECT RAISE(ABORT, 'billing review task events are immutable'); END;
-CREATE TRIGGER trg_asset_review_billing_review_task_events_no_delete
-BEFORE DELETE ON asset_review_billing_review_task_events
-BEGIN SELECT RAISE(ABORT, 'billing review task events are immutable'); END;
+CREATE TRIGGER trg_asset_review_billing_review_task_events_no_update BEFORE UPDATE ON asset_review_billing_review_task_events BEGIN SELECT RAISE(ABORT, 'billing review task events are immutable'); END;
+CREATE TRIGGER trg_asset_review_billing_review_task_events_no_delete BEFORE DELETE ON asset_review_billing_review_task_events BEGIN SELECT RAISE(ABORT, 'billing review task events are immutable'); END;
 UPDATE _schema_version SET version = 60;
