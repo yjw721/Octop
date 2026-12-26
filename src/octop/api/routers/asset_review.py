@@ -116,6 +116,10 @@ async def list_notification_worker_health(
     workers = repo.list_billing_notification_workers(
         stale_after_seconds=stale_after_seconds,
     )
+    # The instance token is an internal fencing value, not an operator-facing
+    # identifier; do not expose it through the health API.
+    for worker in workers:
+        worker.pop("instance_token", None)
     return {
         "workers": workers,
         "stale_after_seconds": stale_after_seconds,
