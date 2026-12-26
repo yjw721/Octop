@@ -174,6 +174,31 @@ assigned 和 in_progress 必须有项目成员负责人。completed 只有在账
 Dashboard 的任务详情窗口集中展示原始记录、标准化记录、校验错误、差异依据和候选调用，复核人员可据此进入既有账单行人工复核流程。该详情接口只读，不会修改对账结果或任务状态。
 
 
+### 复核证据附件（Migration 061）
+
+复核任务支持上传文件证据，并通过独立的项目级证据记录保存元数据。附件二进制内容复用 Asset Review 私有文件存储，数据库只保存文件名、媒体类型、字节数、SHA-256、上传人、上传时间、说明和存储键。
+
+API：
+- POST /api/asset-review/projects/{project_id}/billing-review-tasks/{task_id}/evidence：上传原始二进制文件。
+- GET /api/asset-review/projects/{project_id}/billing-review-tasks/{task_id}/evidence：分页列出证据元数据。
+- GET /api/asset-review/projects/{project_id}/billing-review-tasks/{task_id}/evidence/{evidence_id}/download：下载证据并在服务端重新计算 SHA-256。
+
+上传权限：
+- 当前任务负责人可以上传自己负责任务的证据。
+- 项目负责人和系统管理员可以上传。
+- 其他项目成员可以查看和下载，但不能代替负责人上传。
+- 所有接口均同时校验 project_id、task_id 和 evidence_id；跨项目资源以 404 隐藏。
+
+完整性与留存：
+- 上传大小沿用 OCTOP 的 max_upload_bytes 配置；未配置时沿用平台默认上传限制。
+- 文件以独立 ULID 目录保存，复用私有存储目录权限（目录 0700、文件 0600）。
+- 下载时重新计算 SHA-256；摘要不一致返回完整性错误，不向用户提供损坏文件。
+- 下载使用 application/octet-stream 和 nosniff，避免浏览器将附件作为活动内容内联执行。
+- Migration 061 的证据元数据禁止 UPDATE 和 DELETE；应用层没有修改或删除证据接口。
+- 数据库事务失败时会清理刚写入的文件，避免产生无元数据的孤立附件。
+
+证据附件是人工复核的支持材料，不代表平台已验证其真实性或专业有效性。上传人仍需填写说明并由复核人员判断证据是否充分。当前存储实现沿用单实例本地文件存储；多实例企业部署前仍需完成共享对象存储适配、备份恢复及保留策略验证。
+
 ### 批量分配
 
 新增 `POST /api/asset-review/projects/{project_id}/billing-review-tasks/bulk-assign`，项目负责人或管理员可一次分配 1–100 条任务给同一名有效项目成员。请求包含 `task_ids`、`assigned_to` 和可选 `comment`。任务 ID 必须唯一且全部属于当前项目；只要存在不存在、跨项目或已完成/已取消任务，整批操作即失败，不会部分提交。
