@@ -626,3 +626,13 @@ excluded from estimation rather than being silently clamped.
 - Thresholds are currently informational state in the API and Dashboard. Reached thresholds are calculated from estimated consumption; this increment does not send email/webhook notifications, block model calls, or enforce hard spending limits.
 - No default currency, amount, period length, or threshold policy is imposed by the backend. The Dashboard supplies an editable threshold list as a user-selected configuration value.
 - Amounts are stored as decimal strings and aggregated with Decimal arithmetic. Different currencies are never converted or combined.
+
+
+## Model budget revision history and audit
+
+- Migration 052 adds an append-only `asset_review_model_budget_revisions` table for budget configuration snapshots.
+- Every successful budget create/update records the actor, action, timestamp and a normalized snapshot in the same database transaction as the budget write. Failed writes do not create revision rows.
+- Revision actions distinguish `created`, `updated`, `enabled` and `disabled`. Snapshots include currency, amount, half-open period, configured thresholds and enabled state; no model prompts, outputs, provider credentials or raw invocation payloads are stored.
+- The project-scoped history endpoint is `GET /projects/{project_id}/model-budgets/{budget_id}/revisions`, with bounded pagination (`limit` 1–200 and non-negative `offset`). Existing project membership visibility checks apply.
+- The Dashboard exposes the immutable revision list from each budget row. It currently displays the acting user ID; resolving user display names can be added through a separately permission-checked identity join.
+- Revision history is audit evidence, not a financial ledger. Historical consumption is still recalculated from immutable model invocation pricing snapshots; budget edits do not rewrite prior invocation costs.
