@@ -91,6 +91,21 @@ from octop.infra.users.identity import User
 router = APIRouter(prefix="/asset-review")
 
 
+async def _read_billing_request_body(request: Request, *, max_bytes: int) -> bytes:
+    """Read a raw billing upload incrementally and stop before buffering an oversized body."""
+    if max_bytes < 1:
+        raise HTTPException(status_code=503, detail="billing upload size limit is invalid")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail="billing file exceeds upload size limit",
+            )
+        body.extend(chunk)
+    return bytes(body)
+
+
 @router.get("/notification-workers/health")
 async def list_notification_worker_health(
     server: OctopServer = Depends(get_server),
@@ -1883,7 +1898,7 @@ async def validate_project_billing_mapping_profile(
         if isinstance(configured_limit, int) and configured_limit > 0
         else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
     )
-    content = await request.body()
+    content = await _read_billing_request_body(request, max_bytes=payload_limit)
     if len(content) > payload_limit:
         raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
     try:
@@ -2144,7 +2159,7 @@ async def inspect_project_billing_workbook(
         if isinstance(configured_limit, int) and configured_limit > 0
         else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
     )
-    content = await request.body()
+    content = await _read_billing_request_body(request, max_bytes=payload_limit)
     if len(content) > payload_limit:
         raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
     try:
@@ -2204,7 +2219,7 @@ async def create_project_billing_file_import(
             if isinstance(configured_limit, int) and configured_limit > 0
             else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
         )
-        content = await request.body()
+        content = await _read_billing_request_body(request, max_bytes=payload_limit)
         digest = hashlib.sha256(content).hexdigest()
         if len(content) > payload_limit:
             raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
@@ -2283,7 +2298,7 @@ async def preview_project_billing_file_mapping(
         if isinstance(configured_limit, int) and configured_limit > 0
         else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
     )
-    content = await request.body()
+    content = await _read_billing_request_body(request, max_bytes=payload_limit)
     if len(content) > payload_limit:
         raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
     try:
