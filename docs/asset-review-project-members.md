@@ -55,6 +55,7 @@ Migration 044 同时提供 SQLite 与 PostgreSQL 版本：
 | GET | `/projects/{project_id}/members` | 查询项目成员 |
 | GET | `/projects/{project_id}/member-events` | 查询成员变更历史 |
 | GET | `/projects/{project_id}/user-directory?q={keyword}` | 项目负责人检索可添加的 OCTOP 用户 |
+| POST | `/reports/{report_id}/reassign-reviewer` | 报告审核中的独立审核任务转交 |
 | POST | `/projects/{project_id}/members` | 添加项目成员 |
 | PATCH | `/projects/{project_id}/members/{member_user_id}` | 调整成员角色 |
 | DELETE | `/projects/{project_id}/members/{member_user_id}` | 移除成员 |
@@ -85,6 +86,7 @@ PATCH 请求示例：
 - 报告编写、事实录入、资料上传/解析/删除、模板映射和发布、报告生成及章节修订要求项目负责人或报告编写人角色。
 - 事实确认和章节审核要求项目负责人或专业审核人角色。
 - 报告报送由项目负责人发起；被指定的独立审核人必须具有该项目的 `independent_reviewer` 角色。
+- 报告处于 `submitted` 或 `in_review` 时，项目负责人可因业务原因将任务转交给另一名项目独立审核人；转交原因、原审核人、新审核人、操作人和时间写入报告工作流审计事件。已批准、整改中或已定稿报告不能通过该接口转交。
 - 报告独立审核要求独立审核人角色。
 - 只读人员不能执行写操作。
 - 移除成员后，项目/报告访问随成员关系撤销；不能仅凭历史报告审核人字段继续访问。
@@ -108,4 +110,4 @@ PATCH 请求示例：
 3. 更细粒度的项目数据范围和字段级权限。
 4. 项目角色与机构级岗位/执业资格的关联校验。
 5. 权限变更通知、定期复核与权限报告。
-6. 对已分配报告的独立审核人变更建立显式交接流程。
+6. 企业 LDAP/SSO 组织目录联动、批量成员导入和离职账号清理。
