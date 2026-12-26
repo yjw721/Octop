@@ -117,3 +117,11 @@ draft transaction commits; provider invocation deduplication and billing
 idempotency remain separate concerns. The key is scoped to the report section
 and is derived from the server-created durable node execution ID, never from
 client input.
+
+
+Regression coverage for the business-write boundary is in
+`tests/unit/db/test_asset_review_repo.py`: the same execution key is submitted
+twice with deliberately different generated content, and the repository must
+return the original draft ID, version, content and persisted provenance key.
+The chapter Agent adapter test also verifies that the server-created node
+execution ID is forwarded as the generation idempotency key.
