@@ -6,6 +6,7 @@ import {
   assetReviewApi,
   type AssetReviewWorkflowRun,
   type AssetReviewWorkflowRunSummary,
+  type AssetReviewWorkflowRecoveryAnalysis,
 } from "../../api/modules/assetReview";
 
 type Props = { projectId: string };
@@ -34,6 +35,7 @@ function formatTimestamp(value?: number | null) {
 export default function WorkflowTaskPanel({ projectId }: Props) {
   const [items, setItems] = useState<AssetReviewWorkflowRunSummary[]>([]);
   const [details, setDetails] = useState<Record<string, AssetReviewWorkflowRun>>({});
+  const [recoveryAnalyses, setRecoveryAnalyses] = useState<Record<string, AssetReviewWorkflowRecoveryAnalysis>>({});
   const [expanded, setExpanded] = useState<string[]>([]);
   const [status, setStatus] = useState<string>();
   const [page, setPage] = useState(0);
@@ -84,6 +86,15 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
       await load();
     } catch (error) {
       message.error(error instanceof Error ? error.message : "任务重试失败");
+    }
+  };
+
+  const analyzeRecovery = async (runId: string) => {
+    try {
+      const result = await assetReviewApi.analyzeWorkflowRunRecovery(runId);
+      setRecoveryAnalyses((current) => ({ ...current, [runId]: result.analysis }));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "恢复影响分析失败");
     }
   };
 
@@ -169,6 +180,41 @@ export default function WorkflowTaskPanel({ projectId }: Props) {
                       人工重试
                     </Button>
                   </Space>
+                )}
+                {detail.status === "failed" && detail.nodes.length > 1 && (
+                  <Space wrap>
+                    <Typography.Text type="secondary">
+                      多节点任务需先评估上游失败对下游节点及业务副作用的影响。
+                    </Typography.Text>
+                    <Button size="small" onClick={() => void analyzeRecovery(detail.run_id)}>
+                      恢复影响分析
+                    </Button>
+                  </Space>
+                )}
+                {recoveryAnalyses[detail.run_id] && (
+                  <Card size="small" title="恢复影响分析（只读）">
+                    <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                      <Typography.Text>
+                        失败节点：{recoveryAnalyses[detail.run_id].failed_node_ids.join("、") || "无"}
+                      </Typography.Text>
+                      <Typography.Text>
+                        受影响节点：{recoveryAnalyses[detail.run_id].affected_node_ids.join("、") || "无"}
+                      </Typography.Text>
+                      <Typography.Text>
+                        可供人工评估的待执行节点：{recoveryAnalyses[detail.run_id].candidate_pending_node_ids.join("、") || "无"}
+                      </Typography.Text>
+                      <Typography.Text>
+                        阻断节点：{recoveryAnalyses[detail.run_id].blocked_downstream_nodes
+                          .map((node) => `${node.node_id}（${node.status}）`).join("、") || "无"}
+                      </Typography.Text>
+                      <Typography.Text>
+                        不受影响节点：{recoveryAnalyses[detail.run_id].unaffected_node_ids.join("、") || "无"}
+                      </Typography.Text>
+                      <Typography.Text type="warning">
+                        必须经过人工审批；系统不会自动重放或重置节点。
+                      </Typography.Text>
+                    </Space>
+                  </Card>
                 )}
                 <Table
                   size="small"
