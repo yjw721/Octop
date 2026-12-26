@@ -1546,3 +1546,45 @@ def test_model_invocation_summary_rejects_invalid_time_window(db, owner_id) -> N
         repo.summarize_model_invocations(
             project_id="project", created_after=100, created_before=100
         )
+
+
+def test_model_invocation_cost_snapshot_is_immutable_and_currency_grouped(db, owner_id) -> None:
+    from decimal import Decimal
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(owner_user_id=owner_id, name="Cost trace", project_type="configurable")
+    common = {
+        "project_id": str(project["project_id"]), "report_id": None, "actor_user_id": owner_id,
+        "model_ref": "local/model-a", "operation": "chapter_generation", "status": "succeeded",
+        "latency_ms": 10, "input_tokens": 1000, "output_tokens": 500, "total_tokens": 1500,
+        "pricing_version": "2026-12", "pricing_currency": "USD",
+        "pricing_snapshot": {"input_per_million": "2.5", "output_per_million": "10"},
+        "pricing_effective_at": 100, "input_cost": "0.00250000", "output_cost": "0.00500000",
+        "cached_input_cost": "0.00000000", "total_cost": "0.00750000",
+        "pricing_status": "estimated",
+    }
+    first = repo.record_model_invocation(**common, created_at=110, finished_at=111)
+    repo.record_model_invocation(
+        **{**common, "pricing_currency": "EUR", "pricing_version": "eur-v1", "total_cost": "0.00900000"},
+        created_at=120, finished_at=121,
+    )
+    fetched = repo.get_model_invocation(first["invocation_id"])
+    assert fetched["pricing_snapshot"]["input_per_million"] == "2.5"
+    summary = repo.summarize_model_invocation_costs(project_id=str(project["project_id"]))
+    assert {item["currency"] for item in summary["estimated_by_currency"]} == {"USD", "EUR"}
+    assert len(summary["estimated_by_currency"]) == 2
+    assert summary["pricing_status_counts"]["estimated"] == 2
+    assert Decimal(summary["estimated_by_currency"][0]["total_cost"]) > 0
+
+
+def test_model_invocation_cost_missing_pricing_is_not_zero(db, owner_id) -> None:
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(owner_user_id=owner_id, name="Unpriced calls", project_type="configurable")
+    repo.record_model_invocation(
+        project_id=str(project["project_id"]), report_id=None, actor_user_id=owner_id,
+        model_ref="provider/model", operation="chapter_generation", status="succeeded",
+        latency_ms=1, input_tokens=5, output_tokens=6, total_tokens=11,
+        pricing_status="pricing_unavailable",
+    )
+    summary = repo.summarize_model_invocation_costs(project_id=str(project["project_id"]))
+    assert summary["estimated_by_currency"] == []
+    assert summary["pricing_status_counts"]["pricing_unavailable"] == 1
