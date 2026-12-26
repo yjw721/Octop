@@ -155,7 +155,7 @@ docker compose --env-file .env \
   up -d
 ```
 
-The default stack starts Web/API, PostgreSQL and the report workflow worker.
+The default stack starts Web/API, PostgreSQL and the report workflow worker. Keep the project name `asset-review` unchanged across upgrades so named volumes remain attached to the same deployment. The default host data directory is `/opt/asset-review/data/octop`; set `OCTOP_DATA` to another stable absolute path if required.
 Notification delivery remains disabled until a production Provider adapter is
 registered and configured.
 
