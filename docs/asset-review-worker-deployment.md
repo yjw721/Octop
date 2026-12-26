@@ -975,3 +975,21 @@ not record a successful delivery. Provider adapters must still use the stable
 notification idempotency key: cancellation of a local coroutine cannot prove
 that a remote service did not already accept a request. Lease renewal is a
 coordination safeguard, not an exactly-once guarantee.
+
+
+## Durable notification worker health
+
+Migration 066 adds a process registry for notification workers. Each worker
+persists its worker identifier, host, process ID, lifecycle state, start time,
+heartbeat timestamp, last operational metrics snapshot and most recent
+iteration error category. A graceful stop records a terminal stopped state.
+If a process exits unexpectedly, its last row remains running; operators and
+read APIs can classify it as stale by comparing the heartbeat timestamp with
+a deployment-selected stale threshold. The threshold is deliberately not a
+schema constant and is supplied by the caller of the repository query.
+
+The registry is an operational snapshot, not an immutable audit log and not a
+leader-election mechanism. Worker IDs must remain unique among simultaneously
+running processes. A restarted process may reuse an ID after the previous
+process has stopped or its heartbeat has gone stale; orchestration should still
+prefer distinct stable IDs per replica to preserve attribution.
