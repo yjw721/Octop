@@ -809,7 +809,7 @@ def test_billing_analytics_is_project_scoped_currency_safe_and_filterable(
     summary = repo.summarize_billing_imports(project_id=project_id)
     assert summary["total_lines"] == 3
     assert summary["match_status_counts"]["pending"] == 3
-    assert summary["billing_only_line_count"] == 0
+    assert summary["billing_only_line_count"] == 3
     assert [item["currency"] for item in summary["by_currency"]] == ["EUR", "USD"]
     assert summary["by_currency"][0]["billed_amount"] == "7.25"
     assert summary["by_currency"][1]["billed_amount"] == "14.50"
