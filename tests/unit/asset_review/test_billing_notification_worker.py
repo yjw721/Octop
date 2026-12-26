@@ -37,6 +37,11 @@ class FakeRepository:
         self.validation_result = True
         self.renew_calls: list[dict[str, Any]] = []
         self.renew_result = True
+        self.worker_states: list[dict[str, Any]] = []
+
+    def record_billing_notification_worker_state(self, **kwargs):
+        self.worker_states.append(kwargs)
+        return kwargs
 
     def enqueue_due_billing_sla_notifications(self, **kwargs):
         self.evaluations.append(kwargs)
@@ -439,3 +444,24 @@ async def test_worker_stops_provider_delivery_when_lease_is_lost() -> None:
     assert repository.finished == []
     assert worker.metrics["lease_lost"] == 1
     assert provider.active == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_persists_running_heartbeats_and_graceful_stop() -> None:
+    repository = FakeRepository([])
+    worker = BillingNotificationWorkerService(
+        repository=repository, providers=_registry(FakeProvider()),
+        worker_id="durable-health-worker", idle_poll_seconds=0.05,
+    )
+
+    await worker.start()
+    await asyncio.sleep(0.02)
+    assert repository.worker_states
+    assert repository.worker_states[0]["status"] == "running"
+    assert repository.worker_states[0]["metrics"]["worker_id"] == "durable-health-worker"
+    assert repository.worker_states[0]["host_name"]
+    assert repository.worker_states[0]["process_id"] > 0
+
+    await worker.stop()
+
+    assert repository.worker_states[-1]["status"] == "stopped"
