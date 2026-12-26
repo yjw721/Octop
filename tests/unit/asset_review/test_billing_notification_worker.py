@@ -29,6 +29,11 @@ class FakeRepository:
         self.items = list(items)
         self.claim_calls: list[dict[str, Any]] = []
         self.finished: list[dict[str, Any]] = []
+        self.evaluations: list[dict[str, Any]] = []
+
+    def enqueue_due_billing_sla_notifications(self, **kwargs):
+        self.evaluations.append(kwargs)
+        return {"created": 0, "skipped_unassigned": 0, "evaluated_at": 0}
 
     def claim_billing_notifications(self, **kwargs):
         self.claim_calls.append(kwargs)
@@ -80,6 +85,7 @@ async def test_worker_delivers_only_registered_channels_and_records_success() ->
     assert processed == 1
     assert [item["notification_id"] for item in provider.sent] == ["notification-one"]
     assert repository.claim_calls[0]["channel_keys"] == ("internal.test",)
+    assert repository.evaluations == [{"limit": 500}]
     assert repository.finished == [{
         "notification_id": "notification-one",
         "worker_id": "notification-worker",
@@ -165,3 +171,21 @@ async def test_worker_starts_and_stops_gracefully() -> None:
     await asyncio.sleep(0)
     await worker.stop()
     assert not worker.running
+
+
+@pytest.mark.asyncio
+async def test_worker_evaluates_rules_on_configured_interval() -> None:
+    provider = FakeProvider()
+    repository = FakeRepository([])
+    worker = BillingNotificationWorkerService(
+        repository=repository,
+        providers=_registry(provider),
+        worker_id="notification-worker",
+        evaluation_interval_seconds=3600,
+        evaluation_batch_size=75,
+    )
+
+    await worker.run_once()
+    await worker.run_once()
+
+    assert repository.evaluations == [{"limit": 75}]
