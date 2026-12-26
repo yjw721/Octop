@@ -39,7 +39,9 @@ def _append_event(event: dict[str, Any]) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     if os.name != "posix":
-        raise RuntimeError("restore audit logging requires POSIX no-follow file support")
+        raise RuntimeError(
+            "restore audit logging requires POSIX no-follow file support"
+        )
     directory_flags = (
         os.O_RDONLY
         | getattr(os, "O_DIRECTORY", 0)
@@ -51,12 +53,17 @@ def _append_event(event: dict[str, Any]) -> None:
         or not hasattr(os, "supports_dir_fd")
         or os.open not in os.supports_dir_fd
     ):
-        raise RuntimeError("restore audit logging requires directory-relative O_NOFOLLOW support")
+        raise RuntimeError(
+            "restore audit logging requires directory-relative O_NOFOLLOW support"
+        )
 
     directory_fd = os.open(path.parent, directory_flags | nofollow)
     try:
         directory_info = os.fstat(directory_fd)
-        if not stat.S_ISDIR(directory_info.st_mode) or directory_info.st_uid != os.geteuid():
+        if (
+            not stat.S_ISDIR(directory_info.st_mode)
+            or directory_info.st_uid != os.geteuid()
+        ):
             raise RuntimeError("restore audit directory must be an owned directory")
         os.fchmod(directory_fd, 0o700)
 
@@ -73,9 +80,14 @@ def _append_event(event: dict[str, Any]) -> None:
             if not stat.S_ISREG(file_info.st_mode):
                 raise RuntimeError("restore audit target must be a regular file")
             if file_info.st_uid != os.geteuid() or file_info.st_nlink != 1:
-                raise RuntimeError("restore audit target ownership or link count is unsafe")
+                raise RuntimeError(
+                    "restore audit target ownership or link count is unsafe"
+                )
             os.fchmod(file_fd, 0o600)
-            payload = (json.dumps(event, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+            serialized = json.dumps(
+                event, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
+            payload = (serialized + "\n").encode("utf-8")
             offset = 0
             while offset < len(payload):
                 offset += os.write(file_fd, payload[offset:])
