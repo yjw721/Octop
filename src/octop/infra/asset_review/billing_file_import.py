@@ -19,18 +19,22 @@ SUPPORTED_SUFFIXES = {".csv", ".xlsx"}
 DEFAULT_MAX_ROWS = 10000
 DEFAULT_MAX_COLUMNS = 500
 DEFAULT_MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+DEFAULT_MAX_FILE_BYTES = 64 * 1024 * 1024
 
 
 def inspect_billing_workbook(
     content: bytes,
     *,
     max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
 ) -> dict[str, Any]:
     """Inspect non-empty worksheet names without importing or persisting rows."""
     if not content:
         raise ValueError("billing file is empty")
-    if max_uncompressed_bytes < 1:
+    if max_uncompressed_bytes < 1 or max_file_bytes < 1:
         raise ValueError("billing parser limits must be positive")
+    if len(content) > max_file_bytes:
+        raise ValueError("billing file exceeds the configured file-size limit")
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             members = archive.infolist()
@@ -69,6 +73,7 @@ def parse_billing_file(
     max_rows: int = DEFAULT_MAX_ROWS,
     max_columns: int = DEFAULT_MAX_COLUMNS,
     max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
 ) -> list[dict[str, Any]]:
     """Return header-keyed records from a CSV or XLSX file."""
     suffix = PurePath(filename).suffix.casefold()
@@ -76,8 +81,10 @@ def parse_billing_file(
         raise ValueError("unsupported billing file type; upload CSV or XLSX")
     if not content:
         raise ValueError("billing file is empty")
-    if max_rows < 1 or max_columns < 1 or max_uncompressed_bytes < 1:
+    if max_rows < 1 or max_columns < 1 or max_uncompressed_bytes < 1 or max_file_bytes < 1:
         raise ValueError("billing parser limits must be positive")
+    if len(content) > max_file_bytes:
+        raise ValueError("billing file exceeds the configured file-size limit")
 
     if suffix == ".csv":
         return _parse_csv(content, max_rows=max_rows, max_columns=max_columns)
