@@ -1360,3 +1360,9 @@ coordinate external tools that ignore the lock file.
 - The final archive and checksum sidecar are published with same-filesystem hard links, which atomically refuse an already-existing destination instead of relying on a check-then-rename sequence that could overwrite a file created concurrently.
 - Added static regression assertions for secure temporary-file creation, restrictive permissions, and no-overwrite publication. The test is committed but has not been executed in this session.
 - A failure between archive publication and checksum publication can leave an archive without its sidecar; the backup command reports failure and does not treat that incomplete pair as a verified backup. Operators should remove or quarantine the orphan only after confirming its identity.
+
+## Latest development increment — PostgreSQL restore input binding and serialization
+- Restore now rejects symlinked/non-regular backup and checksum inputs and restricts backup basenames to the same safe character set used by backup creation.
+- The checksum sidecar is parsed strictly: its digest must be 64 hexadecimal characters, its separator must match the generated SHA-256 format, and its embedded filename must exactly match the requested backup basename. The script computes SHA-256 over the exact requested backup path rather than allowing the sidecar to select another file.
+- Restore attempts for the same Compose project/database on the same host are serialized with an atomic lock-directory creation. The lock identifier is a fixed-length digest of the configured project/database pair, avoiding path injection from configuration values. The lock is released on normal shell exit; after an unclean host/process failure, operators must verify no restore remains active before removing a stale lock directory.
+- Added static regression assertions for exact checksum binding and restore serialization. Tests are committed but have not been executed in this session.
