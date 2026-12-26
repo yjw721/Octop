@@ -32,6 +32,12 @@ def test_asset_review_postgres_migrations_033_through_044() -> None:
             assert [version for version, _ in migrations] == list(range(33, 45))
 
             for version_number, path in migrations:
+                if version_number == 44:
+                    conn.execute(
+                        "INSERT INTO asset_review_projects "
+                        "(project_id, owner_user_id, name, project_type, created_at, updated_at) "
+                        "VALUES ('legacy-project', 1, 'legacy', 'valuation', 1, 1)"
+                    )
                 if version_number == 41:
                     conn.execute(
                         "INSERT INTO asset_review_standard_packages "
@@ -94,6 +100,11 @@ def test_asset_review_postgres_migrations_033_through_044() -> None:
             assert "asset_review_report_issue_events" in workflow_tables
             assert "asset_review_project_members" in workflow_tables
             assert "asset_review_project_member_events" in workflow_tables
+            owner_membership = conn.execute(
+                "SELECT role FROM asset_review_project_members "
+                "WHERE project_id = 'legacy-project' AND user_id = 1"
+            ).fetchone()
+            assert owner_membership == ("project_owner",)
 
             conn.execute(
                 "INSERT INTO asset_review_standard_packages "
