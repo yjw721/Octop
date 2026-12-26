@@ -454,3 +454,89 @@ describe("assetReviewApi billing import contracts", () => {
   });
 
 });
+
+describe("assetReviewApi billing SLA contracts", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("saves configurable SLA policies and sends task type when generating tasks", async () => {
+    vi.mocked(request).mockResolvedValueOnce({
+      policy_id: "policy-one",
+      project_id: "project-one",
+      task_type: "custom-review",
+      duration_seconds: 7200,
+      enabled: true,
+      created_by: 9,
+      created_at: 100,
+      updated_at: 100,
+    });
+    await assetReviewApi.saveBillingSlaPolicy("project-one", {
+      task_type: "custom-review",
+      duration_seconds: 7200,
+      enabled: true,
+    });
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/billing-sla-policies",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          task_type: "custom-review",
+          duration_seconds: 7200,
+          enabled: true,
+        }),
+      },
+    );
+
+    vi.mocked(request).mockResolvedValueOnce({ created: 2, total: 2, sla_assigned: 2 });
+    const generated = await assetReviewApi.generateBillingReviewTasks(
+      "project-one", undefined, "custom-review",
+    );
+    expect(generated.sla_assigned).toBe(2);
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project-one/billing-review-tasks/generate",
+      {
+        method: "POST",
+        body: JSON.stringify({ task_type: "custom-review" }),
+      },
+    );
+  });
+
+  it("queries overdue tasks and submits deadline extension decisions", async () => {
+    vi.mocked(request).mockResolvedValueOnce({
+      items: [{ task_id: "task-one", sla_state: "overdue", overdue_seconds: 60 }],
+      total: 1,
+      as_of: 1000,
+      limit: 20,
+      offset: 0,
+    });
+    const overdue = await assetReviewApi.listOverdueBillingReviewTasks(
+      "project-one", { asOf: 1000, limit: 20 },
+    );
+    expect(overdue.total).toBe(1);
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/billing-review-tasks/overdue?as_of=1000&limit=20",
+    );
+
+    vi.mocked(request).mockResolvedValueOnce({
+      request_id: "extension-one",
+      project_id: "project-one",
+      task_id: "task-one",
+      requested_by: 9,
+      requested_due_at: 5000,
+      rationale: "additional review",
+      status: "approved",
+      decision_comment: "approved",
+      created_at: 1000,
+      decided_at: 1100,
+    });
+    await assetReviewApi.decideBillingTaskExtensionRequest(
+      "project-one", "extension-one", { decision: "approved", comment: "approved" },
+    );
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project-one/billing-task-extension-requests/extension-one/decision",
+      {
+        method: "POST",
+        body: JSON.stringify({ decision: "approved", comment: "approved" }),
+      },
+    );
+  });
+});
