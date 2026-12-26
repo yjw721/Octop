@@ -238,3 +238,85 @@ def test_billing_mapping_provider_association_is_part_of_immutable_version(tmp_p
             mapping_version="v1", field_map=field_map, model_provider_name="platform-provider-b",
         )
     pool.close()
+
+
+def test_billing_reconciliation_matches_exact_request_id_and_records_variance(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="billing-feed",
+        model_provider_name="platform-provider", mapping_version="v1",
+        field_map={
+            "external_record_key": "id", "provider_request_id": "request_id",
+            "model_ref": "model", "operation": "operation", "occurred_at": "timestamp",
+            "currency": "currency", "amount": "amount", "input_tokens": "input",
+            "output_tokens": "output",
+        },
+    )
+    repo.record_model_invocation(
+        project_id=project_id, report_id=None, actor_user_id=owner_id,
+        model_ref="platform-provider/model-a", operation="chapter_generation",
+        provider_request_id="request-123", status="succeeded", latency_ms=10,
+        input_tokens=100, output_tokens=50, total_tokens=150,
+        pricing_version="price-v1", pricing_currency="USD",
+        pricing_snapshot={"version": "price-v1"}, pricing_effective_at=1,
+        input_cost="0.01", output_cost="0.02", total_cost="0.03",
+        pricing_status="estimated",
+    )
+    records = [{
+        "id": "billing-row-1", "request_id": "request-123",
+        "model": "platform-provider/model-a", "operation": "chapter_generation",
+        "timestamp": 1800000000, "currency": "USD", "amount": "0.035",
+        "input": 100, "output": 50,
+    }]
+    import hashlib, json
+    digest = hashlib.sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="billing.json", source_sha256=digest, records=records,
+    )
+    result = repo.reconcile_billing_import(
+        project_id=project_id, import_id=staged["import_id"], actor_user_id=owner_id,
+    )
+    assert result["counts"]["matched"] == 1
+    line = repo.list_billing_import_lines(
+        project_id=project_id, import_id=staged["import_id"], limit=10,
+    )["items"][0]
+    assert line["match_status"] == "matched"
+    assert line["discrepancy"]["cost_comparison"]["variance"] == "0.005"
+    assert repo.list_billing_reconciliation_events(
+        project_id=project_id, import_id=staged["import_id"],
+    )["total"] == 1
+    pool.close()
+
+
+def test_billing_reconciliation_does_not_guess_without_request_id(tmp_path: Path) -> None:
+    pool, repo, owner_id, project_id = _setup(tmp_path)
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="billing-feed",
+        model_provider_name="platform-provider", mapping_version="v1",
+        field_map={
+            "external_record_key": "id", "provider_request_id": "request_id",
+            "model_ref": "model", "operation": "operation", "occurred_at": "timestamp",
+            "currency": "currency", "amount": "amount",
+        },
+    )
+    records = [{
+        "id": "billing-row-no-id", "model": "platform-provider/model-a",
+        "operation": "chapter_generation", "timestamp": 1800000000,
+        "currency": "USD", "amount": "0.03",
+    }]
+    import hashlib, json
+    digest = hashlib.sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="billing.json", source_sha256=digest, records=records,
+    )
+    result = repo.reconcile_billing_import(
+        project_id=project_id, import_id=staged["import_id"], actor_user_id=owner_id,
+    )
+    assert result["counts"]["unmatched"] == 1
+    line = repo.list_billing_import_lines(
+        project_id=project_id, import_id=staged["import_id"], limit=10,
+    )["items"][0]
+    assert line["discrepancy"]["reason"] == "provider_request_id_missing"
+    pool.close()
