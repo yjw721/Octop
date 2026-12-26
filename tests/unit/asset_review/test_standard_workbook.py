@@ -334,6 +334,30 @@ def test_parser_uses_institution_profile_for_sheet_roles_and_field_aliases() -> 
     )
 
 
+@pytest.mark.parametrize(
+    "value",
+    [True, 1.5, "10", None, 0, -1],
+)
+def test_profile_rejects_non_integer_or_non_positive_limits(value: object) -> None:
+    with pytest.raises(ValueError, match="must be an integer|must be positive"):
+        WorkbookImportProfile.from_mapping({"max_rows_per_sheet": value})
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        {"field_name_columns": ["Field Name", 7]},
+        {"sheet_roles": {"dictionary": ["Field Catalog", 7]}},
+        {"sheet_roles": {7: ["Field Catalog"]}},
+        {"responsibility_header": ""},
+        {"responsibility_header": 7},
+    ],
+)
+def test_profile_rejects_malformed_string_configuration(profile: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        WorkbookImportProfile.from_mapping(profile)
+
+
 def test_profile_configures_dictionary_field_name_columns() -> None:
     profile = WorkbookImportProfile.from_mapping(
         {
