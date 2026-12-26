@@ -2,7 +2,7 @@
 ALTER TABLE asset_review_model_invocations ADD COLUMN IF NOT EXISTS cached_input_tokens BIGINT;
 ALTER TABLE asset_review_model_invocations ADD COLUMN IF NOT EXISTS pricing_version TEXT NOT NULL DEFAULT '';
 ALTER TABLE asset_review_model_invocations ADD COLUMN IF NOT EXISTS pricing_currency TEXT NOT NULL DEFAULT '';
-ALTER TABLE asset_review_model_invocations ADD COLUMN IF NOT EXISTS pricing_snapshot_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE asset_review_model_invocations ADD COLUMN IF NOT EXISTS pricing_snapshot_json TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE asset_review_model_invocations ADD COLUMN IF NOT EXISTS pricing_effective_at BIGINT;
 ALTER TABLE asset_review_model_invocations ADD COLUMN IF NOT EXISTS input_cost TEXT;
 ALTER TABLE asset_review_model_invocations ADD COLUMN IF NOT EXISTS output_cost TEXT;
