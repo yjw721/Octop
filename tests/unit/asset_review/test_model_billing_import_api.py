@@ -107,6 +107,13 @@ async def test_billing_import_api_enforces_project_scope_and_manager_writes(
         user=_user(owner_id),
     )
     import_id = result["import"]["import_id"]
+    repeated = await create_project_billing_import(
+        project_id=project_id,
+        body=body,
+        server=server,
+        user=_user(owner_id),
+    )
+    assert repeated["import"]["import_id"] == import_id
     lines = await list_project_billing_import_lines(
         project_id=project_id,
         import_id=import_id,
