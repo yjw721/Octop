@@ -55,9 +55,15 @@ def build_chapter_generation_handler(server: Any):
             generate_report_section,
         )
 
+        model_ref = task_input.get("model_ref")
+        if model_ref is not None and not isinstance(model_ref, str):
+            raise ValueError("model_ref must be a string when supplied")
+        allow_remote_model = task_input.get("allow_remote_model", False)
+        if not isinstance(allow_remote_model, bool):
+            raise ValueError("allow_remote_model must be a boolean")
         body = ChapterGenerate(
-            model_ref=task_input.get("model_ref"),
-            allow_remote_model=bool(task_input.get("allow_remote_model", False)),
+            model_ref=model_ref,
+            allow_remote_model=allow_remote_model,
         )
         result = await generate_report_section(
             report_id=report_id,
