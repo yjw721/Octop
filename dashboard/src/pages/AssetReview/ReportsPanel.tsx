@@ -10,14 +10,16 @@ import {
   type AssetReviewReportWorkflowEvent,
   type AssetReviewReportSection,
   type AssetReviewReportTemplate,
+  type AssetReviewProjectMember,
 } from "../../api/modules/assetReview";
 import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
 
-type Props = { projectId: string; businessType: string };
+type Props = { projectId: string; businessType: string; memberRole?: string };
 
-export default function ReportsPanel({ projectId, businessType }: Props) {
+export default function ReportsPanel({ projectId, businessType, memberRole }: Props) {
   const [templates, setTemplates] = useState<AssetReviewReportTemplate[]>([]);
   const [reports, setReports] = useState<AssetReviewReport[]>([]);
+  const [projectMembers, setProjectMembers] = useState<AssetReviewProjectMember[]>([]);
   const [templateId, setTemplateId] = useState<string>();
   const [subjectKey, setSubjectKey] = useState("");
   const [periodKey, setPeriodKey] = useState("");
@@ -48,9 +50,10 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [templateResult, reportResult] = await Promise.all([
+      const [templateResult, reportResult, memberResult] = await Promise.all([
         assetReviewApi.listReportTemplates(projectId),
         assetReviewApi.listReports(projectId),
+        assetReviewApi.listProjectMembers(projectId),
       ]);
       const available = templateResult.items.filter(
         (item) => item.status === "published" && item.business_type === businessType,
@@ -59,6 +62,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
       setTemplateId((current) => current && available.some((item) => item.template_id === current)
         ? current : available[0]?.template_id);
       setReports(reportResult.items);
+      setProjectMembers(memberResult.items);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "报告草稿列表加载失败");
     } finally {
@@ -319,6 +323,13 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
           const detail = reportDetails[row.report_id];
           if (!detail) return <Typography.Text type="secondary">正在加载章节信息…</Typography.Text>;
           const canEditReport = ["drafting", "rectification"].includes(detail.workflow_status);
+          const canManageReviewAssignment = memberRole === "project_owner";
+          const reviewerOptions = projectMembers
+            .filter((member) => member.role === "independent_reviewer" && !member.disabled)
+            .map((member) => ({
+              value: String(member.user_id),
+              label: `${member.display_name || member.username || `用户 ${member.user_id}`}（${member.username || member.user_id}）`,
+            }));
           const reviewerIdValue = reviewerInputs[row.report_id] ?? String(detail.reviewer_user_id ?? "");
           const statusLabels: Record<string, string> = {
             drafting: "编写中",
@@ -354,22 +365,26 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                       登记审核问题
                     </Button>
                   ) : null}
-                  {canEditReport ? (
+                  {canEditReport && canManageReviewAssignment ? (
                     <>
-                      <Input
+                      <Select
+                        showSearch
+                        optionFilterProp="label"
+                        allowClear
                         size="small"
-                        style={{ width: 150 }}
-                        placeholder="审核人用户 ID"
-                        value={reviewerIdValue}
-                        onChange={(event) => setReviewerInputs((current) => ({
-                          ...current, [row.report_id]: event.target.value,
+                        style={{ width: 280 }}
+                        placeholder="选择项目独立审核人"
+                        value={reviewerIdValue || undefined}
+                        options={reviewerOptions}
+                        onChange={(value) => setReviewerInputs((current) => ({
+                          ...current, [row.report_id]: value ?? "",
                         }))}
                       />
                       <Button
                         size="small"
                         type="primary"
                         loading={transitioningReport === row.report_id}
-                        disabled={!/^\d+$/.test(reviewerIdValue)}
+                        disabled={!reviewerIdValue || !reviewerOptions.some((option) => option.value === reviewerIdValue)}
                         onClick={() => {
                           void (async () => {
                             setTransitioningReport(row.report_id);
@@ -394,15 +409,19 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                       </Button>
                     </>
                   ) : null}
-                  {["submitted", "in_review"].includes(detail.workflow_status) ? (
+                  {canManageReviewAssignment && ["submitted", "in_review"].includes(detail.workflow_status) ? (
                     <>
-                      <Input
+                      <Select
+                        showSearch
+                        optionFilterProp="label"
+                        allowClear
                         size="small"
-                        style={{ width: 150 }}
-                        placeholder="新审核人用户 ID"
-                        value={reviewerInputs[row.report_id] ?? ""}
-                        onChange={(event) => setReviewerInputs((current) => ({
-                          ...current, [row.report_id]: event.target.value,
+                        style={{ width: 280 }}
+                        placeholder="选择新的独立审核人"
+                        value={reviewerInputs[row.report_id] ?? undefined}
+                        options={reviewerOptions.filter((option) => option.value !== String(detail.reviewer_user_id ?? ""))}
+                        onChange={(value) => setReviewerInputs((current) => ({
+                          ...current, [row.report_id]: value ?? "",
                         }))}
                       />
                       <Input
@@ -417,7 +436,7 @@ export default function ReportsPanel({ projectId, businessType }: Props) {
                       <Button
                         size="small"
                         loading={transitioningReport === row.report_id}
-                        disabled={!/^\d+$/.test(reviewerInputs[row.report_id] ?? "") || !(handoverComments[row.report_id] ?? "").trim()}
+                        disabled={!reviewerInputs[row.report_id] || !reviewerOptions.some((option) => option.value === reviewerInputs[row.report_id]) || !(handoverComments[row.report_id] ?? "").trim()}
                         onClick={() => {
                           void (async () => {
                             setTransitioningReport(row.report_id);
