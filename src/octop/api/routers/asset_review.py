@@ -128,6 +128,12 @@ class BillingReviewTaskGenerate(BaseModel):
     import_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
+class BillingReviewTaskBulkAssign(BaseModel):
+    task_ids: list[str] = Field(min_length=1, max_length=100)
+    assigned_to: int = Field(ge=1)
+    comment: str = Field(default="", max_length=4000)
+
+
 class BillingReviewTaskWrite(BaseModel):
     assigned_to: int | None = Field(default=None, ge=1)
     status: str | None = Field(
@@ -2431,6 +2437,32 @@ async def list_project_billing_review_tasks(
             project_id=project_id, status=status, assigned_to=assigned_to,
             import_id=import_id, limit=limit, offset=offset,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/billing-review-tasks/bulk-assign")
+async def bulk_assign_project_billing_review_tasks(
+    project_id: str, body: BillingReviewTaskBulkAssign,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    members = {
+        int(item["user_id"]): item
+        for item in repo.list_project_members(project_id)
+    }
+    assignee = members.get(body.assigned_to)
+    if assignee is None or assignee.get("disabled"):
+        raise HTTPException(status_code=422, detail="assignee must be an active project member")
+    try:
+        return repo.bulk_assign_billing_review_tasks(
+            project_id=project_id, actor_user_id=user.id,
+            task_ids=body.task_ids, assigned_to=body.assigned_to, comment=body.comment,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
