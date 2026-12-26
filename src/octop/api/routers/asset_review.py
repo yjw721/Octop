@@ -1539,6 +1539,34 @@ async def list_project_model_invocations(
     }
 
 
+@router.get("/projects/{project_id}/model-invocation-summary")
+async def list_project_model_invocation_summary(
+    project_id: str,
+    report_id: str | None = None,
+    created_after: int | None = None,
+    created_before: int | None = None,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Return aggregated model telemetry for authorized project members."""
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if report_id:
+        report = repo.get_report(report_id)
+        if report is None or str(report.get("project_id")) != project_id:
+            raise HTTPException(status_code=404, detail="report not found")
+    try:
+        summary = repo.summarize_model_invocations(
+            project_id=project_id,
+            report_id=report_id,
+            created_after=created_after,
+            created_before=created_before,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"summary": summary}
+
+
 @router.get("/projects/{project_id}/reports")
 async def list_project_reports(
     project_id: str, server: OctopServer = Depends(get_server), user: User = Depends(current_user)
