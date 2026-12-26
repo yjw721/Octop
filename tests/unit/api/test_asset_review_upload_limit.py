@@ -5,7 +5,11 @@ from __future__ import annotations
 import pytest
 from fastapi import HTTPException
 
-from octop.api.routers.asset_review import _read_billing_request_body
+from octop.api.routers.asset_review import (
+    _asset_review_max_upload_bytes,
+    _read_billing_request_body,
+)
+from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 
 
 class _ChunkedRequest:
@@ -81,3 +85,27 @@ async def test_billing_request_body_rejects_malformed_content_length() -> None:
 
     assert exc_info.value.status_code == 400
     assert request.consumed == 0
+
+
+def test_upload_limit_resolution_uses_positive_integer_configuration() -> None:
+    from types import SimpleNamespace
+
+    server = SimpleNamespace(services=SimpleNamespace(config=SimpleNamespace(max_upload_bytes=12345)))
+
+    assert _asset_review_max_upload_bytes(server) == 12345
+
+
+def test_upload_limit_resolution_does_not_treat_boolean_as_integer() -> None:
+    from types import SimpleNamespace
+
+    server = SimpleNamespace(services=SimpleNamespace(config=SimpleNamespace(max_upload_bytes=True)))
+
+    assert _asset_review_max_upload_bytes(server) == upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+
+
+def test_upload_limit_resolution_falls_back_for_non_positive_values() -> None:
+    from types import SimpleNamespace
+
+    for configured in (None, 0, -1, "4096"):
+        server = SimpleNamespace(services=SimpleNamespace(config=SimpleNamespace(max_upload_bytes=configured)))
+        assert _asset_review_max_upload_bytes(server) == upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
