@@ -3946,6 +3946,122 @@ class AssetReviewRepo:
                 "total": int(total["total"] if total is not None else 0),
                 "limit": limit, "offset": offset}
 
+    def create_billing_review_task_note(
+        self, *, project_id: str, task_id: str, note_id: str,
+        created_by: int, note_type: str, content: str,
+        parent_note_id: str | None = None,
+        evidence_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        allowed_types = {"review", "reply", "decision"}
+        if note_type not in allowed_types:
+            raise ValueError("unsupported billing review note type")
+        content = content.strip()
+        if not content or len(content) > 10000:
+            raise ValueError("billing review note must contain 1 to 10000 characters")
+        normalized_evidence_ids = list(dict.fromkeys(evidence_ids or []))
+        if len(normalized_evidence_ids) > 50:
+            raise ValueError("a billing review note can reference at most 50 evidence files")
+        if evidence_ids is not None and len(normalized_evidence_ids) != len(evidence_ids):
+            raise ValueError("evidence IDs must be unique")
+        now = now_ts()
+        with self._db.transaction() as conn:
+            task = conn.execute(
+                "SELECT task_id FROM asset_review_billing_review_tasks "
+                "WHERE project_id = ? AND task_id = ?",
+                (project_id, task_id),
+            ).fetchone()
+            if task is None:
+                raise LookupError("billing review task not found")
+            if parent_note_id is not None:
+                parent = conn.execute(
+                    "SELECT note_id FROM asset_review_billing_review_task_notes "
+                    "WHERE project_id = ? AND task_id = ? AND note_id = ?",
+                    (project_id, task_id, parent_note_id),
+                ).fetchone()
+                if parent is None:
+                    raise LookupError("parent billing review note not found")
+            if normalized_evidence_ids:
+                placeholders = ", ".join("?" for _ in normalized_evidence_ids)
+                evidence_rows = conn.execute(
+                    "SELECT evidence_id FROM asset_review_billing_review_task_evidence "
+                    f"WHERE project_id = ? AND task_id = ? AND evidence_id IN ({placeholders})",
+                    (project_id, task_id, *normalized_evidence_ids),
+                ).fetchall()
+                found = {str(row["evidence_id"]) for row in evidence_rows}
+                missing = set(normalized_evidence_ids) - found
+                if missing:
+                    raise LookupError("one or more billing review evidence files were not found")
+            conn.execute(
+                "INSERT INTO asset_review_billing_review_task_notes "
+                "(note_id, project_id, task_id, parent_note_id, note_type, content, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (note_id, project_id, task_id, parent_note_id, note_type, content, created_by, now),
+            )
+            for evidence_id in normalized_evidence_ids:
+                conn.execute(
+                    "INSERT INTO asset_review_billing_review_task_note_evidence "
+                    "(note_id, evidence_id, project_id, task_id, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (note_id, evidence_id, project_id, task_id, now),
+                )
+            row = conn.execute(
+                "SELECT * FROM asset_review_billing_review_task_notes "
+                "WHERE project_id = ? AND task_id = ? AND note_id = ?",
+                (project_id, task_id, note_id),
+            ).fetchone()
+            links = conn.execute(
+                "SELECT e.evidence_id, e.filename, e.sha256, e.byte_size "
+                "FROM asset_review_billing_review_task_note_evidence ne "
+                "JOIN asset_review_billing_review_task_evidence e "
+                "ON e.evidence_id = ne.evidence_id AND e.project_id = ne.project_id "
+                "AND e.task_id = ne.task_id "
+                "WHERE ne.project_id = ? AND ne.task_id = ? AND ne.note_id = ? "
+                "ORDER BY e.created_at, e.evidence_id",
+                (project_id, task_id, note_id),
+            ).fetchall()
+        result = dict(row)
+        result["evidence"] = [dict(item) for item in links]
+        return result
+
+    def list_billing_review_task_notes(
+        self, *, project_id: str, task_id: str, limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid billing review note pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_review_task_notes "
+                "WHERE project_id = ? AND task_id = ? "
+                "ORDER BY created_at DESC, note_id DESC LIMIT ? OFFSET ?",
+                (project_id, task_id, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_review_task_notes "
+                "WHERE project_id = ? AND task_id = ?",
+                (project_id, task_id),
+            ).fetchone()
+            items = []
+            for row in rows:
+                item = dict(row)
+                links = conn.execute(
+                    "SELECT e.evidence_id, e.filename, e.sha256, e.byte_size "
+                    "FROM asset_review_billing_review_task_note_evidence ne "
+                    "JOIN asset_review_billing_review_task_evidence e "
+                    "ON e.evidence_id = ne.evidence_id AND e.project_id = ne.project_id "
+                    "AND e.task_id = ne.task_id "
+                    "WHERE ne.project_id = ? AND ne.task_id = ? AND ne.note_id = ? "
+                    "ORDER BY e.created_at, e.evidence_id",
+                    (project_id, task_id, item["note_id"]),
+                ).fetchall()
+                item["evidence"] = [dict(link) for link in links]
+                items.append(item)
+        return {
+            "items": items,
+            "total": int(total["total"] if total is not None else 0),
+            "limit": limit,
+            "offset": offset,
+        }
+
     def create_billing_review_task_evidence(
         self, *, project_id: str, task_id: str, evidence_id: str,
         uploaded_by: int, filename: str, media_type: str, byte_size: int,
