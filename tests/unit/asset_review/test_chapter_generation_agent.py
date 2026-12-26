@@ -136,3 +136,25 @@ def test_chapter_agent_registration_uses_configurable_agent_type():
         "section_code",
         "actor_user_id",
     ]
+
+
+@pytest.mark.asyncio
+async def test_chapter_handler_rejects_non_boolean_remote_model_flag():
+    server = SimpleNamespace(
+        app_runtime=SimpleNamespace(
+            user_manager=UserManagerStub(object(), SimpleNamespace(disabled=False))
+        )
+    )
+    handler = build_chapter_generation_handler(server)
+
+    with pytest.raises(ValueError, match="must be a boolean"):
+        await handler(
+            {
+                "input": {
+                    "report_id": "report-1",
+                    "section_code": "section-a",
+                    "actor_user_id": 17,
+                    "allow_remote_model": "false",
+                }
+            }
+        )
