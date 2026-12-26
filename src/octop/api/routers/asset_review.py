@@ -100,7 +100,7 @@ class BillingMappingWrite(BaseModel):
     model_provider_name: str = Field(default="", max_length=100)
     mapping_version: str = Field(min_length=1, max_length=100)
     field_map: dict[str, str] = Field(min_length=1)
-    enabled: bool = True
+    enabled: bool = False
 
 
 class BillingImportWrite(BaseModel):
@@ -1726,6 +1726,11 @@ async def save_project_billing_mapping_profile(
 ) -> dict[str, Any]:
     repo = _repo(server)
     _require_project_manager(repo, project_id, user)
+    if body.enabled:
+        raise HTTPException(
+            status_code=422,
+            detail="new mapping versions must be validated and published through the publish endpoint",
+        )
     try:
         profile = repo.save_billing_mapping_profile(
             project_id=project_id,
@@ -1734,7 +1739,7 @@ async def save_project_billing_mapping_profile(
             mapping_version=body.mapping_version,
             field_map=body.field_map,
             model_provider_name=body.model_provider_name,
-            enabled=body.enabled,
+            enabled=False,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="project not found") from exc
