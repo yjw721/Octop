@@ -2306,6 +2306,29 @@ class AssetReviewRepo:
             },
         }
 
+    def list_model_budget_revisions(
+        self, *, project_id: str, budget_id: str, limit: int = 50, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid model budget revision pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT revision_id, budget_id, project_id, actor_user_id, action, "
+                "snapshot_json, created_at FROM asset_review_model_budget_revisions "
+                "WHERE project_id = ? AND budget_id = ? "
+                "ORDER BY created_at DESC, revision_id DESC LIMIT ? OFFSET ?",
+                (project_id, budget_id, limit, offset),
+            ).fetchall()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["snapshot"] = json.loads(item.pop("snapshot_json"))
+            except (TypeError, json.JSONDecodeError):
+                item["snapshot"] = {}
+            items.append(item)
+        return items
+
     def list_model_budgets(self, *, project_id: str) -> list[dict[str, Any]]:
         with self._db.connect() as conn:
             rows = conn.execute(
@@ -2366,7 +2389,7 @@ class AssetReviewRepo:
         with self._db.transaction() as conn:
             if budget_id is not None:
                 existing = conn.execute(
-                    "SELECT budget_id FROM asset_review_model_budgets "
+                    "SELECT * FROM asset_review_model_budgets "
                     "WHERE budget_id = ? AND project_id = ?",
                     (target_id, project_id),
                 ).fetchone()
@@ -2411,6 +2434,29 @@ class AssetReviewRepo:
                 "SELECT * FROM asset_review_model_budgets WHERE budget_id = ? AND project_id = ?",
                 (target_id, project_id),
             ).fetchone()
+            snapshot = {
+                "currency": str(row["currency"]),
+                "budget_amount": str(row["budget_amount"]),
+                "period_start": int(row["period_start"]),
+                "period_end": int(row["period_end"]),
+                "alert_thresholds": json.loads(row["alert_thresholds_json"]),
+                "enabled": bool(row["enabled"]),
+            }
+            if budget_id is None:
+                action = "created"
+            elif bool(existing["enabled"]) != bool(row["enabled"]):
+                action = "enabled" if bool(row["enabled"]) else "disabled"
+            else:
+                action = "updated"
+            conn.execute(
+                "INSERT INTO asset_review_model_budget_revisions "
+                "(revision_id, budget_id, project_id, actor_user_id, action, snapshot_json, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    new_ulid(), target_id, project_id, actor_user_id, action,
+                    json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")), now,
+                ),
+            )
         item = dict(row)
         item["enabled"] = bool(item["enabled"])
         item["alert_thresholds"] = json.loads(item.pop("alert_thresholds_json"))
