@@ -141,3 +141,21 @@ retains the established run representation for backward compatibility; the
 detail endpoint remains the canonical way to refresh a single task's latest
 node and event state. Pagination limits result count, but it does not yet
 replace the per-run detail hydration with a dedicated summary projection.
+
+
+## Workflow task-center summary projection
+
+The project workflow-run list now uses a dedicated summary query rather than
+calling the full run-detail loader for every row. It returns task identity,
+workflow/project/report references, creator, status and lifecycle timestamps,
+node counts by execution state, and the latest event timestamp. It deliberately
+omits workflow input/configuration, node output payloads and event payloads.
+This reduces per-page database round trips and avoids placing potentially
+sensitive task input or output data in list responses.
+
+The Dashboard report workspace now includes an Agent background-task panel
+with status filtering, bounded previous/next page navigation and expandable
+task details. Detail expansion calls the authorized single-run endpoint and
+shows node state/attempts/failure text plus event type, actor and timestamp;
+it does not render raw node outputs or event payloads. Project membership
+authorization remains enforced by the API for both list and detail requests.
