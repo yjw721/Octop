@@ -2457,7 +2457,10 @@ async def update_project_billing_review_task(
         current = repo.get_billing_review_task(project_id=project_id, task_id=task_id)
         if current is None:
             raise HTTPException(status_code=404, detail="billing review task not found")
-        if not user.is_admin and not update_assignee and current.get("assigned_to") != user.id:
+        project_role = repo.get_project_member_role(project_id, user.id)
+        if not user.is_admin and not update_assignee and (
+            current.get("assigned_to") != user.id and project_role != "project_owner"
+        ):
             raise HTTPException(status_code=403, detail="only the assignee or project owner can update this task")
         return repo.update_billing_review_task(
             project_id=project_id, task_id=task_id, actor_user_id=user.id,
