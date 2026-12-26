@@ -470,6 +470,31 @@ export interface AssetReviewReportTemplate {
   published_at?: number | null;
 }
 
+export interface AssetReviewBillingAnalytics {
+  project_id: string;
+  total_lines: number;
+  match_status_counts: Record<string, number>;
+  by_provider_model_currency: Array<{
+    provider_key: string; model_ref: string; currency: string; line_count: number;
+    match_status_counts: Record<string, number>; billed_amount: string;
+    billed_amount_count: number; comparable_estimated_cost: string;
+    comparable_cost_count: number; amount_delta: string; amount_comparison_count: number;
+    cost_unavailable_count: number; currency_mismatch_count: number;
+    input_token_delta: number; input_token_comparison_count: number;
+    output_token_delta: number; output_token_comparison_count: number;
+    token_unavailable_count: number;
+  }>;
+  by_currency: Array<{
+    currency: string; billed_amount: string; billed_line_count: number;
+    comparable_estimated_cost: string; comparable_cost_count: number;
+    amount_delta: string; amount_comparison_count: number;
+  }>;
+  discrepancy_reason_counts: Record<string, number>;
+  billing_only_line_count: number;
+  platform_only_invocation_count: number;
+  comparison_policy: Record<string, boolean>;
+}
+
 export const assetReviewApi = {
   listProjects: () =>
     request<{ items: AssetReviewProject[] }>("/asset-review/projects"),
@@ -1188,6 +1213,28 @@ export const assetReviewApi = {
     }),
   downloadReportTemplate: (templateId: string) =>
     requestBlob(`/asset-review/templates/${encodeURIComponent(templateId)}/source`),
+  getBillingAnalytics: (
+    projectId: string,
+    filters: {
+      providerKey?: string; mappingId?: string; importId?: string;
+      modelRef?: string; currency?: string; matchStatus?: string;
+      createdAfter?: number; createdBefore?: number;
+    } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (filters.providerKey) params.set("provider_key", filters.providerKey);
+    if (filters.mappingId) params.set("mapping_id", filters.mappingId);
+    if (filters.importId) params.set("import_id", filters.importId);
+    if (filters.modelRef) params.set("model_ref", filters.modelRef);
+    if (filters.currency) params.set("currency", filters.currency);
+    if (filters.matchStatus) params.set("match_status", filters.matchStatus);
+    if (filters.createdAfter !== undefined) params.set("created_after", String(filters.createdAfter));
+    if (filters.createdBefore !== undefined) params.set("created_before", String(filters.createdBefore));
+    const query = params.toString();
+    return request<AssetReviewBillingAnalytics>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-analytics${query ? `?${query}` : ""}`,
+    );
+  },
   reviewFact: (
     factVersionId: string,
     decision: "confirmed" | "rejected",
