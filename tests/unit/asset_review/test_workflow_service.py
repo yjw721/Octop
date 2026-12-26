@@ -68,3 +68,36 @@ def test_worker_service_accepts_live_agent_registry() -> None:
     )
 
     assert service.worker_id == "registry-backed-worker"
+
+
+@pytest.mark.asyncio
+async def test_worker_service_refuses_to_start_without_registered_handlers() -> None:
+    service = WorkflowWorkerService(
+        repository=EmptyWorkflowRepository(),
+        handlers={},
+        worker_id="empty-registry-worker",
+    )
+
+    with pytest.raises(RuntimeError, match="at least one registered agent handler"):
+        await service.start()
+
+    assert not service.running
+
+
+@pytest.mark.asyncio
+async def test_worker_service_can_start_after_registry_is_populated() -> None:
+    registry = AgentRegistry()
+    service = WorkflowWorkerService(
+        repository=EmptyWorkflowRepository(),
+        handlers=registry,
+        worker_id="late-bound-registry-worker",
+        idle_poll_seconds=0.05,
+    )
+
+    with pytest.raises(RuntimeError, match="at least one registered agent handler"):
+        await service.start()
+
+    registry.register(AgentDefinition(agent_type="configured.agent", handler=_handler))
+    await service.start()
+    assert service.running
+    await asyncio.wait_for(service.stop(), timeout=1)
