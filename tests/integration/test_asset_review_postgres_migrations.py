@@ -65,7 +65,7 @@ def test_asset_review_postgres_migrations_033_through_050() -> None:
             replay_migrations = {
                 version_number: path
                 for version_number, path in migrations
-                if version_number in {41, 42, 43, 44, 45, 46, 47, 48, 49}
+                if version_number in {41, 42, 43, 44, 45, 46, 47, 48, 49, 50}
             }
             for version_number in (41, 42, 43, 44, 45, 46, 47, 48, 49, 50):
                 with conn.transaction():
