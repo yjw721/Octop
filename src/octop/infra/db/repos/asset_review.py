@@ -5047,3 +5047,236 @@ class AssetReviewRepo:
             item["missing_field_codes"] = json.loads(item.pop("missing_field_codes_json") or "[]")
             result["sections"].append(item)
         return result
+
+
+    def summarize_billing_imports(
+        self,
+        *,
+        project_id: str,
+        provider_key: str | None = None,
+        mapping_id: str | None = None,
+        import_id: str | None = None,
+        model_ref: str | None = None,
+        currency: str | None = None,
+        match_status: str | None = None,
+        created_after: int | None = None,
+        created_before: int | None = None,
+    ) -> dict[str, Any]:
+        """Summarize staged billing and linked invocation telemetry without cross-currency totals."""
+        from decimal import Decimal, InvalidOperation
+
+        if not project_id.strip():
+            raise ValueError("project_id is required")
+        if created_after is not None and created_after < 0:
+            raise ValueError("created_after cannot be negative")
+        if created_before is not None and created_before < 0:
+            raise ValueError("created_before cannot be negative")
+        if (
+            created_after is not None
+            and created_before is not None
+            and created_after >= created_before
+        ):
+            raise ValueError("created_after must be earlier than created_before")
+        allowed_statuses = {
+            "pending", "matched", "ambiguous", "unmatched", "mismatch", "ignored"
+        }
+        if match_status is not None and match_status not in allowed_statuses:
+            raise ValueError("unsupported billing line match status")
+
+        where = ["l.project_id = ?"]
+        params: list[Any] = [project_id]
+        for column, value in (
+            ("i.provider_key", provider_key),
+            ("i.mapping_id", mapping_id),
+            ("i.import_id", import_id),
+            ("l.model_ref", model_ref),
+            ("l.currency", currency),
+            ("l.match_status", match_status),
+        ):
+            if value is not None:
+                where.append(f"{column} = ?")
+                params.append(value)
+        if created_after is not None:
+            where.append("i.created_at >= ?")
+            params.append(int(created_after))
+        if created_before is not None:
+            where.append("i.created_at < ?")
+            params.append(int(created_before))
+
+        query = (
+            "SELECT l.line_id, l.model_ref, l.operation, l.currency, l.amount, "
+            "l.input_tokens AS billed_input_tokens, l.output_tokens AS billed_output_tokens, "
+            "l.match_status, l.matched_invocation_id, l.discrepancy_json, "
+            "i.provider_key, i.mapping_id, i.import_id, "
+            "v.pricing_status, v.pricing_currency, v.total_cost, "
+            "v.input_tokens AS platform_input_tokens, "
+            "v.output_tokens AS platform_output_tokens "
+            "FROM asset_review_billing_import_lines l "
+            "JOIN asset_review_billing_imports i "
+            "ON i.project_id = l.project_id AND i.import_id = l.import_id "
+            "LEFT JOIN asset_review_model_invocations v "
+            "ON v.project_id = l.project_id "
+            "AND v.invocation_id = l.matched_invocation_id WHERE "
+            + " AND ".join(where)
+            + " ORDER BY i.provider_key, l.model_ref, l.currency, l.record_index"
+        )
+        with self._db.connect() as conn:
+            rows = conn.execute(query, tuple(params)).fetchall()
+            platform_where = ["v.project_id = ?", "NOT EXISTS ("
+                "SELECT 1 FROM asset_review_billing_import_lines l "
+                "WHERE l.project_id = v.project_id "
+                "AND l.matched_invocation_id = v.invocation_id)"]
+            platform_params: list[Any] = [project_id]
+            if created_after is not None:
+                platform_where.append("v.created_at >= ?")
+                platform_params.append(int(created_after))
+            if created_before is not None:
+                platform_where.append("v.created_at < ?")
+                platform_params.append(int(created_before))
+            if model_ref is not None:
+                platform_where.append("v.model_ref = ?")
+                platform_params.append(model_ref)
+            platform_only_row = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_model_invocations v WHERE "
+                + " AND ".join(platform_where),
+                tuple(platform_params),
+            ).fetchone()
+
+        status_counts = {status: 0 for status in sorted(allowed_statuses)}
+        groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+        discrepancy_reasons: dict[str, int] = {}
+        totals_by_currency: dict[str, dict[str, Any]] = {}
+        for raw in rows:
+            item = dict(raw)
+            status = str(item["match_status"])
+            status_counts[status] = status_counts.get(status, 0) + 1
+            currency_code = str(item["currency"] or "").strip()
+            provider = str(item["provider_key"])
+            model = str(item["model_ref"] or "")
+            key = (provider, model, currency_code)
+            group = groups.setdefault(
+                key,
+                {
+                    "provider_key": provider,
+                    "model_ref": model,
+                    "currency": currency_code,
+                    "line_count": 0,
+                    "match_status_counts": {name: 0 for name in sorted(allowed_statuses)},
+                    "billed_amount": Decimal(0),
+                    "billed_amount_count": 0,
+                    "comparable_estimated_cost": Decimal(0),
+                    "comparable_cost_count": 0,
+                    "amount_delta": Decimal(0),
+                    "amount_comparison_count": 0,
+                    "cost_unavailable_count": 0,
+                    "currency_mismatch_count": 0,
+                    "input_token_delta": 0,
+                    "input_token_comparison_count": 0,
+                    "output_token_delta": 0,
+                    "output_token_comparison_count": 0,
+                    "token_unavailable_count": 0,
+                },
+            )
+            group["line_count"] += 1
+            group["match_status_counts"][status] += 1
+            if item["amount"] is not None and currency_code:
+                try:
+                    billed = Decimal(str(item["amount"]))
+                except InvalidOperation:
+                    billed = None
+                if billed is not None:
+                    group["billed_amount"] += billed
+                    group["billed_amount_count"] += 1
+                    currency_total = totals_by_currency.setdefault(
+                        currency_code,
+                        {
+                            "currency": currency_code,
+                            "billed_amount": Decimal(0),
+                            "billed_line_count": 0,
+                            "comparable_estimated_cost": Decimal(0),
+                            "comparable_cost_count": 0,
+                            "amount_delta": Decimal(0),
+                            "amount_comparison_count": 0,
+                        },
+                    )
+                    currency_total["billed_amount"] += billed
+                    currency_total["billed_line_count"] += 1
+                    if item["matched_invocation_id"]:
+                        if item["pricing_status"] == "estimated" and item["total_cost"] is not None:
+                            if str(item["pricing_currency"] or "") == currency_code:
+                                estimated = Decimal(str(item["total_cost"]))
+                                delta = billed - estimated
+                                group["comparable_estimated_cost"] += estimated
+                                group["comparable_cost_count"] += 1
+                                group["amount_delta"] += delta
+                                group["amount_comparison_count"] += 1
+                                currency_total["comparable_estimated_cost"] += estimated
+                                currency_total["comparable_cost_count"] += 1
+                                currency_total["amount_delta"] += delta
+                                currency_total["amount_comparison_count"] += 1
+                            else:
+                                group["currency_mismatch_count"] += 1
+                        else:
+                            group["cost_unavailable_count"] += 1
+            billed_input = item["billed_input_tokens"]
+            platform_input = item["platform_input_tokens"]
+            billed_output = item["billed_output_tokens"]
+            platform_output = item["platform_output_tokens"]
+            if item["matched_invocation_id"]:
+                if billed_input is not None and platform_input is not None:
+                    group["input_token_delta"] += int(billed_input) - int(platform_input)
+                    group["input_token_comparison_count"] += 1
+                if billed_output is not None and platform_output is not None:
+                    group["output_token_delta"] += int(billed_output) - int(platform_output)
+                    group["output_token_comparison_count"] += 1
+                if billed_input is None or platform_input is None or billed_output is None or platform_output is None:
+                    group["token_unavailable_count"] += 1
+            discrepancy = json.loads(item["discrepancy_json"] or "{}")
+            reason = str(discrepancy.get("reason") or "")
+            if reason:
+                discrepancy_reasons[reason] = discrepancy_reasons.get(reason, 0) + 1
+
+        def serialize_group(group: dict[str, Any]) -> dict[str, Any]:
+            result = dict(group)
+            for field in (
+                "billed_amount", "comparable_estimated_cost", "amount_delta"
+            ):
+                if isinstance(result.get(field), Decimal):
+                    result[field] = format(result[field], "f")
+            return result
+
+        return {
+            "project_id": project_id,
+            "filters": {
+                "provider_key": provider_key,
+                "mapping_id": mapping_id,
+                "import_id": import_id,
+                "model_ref": model_ref,
+                "currency": currency,
+                "match_status": match_status,
+                "created_after": created_after,
+                "created_before": created_before,
+            },
+            "total_lines": len(rows),
+            "match_status_counts": status_counts,
+            "by_provider_model_currency": [
+                serialize_group(groups[key]) for key in sorted(groups)
+            ],
+            "by_currency": [
+                serialize_group(totals_by_currency[key])
+                for key in sorted(totals_by_currency)
+            ],
+            "discrepancy_reason_counts": discrepancy_reasons,
+            "billing_only_line_count": status_counts.get("unmatched", 0)
+            + status_counts.get("ambiguous", 0),
+            "platform_only_invocation_count": int(
+                platform_only_row["total"] if platform_only_row is not None else 0
+            ),
+            "comparison_policy": {
+                "currency_isolation": True,
+                "estimated_cost_requires_estimated_status_and_matching_currency": True,
+                "missing_cost_is_not_zero": True,
+                "token_comparison_requires_both_values": True,
+                "platform_only_invocations_are_project_scoped": True,
+            },
+        }
