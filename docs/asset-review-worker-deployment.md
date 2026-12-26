@@ -518,3 +518,29 @@ billing adjustments; these require explicit future pricing dimensions and
 provider billing reconciliation before the result can be treated as an invoice.
 This increment is a configuration/estimation foundation and is not yet wired
 into the model invocation write path or dashboard.
+
+
+## Versioned model cost persistence (migration 050)
+
+Model invocation rows can retain the exact pricing context used for an estimate:
+pricing version, currency, effective timestamp, immutable rate snapshot, cached
+input token count, per-category cost strings, total cost and pricing status.
+Amounts are stored as decimal text to avoid SQLite floating-point aggregation
+and preserve decimal representation across SQLite/PostgreSQL. The snapshot
+contains pricing metadata only, never prompts or model responses.
+
+The repository accepts explicit pricing results; it does not invent vendor
+prices or infer rates from provider names. Existing invocations and calls
+without an applicable configured price remain not_estimated. Calls with
+incomplete usage can be marked usage_incomplete; missing effective pricing can
+be marked pricing_unavailable. These states are not treated as zero cost.
+
+The project cost-summary API returns estimates grouped by currency, then model
+and pricing version. It never adds USD to EUR or other currencies. Totals use
+decimal arithmetic and are application estimates only, not provider invoices,
+taxes, discounts, foreign-exchange conversion or settled charges.
+
+The live chapter-generation invocation path is not yet wired to a
+deployment-provided ModelPricingRegistry. This increment establishes the
+storage and reporting contract first; live calls may remain unpriced until
+explicit registry injection and usage-metadata normalization are implemented.
