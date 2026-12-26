@@ -7,12 +7,16 @@ import type {
   AssetReviewBillingImport,
   AssetReviewBillingImportLine,
   AssetReviewBillingMapping,
+  AssetReviewBillingMappingEvent,
 } from "../../api/modules/assetReview";
 
 const { TextArea } = Input;
 
 export default function ModelBillingPanel({ projectId }: { projectId: string }) {
   const [mappings, setMappings] = useState<AssetReviewBillingMapping[]>([]);
+  const [mappingEvents, setMappingEvents] = useState<AssetReviewBillingMappingEvent[]>([]);
+  const [mappingHistoryOpen, setMappingHistoryOpen] = useState(false);
+  const [mappingHistoryLoading, setMappingHistoryLoading] = useState(false);
   const [imports, setImports] = useState<AssetReviewBillingImport[]>([]);
   const [mappingLoading, setMappingLoading] = useState(false);
   const [importLoading, setImportLoading] = useState(false);
@@ -172,6 +176,19 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     }
   };
 
+  const loadMappingHistory = async (mappingId: string) => {
+    setMappingHistoryLoading(true);
+    try {
+      const result = await assetReviewApi.listBillingMappingProfileEvents(projectId, mappingId, 100, 0);
+      setMappingEvents(result.items);
+      setMappingHistoryOpen(true);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "字段映射生命周期历史加载失败");
+    } finally {
+      setMappingHistoryLoading(false);
+    }
+  };
+
   const loadBillingHistory = async (importId: string, lineId: string) => {
     setHistoryLoading(true);
     try {
@@ -285,6 +302,23 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
           rows={4}
           placeholder={'JSON 字段映射示例：{"external_record_key":"record.id","model_ref":"model","operation":"usage.operation","occurred_at":"timestamp","currency":"billing.currency","amount":"billing.amount"}'}
         />
+        <Card size="small" title="已启用映射版本" style={{ marginTop: 12 }}>
+          <Table
+            rowKey="mapping_id"
+            size="small"
+            dataSource={mappings}
+            loading={mappingLoading}
+            pagination={false}
+            columns={[
+              { title: "账单供应商", dataIndex: "provider_key", key: "provider_key" },
+              { title: "模型供应商", dataIndex: "model_provider_name", key: "model_provider_name", render: (value?: string) => value || "—" },
+              { title: "映射版本", dataIndex: "mapping_version", key: "mapping_version" },
+              { title: "状态", dataIndex: "enabled", key: "enabled", render: (value: boolean) => <Tag color={value ? "success" : "default"}>{value ? "启用" : "停用"}</Tag> },
+              { title: "生命周期", key: "history", render: (_, row) => <Button size="small" loading={mappingHistoryLoading} onClick={() => void loadMappingHistory(row.mapping_id)}>查看历史</Button> },
+            ]}
+            locale={{ emptyText: <Empty description="暂无已启用映射版本" /> }}
+          />
+        </Card>
         <Typography.Text strong style={{ display: "block", marginTop: 16 }}>暂存账单记录</Typography.Text>
         <Space wrap style={{ display: "flex", margin: "8px 0 12px" }}>
           <Select
@@ -403,6 +437,29 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             ),
           }}
           locale={{ emptyText: <Empty description="当前批次没有账单明细" /> }}
+        />
+      </Modal>
+      <Modal
+        title="字段映射生命周期历史"
+        open={mappingHistoryOpen}
+        onCancel={() => setMappingHistoryOpen(false)}
+        footer={<Button onClick={() => setMappingHistoryOpen(false)}>关闭</Button>}
+        width={800}
+      >
+        <Table
+          rowKey="event_id"
+          size="small"
+          dataSource={mappingEvents}
+          loading={mappingHistoryLoading}
+          pagination={{ pageSize: 10 }}
+          columns={[
+            { title: "事件", dataIndex: "event_type", key: "event_type", render: (value: string) => ({ created: "创建", enabled: "启用", disabled: "停用" }[value] ?? value) },
+            { title: "原状态", dataIndex: "from_enabled", key: "from_enabled", render: (value?: boolean | null) => value == null ? "—" : value ? "启用" : "停用" },
+            { title: "新状态", dataIndex: "to_enabled", key: "to_enabled", render: (value: boolean) => value ? "启用" : "停用" },
+            { title: "操作人", dataIndex: "actor_user_id", key: "actor_user_id" },
+            { title: "时间", dataIndex: "created_at", key: "created_at", render: (value: number) => new Date(value * 1000).toLocaleString() },
+          ]}
+          locale={{ emptyText: <Empty description="暂无字段映射生命周期事件" /> }}
         />
       </Modal>
       <Modal
