@@ -385,6 +385,8 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   };
 
   const openReviewTaskDetail = async (task: AssetReviewBillingReviewTask) => {
+    setExtensionDueAt("");
+    setExtensionRationale("");
     setReviewTaskDetailLoading(true);
     try {
       const detail = await assetReviewApi.getBillingReviewTaskDetail(projectId, task.task_id);
