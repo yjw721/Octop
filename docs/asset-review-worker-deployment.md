@@ -1,0 +1,66 @@
+# Asset Review durable worker deployment
+
+## Runtime composition
+
+The application composes the Asset Review worker after the OCTOP control-plane
+runtime is fully booted and the live `UserManager` is available. The current
+composition registers the chapter-generation handler in an in-process
+`AgentRegistry`, then attaches a supervised `WorkflowWorkerService` to
+`OctopServer`. Server teardown stops the worker before closing shared database
+services.
+
+The workflow API remains server-owned: clients submit only report/section and
+model authorization inputs. They cannot select handler import paths or provide
+executable workflow definitions.
+
+## Configuration
+
+| Environment variable | Default | Meaning |
+|---|---:|---|
+| `OCTOP_ASSET_REVIEW_WORKER_ENABLED` | `1` | Enable worker composition on background-serving server instances. Set to `0`, `false`, `no` or `off` for web-only replicas. |
+| `OCTOP_ASSET_REVIEW_WORKER_ID` | generated per server instance | Stable operator-supplied worker identity; use distinct values for independently supervised processes. |
+| `OCTOP_ASSET_REVIEW_WORKER_LEASE_SECONDS` | `60` | Node lease duration, range 5–3600 seconds. |
+| `OCTOP_ASSET_REVIEW_WORKER_POLL_SECONDS` | `1.0` | Idle polling interval, range 0.05–60 seconds. |
+
+For multi-instance deployments, enable workers only on designated worker
+instances if web and worker roles are separated. The database claim protocol
+provides cross-process lease coordination; each process must have a distinct
+worker ID. Do not run two independent processes with the same configured worker
+ID.
+
+## Current handler coverage
+
+The production registry currently includes the durable chapter-generation
+handler. It delegates to the existing chapter-generation operation and repeats
+user-active, project-role, report-state, evidence and model authorization checks
+at execution time. Model invocation audit events inherit the durable workflow
+run and node execution identifiers through a context-local scope.
+
+Other workflow agent types must be explicitly registered by application
+composition before their queued nodes can be claimed. The worker does not
+dynamically import handlers from workflow payloads.
+
+## Retry and idempotency boundary
+
+Chapter-generation nodes are intentionally configured for one attempt. The
+chapter write and durable node acknowledgement are separate database
+operations; if a worker loses its lease after writing a draft but before
+acknowledging success, an automatic retry could create a duplicate draft.
+Increase attempts only after generation has a repository-enforced idempotency
+key or an equivalent atomic business-write/acknowledgement design.
+
+## Operational verification
+
+After deployment, verify:
+
+1. The server log records the worker start and configured worker identity.
+2. A submitted background chapter-generation task changes from queued to
+   running and then succeeded/failed.
+3. The chapter draft exists only once for the accepted execution.
+4. Model invocation audit rows include the workflow run and node execution IDs.
+5. Server shutdown stops the worker before database pool teardown.
+
+A queued task remaining queued generally indicates that no worker process is
+enabled, the process has not completed runtime boot, or the node's handler type
+is not registered. Do not interpret API acceptance (HTTP 202) as proof that a
+draft has been generated.
