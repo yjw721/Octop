@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+
 import hashlib
 import sqlite3
 from pathlib import Path
@@ -1111,7 +1113,7 @@ def test_billing_review_sla_schema_is_configurable_and_extension_events_are_immu
         assert {
             "policy_id", "project_id", "task_type", "duration_seconds", "enabled",
         }.issubset(policy_columns)
-        with pytest.raises(Exception, match="UNIQUE constraint failed"):
+        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed"):
             conn.execute(
                 "INSERT INTO asset_review_billing_sla_policies "
                 "(policy_id, project_id, task_type, duration_seconds, enabled, created_by, created_at, updated_at) "
