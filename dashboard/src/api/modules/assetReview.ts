@@ -12,6 +12,36 @@ export interface AssetReviewProject {
   updated_at: number;
 }
 
+export type AssetReviewProjectRole =
+  | "project_owner"
+  | "preparer"
+  | "professional_reviewer"
+  | "independent_reviewer"
+  | "viewer";
+
+export interface AssetReviewProjectMember {
+  project_id: string;
+  user_id: number;
+  role: AssetReviewProjectRole;
+  added_by?: number | null;
+  created_at: number;
+  username?: string;
+  display_name?: string | null;
+  email?: string | null;
+  disabled?: number;
+}
+
+export interface AssetReviewProjectMemberEvent {
+  event_id: string;
+  project_id: string;
+  user_id: number;
+  action: "added" | "role_changed" | "removed";
+  from_role: string;
+  to_role: string;
+  actor_user_id: number;
+  created_at: number;
+}
+
 export interface AssetReviewFact {
   fact_version_id: string;
   fact_key: string;
@@ -85,6 +115,36 @@ export const assetReviewApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  listProjectMembers: (projectId: string) =>
+    request<{ items: AssetReviewProjectMember[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/members`,
+    ),
+  listProjectMemberEvents: (projectId: string) =>
+    request<{ items: AssetReviewProjectMemberEvent[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/member-events`,
+    ),
+  addProjectMember: (
+    projectId: string,
+    body: { user_id: number; role: Exclude<AssetReviewProjectRole, "project_owner"> },
+  ) =>
+    request<{ member: AssetReviewProjectMember }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/members`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  updateProjectMemberRole: (
+    projectId: string,
+    userId: number,
+    role: Exclude<AssetReviewProjectRole, "project_owner">,
+  ) =>
+    request<{ member: AssetReviewProjectMember }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/members/${userId}`,
+      { method: "PATCH", body: JSON.stringify({ role }) },
+    ),
+  removeProjectMember: (projectId: string, userId: number) =>
+    request<void>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/members/${userId}`,
+      { method: "DELETE" },
+    ),
   listFacts: (projectId: string) =>
     request<{ items: AssetReviewFact[] }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/facts`,
