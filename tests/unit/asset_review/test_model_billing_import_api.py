@@ -32,6 +32,8 @@ from octop.api.routers.asset_review import (
     export_project_billing_import,
     list_project_unmatched_model_invocations,
     generate_project_billing_review_tasks,
+    bulk_assign_project_billing_review_tasks,
+    BillingReviewTaskBulkAssign,
     list_project_billing_review_tasks,
     get_project_billing_review_task_detail,
     update_project_billing_review_task,
@@ -885,6 +887,12 @@ async def test_billing_review_task_api_enforces_project_membership_and_assignmen
             project_id=project_id, task_id=task_id, server=server, user=_user(outsider_id),
         )
     assert detail_denied.value.status_code == 404
+    bulk_result = await bulk_assign_project_billing_review_tasks(
+        project_id=project_id,
+        body=BillingReviewTaskBulkAssign(task_ids=[task_id], assigned_to=assignee_id),
+        server=server, user=_user(owner_id),
+    )
+    assert bulk_result == {"updated": 1, "unchanged": 0, "total": 1}
     assigned = await update_project_billing_review_task(
         project_id=project_id, task_id=task_id,
         body=BillingReviewTaskWrite(assigned_to=assignee_id),
