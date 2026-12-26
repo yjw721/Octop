@@ -674,6 +674,29 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports`,
       { method: "POST", body: JSON.stringify(body) },
     ),
+  createBillingFileImport: (
+    projectId: string,
+    mappingId: string,
+    file: File,
+    sheetName?: string,
+  ) => {
+    const params = new URLSearchParams({
+      mapping_id: mappingId,
+      filename: file.name,
+    });
+    if (sheetName) params.set("sheet_name", sheetName);
+    return request<{
+      import: AssetReviewBillingImport;
+      parsed_record_count: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports/file?${params.toString()}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      },
+    );
+  },
   reconcileBillingImport: (projectId: string, importId: string) =>
     request<{
       import: AssetReviewBillingImport;
