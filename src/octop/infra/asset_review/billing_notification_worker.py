@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any
 
 from octop.infra.asset_review.billing_notification_providers import (
@@ -31,6 +32,8 @@ class BillingNotificationWorkerService:
         retry_base_seconds: int = 60,
         retry_max_seconds: int = 3600,
         max_attempts: int = 5,
+        evaluation_interval_seconds: int = 60,
+        evaluation_batch_size: int = 500,
     ) -> None:
         if not worker_id.strip():
             raise ValueError("worker_id is required")
@@ -50,6 +53,10 @@ class BillingNotificationWorkerService:
             raise ValueError("invalid notification retry backoff")
         if not 1 <= max_attempts <= 100:
             raise ValueError("max_attempts must be between 1 and 100")
+        if not 5 <= evaluation_interval_seconds <= 86400:
+            raise ValueError("evaluation_interval_seconds must be between 5 and 86400")
+        if not 1 <= evaluation_batch_size <= 5000:
+            raise ValueError("evaluation_batch_size must be between 1 and 5000")
         self._repository = repository
         self._providers = providers
         self._worker_id = worker_id
@@ -60,6 +67,9 @@ class BillingNotificationWorkerService:
         self._retry_base_seconds = retry_base_seconds
         self._retry_max_seconds = retry_max_seconds
         self._max_attempts = max_attempts
+        self._evaluation_interval_seconds = evaluation_interval_seconds
+        self._evaluation_batch_size = evaluation_batch_size
+        self._last_evaluation_monotonic = 0.0
         self._stop_event: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
 
@@ -72,7 +82,13 @@ class BillingNotificationWorkerService:
         return self._worker_id
 
     async def run_once(self) -> int:
-        """Claim only configured channels and process one bounded batch."""
+        """Evaluate due rules on schedule, then deliver one bounded outbox batch."""
+        monotonic_now = time.monotonic()
+        if monotonic_now - self._last_evaluation_monotonic >= self._evaluation_interval_seconds:
+            self._repository.enqueue_due_billing_sla_notifications(
+                limit=self._evaluation_batch_size,
+            )
+            self._last_evaluation_monotonic = monotonic_now
         items = self._repository.claim_billing_notifications(
             worker_id=self._worker_id,
             lease_seconds=self._lease_seconds,
