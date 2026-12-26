@@ -225,6 +225,23 @@ def test_expired_lease_can_be_reclaimed_but_old_worker_cannot_complete(workflow_
     assert next_node["node_id"] == "next"
 
 
+def test_fail_workflow_node_rejects_unknown_error_category(workflow_repo) -> None:
+    _pool, repo, owner_id, project_id = workflow_repo
+    repo.create_workflow_run(
+        workflow_config=_config(), input_data={}, created_by=owner_id, project_id=project_id,
+    )
+    claimed = repo.claim_workflow_node(worker_id="worker-a")
+    assert claimed is not None
+    with pytest.raises(ValueError, match="error category"):
+        repo.fail_workflow_node(
+            node_execution_id=claimed["node_execution_id"],
+            lease_token=claimed["lease_token"],
+            error="bad category",
+            worker_id="worker-a",
+            error_category="arbitrary-client-value",
+        )
+
+
 def test_cancel_workflow_run_cancels_pending_nodes_and_records_event(workflow_repo) -> None:
     _pool, repo, owner_id, project_id = workflow_repo
     run = repo.create_workflow_run(
@@ -347,6 +364,11 @@ async def test_durable_worker_applies_persisted_timeout_and_retry_policy(workflo
     current = repo.get_workflow_run(run["run_id"])
     assert current["nodes"][0]["status"] == "retry_wait"
     assert current["nodes"][0]["attempts"] == 1
+    failure_event = next(
+        event for event in current["events"]
+        if event["event_type"] == "node_retry_scheduled"
+    )
+    assert failure_event["payload"]["error_category"] == "timeout"
 
 
 def test_independent_branch_remains_claimable_after_sibling_failure(workflow_repo) -> None:
