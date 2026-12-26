@@ -2280,7 +2280,7 @@ class AssetReviewRepo:
                     "JOIN asset_review_workflow_nodes p ON p.run_id = n.run_id AND p.node_id = d.value "
                     "WHERE p.status <> 'succeeded')) "
                     "OR (n.status = 'running' AND n.lease_expires_at <= ? AND n.attempts < n.max_attempts)) "
-                    "ORDER BY n.created_at, n.id LIMIT 1 FOR UPDATE OF n SKIP LOCKED"
+                    "ORDER BY n.created_at, n.id LIMIT 1 FOR UPDATE OF r, n SKIP LOCKED"
                 )
             row = conn.execute(query, (ts, ts)).fetchone()
             if row is None:
