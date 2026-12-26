@@ -6920,7 +6920,7 @@ class AssetReviewRepo:
                 raise ValueError("notification task state or deadline is no longer current")
             previous_attempt_count = int(row["attempt_count"])
             previous_dedupe_key = str(row["dedupe_key"])
-            replay_dedupe_key = f"{previous_dedupe_key}:manual:{new_ulid()}"
+            replay_dedupe_key = f"{notification_id}:manual:{new_ulid()}"
             updated = conn.execute(
                 "UPDATE asset_review_billing_notification_outbox SET status = 'pending', "
                 "attempt_count = 0, available_at = ?, lease_owner = NULL, "
