@@ -9,7 +9,7 @@ CREATE TABLE asset_review_billing_reconciliation_events (
   to_status TEXT NOT NULL,
   invocation_id TEXT REFERENCES asset_review_model_invocations(invocation_id) ON DELETE SET NULL,
   details_json TEXT NOT NULL DEFAULT '{}',
-  actor_user_id BIGINT,
+  actor_user_id INTEGER,
   created_at BIGINT NOT NULL
 );
 CREATE INDEX idx_asset_review_billing_reconciliation_events_import
