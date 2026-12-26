@@ -78,6 +78,19 @@ async def test_billing_import_api_enforces_project_scope_and_manager_writes(
         user=_user(owner_id),
     )
     mapping = mapping_result["mapping"]
+    assert mapping["enabled"] is False
+    validation_records = [{
+        "id": "validation-row", "model": "local/model", "operation": "generation",
+        "timestamp": 1800000000, "currency": "USD", "amount": "0.10",
+    }]
+    repo.validate_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping["mapping_id"], actor_user_id=owner_id,
+        source_filename="validation.json", source_sha256=hashlib.sha256(b"validation").hexdigest(),
+        records=validation_records,
+    )
+    mapping = repo.publish_billing_mapping_profile(
+        project_id=project_id, mapping_id=mapping["mapping_id"], actor_user_id=owner_id,
+    )
     with pytest.raises(HTTPException) as mapping_denied:
         await save_project_billing_mapping_profile(
             project_id=project_id,
