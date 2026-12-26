@@ -49,3 +49,32 @@ class BillingNotificationProviderRegistry:
 
     def __bool__(self) -> bool:
         return bool(self._providers)
+
+
+class BillingNotificationDeliveryError(Exception):
+    """Structured provider failure with an explicit retry classification."""
+
+    def __init__(self, message: str, *, category: str = "provider_error", retryable: bool = True, retry_after_seconds: int | None = None) -> None:
+        super().__init__(message)
+        normalized_category = str(category).strip()
+        if not normalized_category or len(normalized_category) > 64:
+            raise ValueError("delivery error category must contain 1 to 64 characters")
+        if retry_after_seconds is not None and retry_after_seconds < 0:
+            raise ValueError("retry_after_seconds must be non-negative")
+        self.category = normalized_category
+        self.retryable = bool(retryable)
+        self.retry_after_seconds = retry_after_seconds
+
+
+class BillingNotificationRateLimited(BillingNotificationDeliveryError):
+    """Provider rate limit; retry after the supplied delay when available."""
+
+    def __init__(self, message: str, *, retry_after_seconds: int | None = None) -> None:
+        super().__init__(message, category="rate_limited", retryable=True, retry_after_seconds=retry_after_seconds)
+
+
+class BillingNotificationPermanentError(BillingNotificationDeliveryError):
+    """Non-retryable provider rejection, such as invalid recipient/configuration."""
+
+    def __init__(self, message: str, *, category: str = "permanent_rejection") -> None:
+        super().__init__(message, category=category, retryable=False)
