@@ -316,4 +316,38 @@ describe("assetReviewApi billing import contracts", () => {
     expect(result.total).toBe(0);
   });
 
+
+  it("generates and lists project billing review tasks with filters", async () => {
+    vi.mocked(request).mockResolvedValueOnce({ created: 3, total: 8 });
+    const generated = await assetReviewApi.generateBillingReviewTasks("project one", "import/one");
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project%20one/billing-review-tasks/generate",
+      { method: "POST", body: JSON.stringify({ import_id: "import/one" }) },
+    );
+    expect(generated.created).toBe(3);
+    vi.mocked(request).mockResolvedValueOnce({ items: [], total: 0, limit: 20, offset: 20 });
+    await assetReviewApi.listBillingReviewTasks("project one", {
+      status: "in_progress", assignedTo: 42, importId: "import/one", limit: 20, offset: 20,
+    });
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project%20one/billing-review-tasks?status=in_progress&assigned_to=42&import_id=import%2Fone&limit=20&offset=20",
+    );
+  });
+
+  it("updates a billing review task and retrieves its append-only event history", async () => {
+    vi.mocked(request).mockResolvedValueOnce({ task_id: "task-1", status: "assigned" });
+    await assetReviewApi.updateBillingReviewTask("project one", "task/1", {
+      assigned_to: 42, comment: "分配复核",
+    });
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project%20one/billing-review-tasks/task%2F1",
+      { method: "PATCH", body: JSON.stringify({ assigned_to: 42, comment: "分配复核" }) },
+    );
+    vi.mocked(request).mockResolvedValueOnce({ items: [], total: 0, limit: 50, offset: 0 });
+    await assetReviewApi.listBillingReviewTaskEvents("project one", "task/1");
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project%20one/billing-review-tasks/task%2F1/events?limit=50&offset=0",
+    );
+  });
+
 });
