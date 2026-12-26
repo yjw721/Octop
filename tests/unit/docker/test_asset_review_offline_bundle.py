@@ -273,3 +273,15 @@ def test_coordinated_restore_requires_batch_and_database_confirmations() -> None
     assert 'manifest_sha256' in script
     assert 'database-migrate --require-up-to-date --json' in script
     assert 'not an atomic transaction' in script
+
+
+
+def test_coordinated_restore_preflights_archive_before_safety_snapshot_and_mutation() -> None:
+    script = (DOCKER_DIR / "restore_asset_review_bundle.sh").read_text(encoding="utf-8")
+    assert 'compose exec -T postgres pg_restore --list < "$DATABASE_PATH"' in script
+    assert script.index('pg_restore --list < "$DATABASE_PATH"') < script.index(
+        'pg_dump --format=custom --no-owner --no-acl'
+    )
+    assert script.index('pg_restore --list < "$DATABASE_PATH"') < script.index(
+        'dropdb --if-exists --force'
+    )
