@@ -571,6 +571,45 @@ describe("assetReviewApi billing SLA contracts", () => {
     expect(events.items[0].event_type).toBe("approved");
   });
 
+  it("queries SLA operational summaries with dynamic task, assignee, and date filters", async () => {
+    vi.mocked(request).mockResolvedValueOnce({
+      project_id: "project-one",
+      as_of: 9000,
+      filters: {
+        assigned_to: 7,
+        task_type: "custom-review",
+        created_after: 1000,
+        created_before: 8000,
+      },
+      overall: {
+        total_tasks: 4,
+        sla_tasks: 3,
+        completed_tasks: 2,
+        completed_on_time: 1,
+        completed_late: 1,
+        active_overdue: 1,
+        completion_rate: 0.5,
+        on_time_rate: 0.5,
+        average_processing_seconds: 120,
+        average_lateness_seconds: 30,
+        average_active_overdue_seconds: 60,
+      },
+      by_task_type: [],
+      by_assignee: [],
+    });
+    const summary = await assetReviewApi.getBillingReviewSlaSummary("project-one", {
+      assignedTo: 7,
+      taskType: "custom-review",
+      createdAfter: 1000,
+      createdBefore: 8000,
+    });
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/billing-review-tasks/sla-summary?assigned_to=7&task_type=custom-review&created_after=1000&created_before=8000",
+    );
+    expect(summary.overall.on_time_rate).toBe(0.5);
+    expect(summary.overall.active_overdue).toBe(1);
+  });
+
   it("queries overdue tasks and submits deadline extension decisions", async () => {
     vi.mocked(request).mockResolvedValueOnce({
       items: [{ task_id: "task-one", sla_state: "overdue", overdue_seconds: 60 }],
