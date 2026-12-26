@@ -22,7 +22,11 @@ for command_name in docker sha256sum python3 tar; do
     }
 done
 [ -f "$ENV_FILE" ] || { echo "Compose env file not found: $ENV_FILE" >&2; exit 1; }
-BATCH_ID="${OCTOP_BACKUP_BATCH_ID:-asset-review-$TIMESTAMP-$(python3 -c 'import secrets; print(secrets.token_hex(6))')}"
+if [ -n "${OCTOP_BACKUP_BATCH_ID:-}" ]; then
+    BATCH_ID="$OCTOP_BACKUP_BATCH_ID"
+else
+    BATCH_ID="asset-review-$TIMESTAMP-$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
+fi
 
 # Read only the operator-owned, non-secret backup settings from the Compose
 # env file. Never source the file as shell code.
@@ -59,7 +63,7 @@ PG_USER="${PG_USER:-octop}"
 PG_DB="${PG_DB:-octop}"
 DOCUMENTS_SERVICE="${DOCUMENTS_SERVICE:-octop}"
 DOCUMENTS_TARGET="${DOCUMENTS_TARGET:-/data/asset-review-documents}"
-WRITER_SERVICES_CONFIG="${WRITER_SERVICES_CONFIG:-octop asset-review-workflow-worker asset-review-notification-worker}"
+WRITER_SERVICES_CONFIG="${WRITER_SERVICES_CONFIG:-octop \\\n    asset-review-workflow-worker \\\n    asset-review-notification-worker}"
 case "$BATCH_ID" in
     ""|.*|*[!A-Za-z0-9._-]*) echo "Invalid backup batch ID." >&2; exit 2 ;;
 esac
@@ -131,7 +135,8 @@ for writer_service in "${WRITER_SERVICES[@]}"; do
     for running_service in $RUNNING_SERVICES; do
         if [ "$running_service" = "$writer_service" ]; then
             echo "Refusing coordinated backup while writer '$writer_service' is running." >&2
-            echo "Stop all configured Web/Worker services and retry during a maintenance window." >&2
+            echo "Stop all configured Web/Worker services and retry during" >&2
+            echo "a maintenance window." >&2
             exit 1
         fi
     done
@@ -168,10 +173,21 @@ print(json.dumps({
     "read_only": bool(mount.get("read_only", False)),
 }, sort_keys=True))
 PY
-VOLUME_ALIAS="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["volume_alias"])' "$MOUNT_JSON")"
-MOUNT_READ_ONLY="$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["read_only"]).lower())' "$MOUNT_JSON")"
+mapfile -t MOUNT_VALUES < <(python3 - "$MOUNT_JSON" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    mount = json.load(stream)
+print(mount["volume_alias"])
+print(str(mount["read_only"]).lower())
+PY
+)
+VOLUME_ALIAS="${MOUNT_VALUES[0]}"
+MOUNT_READ_ONLY="${MOUNT_VALUES[1]}"
 [ "$MOUNT_READ_ONLY" != true ] || {
-    echo "Document storage mount is read-only; refusing to treat it as the active document store." >&2
+    echo "Document storage mount is read-only; refusing to treat it as" >&2
+    echo "the active document store." >&2
     exit 1
 }
 VOLUME_NAMES="$(docker volume ls \
