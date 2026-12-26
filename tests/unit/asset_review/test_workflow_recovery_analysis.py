@@ -63,6 +63,7 @@ def test_recovery_analysis_finds_transitive_downstream_and_preserves_unrelated_n
     assert result["blocked_downstream_nodes"] == []
     assert result["unaffected_node_ids"] == ["independent", "source"]
     assert result["automatic_replay_permitted"] is False
+    assert result["requires_operator_approval"] is True
     assert result["requires_operator_review"] is False
 
 
@@ -94,6 +95,7 @@ def test_recovery_analysis_blocks_replay_when_downstream_has_execution_history()
         },
     ]
     assert result["requires_operator_review"] is True
+    assert result["requires_operator_approval"] is True
     assert result["automatic_replay_permitted"] is False
 
 
