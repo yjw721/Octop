@@ -575,6 +575,66 @@ export interface AssetReviewBillingSlaPolicy {
   updated_at: number;
 }
 
+export interface AssetReviewBillingSlaNotificationRule {
+  rule_id: string;
+  project_id: string;
+  task_type: string;
+  trigger_type: "before_due" | "after_due";
+  threshold_seconds: number;
+  escalation_level: number;
+  recipient_strategy: "assignee" | "project_owner" | "project_role" | "explicit_user";
+  recipient_role?: string | null;
+  recipient_user_id?: number | null;
+  channel_key: string;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  created_by: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AssetReviewBillingSlaNotificationRuleRevision {
+  revision_id: string;
+  project_id: string;
+  rule_id: string;
+  revision_number: number;
+  snapshot: Record<string, unknown>;
+  action: "created" | "updated" | "enabled" | "disabled";
+  actor_user_id: number;
+  created_at: number;
+}
+
+export interface AssetReviewBillingNotification {
+  notification_id: string;
+  project_id: string;
+  task_id: string;
+  rule_id: string;
+  recipient_user_id?: number | null;
+  channel_key: string;
+  dedupe_key: string;
+  payload: Record<string, unknown>;
+  status: "pending" | "processing" | "sent" | "failed" | "dead";
+  attempt_count: number;
+  available_at: number;
+  lease_owner?: string | null;
+  lease_expires_at?: number | null;
+  last_error?: string | null;
+  created_at: number;
+  updated_at: number;
+  sent_at?: number | null;
+}
+
+export interface AssetReviewBillingNotificationEvent {
+  event_id: string;
+  project_id: string;
+  notification_id: string;
+  event_type: "queued" | "claimed" | "delivered" | "failed" | "retried" | "dead_lettered";
+  attempt_number: number;
+  worker_id?: string | null;
+  detail: Record<string, unknown>;
+  created_at: number;
+}
+
 export interface AssetReviewBillingSlaPolicyRevision {
   revision_id: string;
   project_id: string;
@@ -1502,6 +1562,66 @@ export const assetReviewApi = {
   listBillingSlaPolicyRevisions: (projectId: string, policyId: string, limit = 50, offset = 0) =>
     request<{ items: AssetReviewBillingSlaPolicyRevision[]; total: number; limit: number; offset: number }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-sla-policies/${encodeURIComponent(policyId)}/revisions?limit=${limit}&offset=${offset}`,
+    ),
+  listBillingSlaNotificationRules: (
+    projectId: string, filters: { taskType?: string; enabled?: boolean; limit?: number; offset?: number } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (filters.taskType) params.set("task_type", filters.taskType);
+    if (filters.enabled !== undefined) params.set("enabled", String(filters.enabled));
+    if (filters.limit !== undefined) params.set("limit", String(filters.limit));
+    if (filters.offset !== undefined) params.set("offset", String(filters.offset));
+    const query = params.toString();
+    return request<{ items: AssetReviewBillingSlaNotificationRule[]; total: number; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-sla-notification-rules${query ? `?${query}` : ""}`,
+    );
+  },
+  saveBillingSlaNotificationRule: (
+    projectId: string,
+    body: {
+      task_type: string; trigger_type: "before_due" | "after_due"; threshold_seconds: number;
+      escalation_level?: number;
+      recipient_strategy: "assignee" | "project_owner" | "project_role" | "explicit_user";
+      recipient_role?: string; recipient_user_id?: number; channel_key: string;
+      config?: Record<string, unknown>; enabled?: boolean; rule_id?: string;
+    },
+  ) => request<AssetReviewBillingSlaNotificationRule>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-sla-notification-rules`,
+    { method: "POST", body: JSON.stringify(body) },
+  ),
+  listBillingSlaNotificationRuleRevisions: (
+    projectId: string, ruleId: string, limit = 100, offset = 0,
+  ) => request<{
+    items: AssetReviewBillingSlaNotificationRuleRevision[]; total: number; limit: number; offset: number;
+  }>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-sla-notification-rules/${encodeURIComponent(ruleId)}/revisions?limit=${limit}&offset=${offset}`,
+  ),
+  evaluateBillingSlaNotifications: (projectId: string, asOf?: number, limit = 500) => {
+    const params = new URLSearchParams();
+    if (asOf !== undefined) params.set("as_of", String(asOf));
+    params.set("limit", String(limit));
+    return request<{ created: number; skipped_unassigned: number; evaluated_at: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-sla-notifications/evaluate?${params.toString()}`,
+      { method: "POST" },
+    );
+  },
+  listBillingNotifications: (
+    projectId: string,
+    filters: { taskId?: string; status?: AssetReviewBillingNotification["status"]; limit?: number; offset?: number } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (filters.taskId) params.set("task_id", filters.taskId);
+    if (filters.status) params.set("status", filters.status);
+    if (filters.limit !== undefined) params.set("limit", String(filters.limit));
+    if (filters.offset !== undefined) params.set("offset", String(filters.offset));
+    const query = params.toString();
+    return request<{ items: AssetReviewBillingNotification[]; total: number; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-notifications${query ? `?${query}` : ""}`,
+    );
+  },
+  listBillingNotificationEvents: (projectId: string, notificationId: string, limit = 100, offset = 0) =>
+    request<{ items: AssetReviewBillingNotificationEvent[]; total: number; limit: number; offset: number }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-notifications/${encodeURIComponent(notificationId)}/events?limit=${limit}&offset=${offset}`,
     ),
   getBillingReviewSlaSummary: (
     projectId: string,
