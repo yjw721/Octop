@@ -816,6 +816,8 @@ outbox rows.
 | `OCTOP_ASSET_REVIEW_NOTIFICATION_RETRY_BASE_SECONDS` | `60` | Exponential retry base |
 | `OCTOP_ASSET_REVIEW_NOTIFICATION_RETRY_MAX_SECONDS` | `3600` | Retry delay ceiling; must be no less than the base |
 | `OCTOP_ASSET_REVIEW_NOTIFICATION_MAX_ATTEMPTS` | `5` | 1–100 attempts before dead-letter state |
+| `OCTOP_ASSET_REVIEW_NOTIFICATION_EVALUATION_INTERVAL_SECONDS` | `60` | 5–86400 seconds between automatic rule scans |
+| `OCTOP_ASSET_REVIEW_NOTIFICATION_EVALUATION_BATCH_SIZE` | `500` | 1–5000 candidate notifications per scan |
 
 All settings are environment-driven and validated at startup. No channel name,
 credential, recipient, template, reminder count or organization-specific rule
@@ -837,13 +839,23 @@ remote idempotency key where the destination supports it. Delivery is
 the process exits before the database records success, a later lease recovery
 may retry it.
 
-The worker filters claims to registered channel keys, uses database leases and
-PostgreSQL `SKIP LOCKED` claims for competing workers, and writes every claim,
-failure, retry, delivery and dead-letter transition to the append-only event
-history. Provider exceptions and timeouts are retried with bounded exponential
-backoff. The send timeout must remain shorter than the lease to reduce duplicate
-concurrent sends. A provider should still enforce idempotency because remote
-acceptance cannot be made atomic with the local database transaction.
+The worker periodically evaluates enabled project rules across projects
+using the configured scan interval and batch size, then claims only registered
+channel keys. Manual API scans and scheduled scans share the same deduplication
+key, so concurrent evaluation is idempotent. The worker uses database leases
+and PostgreSQL `SKIP LOCKED` claims for competing workers, and writes every
+claim, failure, retry, delivery and dead-letter transition to the append-only
+event history. Provider exceptions and timeouts are retried with bounded
+exponential backoff. The send timeout must remain shorter than the lease to
+reduce duplicate concurrent sends. A provider should still enforce idempotency
+because remote acceptance cannot be made atomic with the local database
+transaction.
+
+A project-scoped delivery summary API reports queued/processing/sent/retryable
+failure/dead-letter/cancelled counts, terminal delivery success and failure
+rates, average delivery time, and channel/task-type breakdowns. It does not
+expose notification payloads or credentials. The Dashboard displays these
+aggregates alongside the rule and outbox controls.
 
 ### Deployment topology and safety
 
