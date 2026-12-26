@@ -1964,13 +1964,23 @@ class AssetReviewRepo:
             issue = conn.execute(query, (issue_id,)).fetchone()
             if issue is None:
                 return None
-            if decision == "respond" and actor_user_id not in {
-                int(issue["report_created_by"]),
-                int(issue["owner_user_id"]),
-            }:
-                raise ValueError(
-                    "only the report preparer or project owner can respond to an issue"
-                )
+            if decision == "respond":
+                preparer = conn.execute(
+                    "SELECT 1 FROM asset_review_project_members "
+                    "WHERE project_id = (SELECT project_id FROM asset_review_reports WHERE report_id = ?) "
+                    "AND user_id = ? AND role = 'preparer'",
+                    (str(issue["report_id"]), actor_user_id),
+                ).fetchone()
+                allowed_responders = {
+                    int(issue["report_created_by"]),
+                    int(issue["owner_user_id"]),
+                }
+                if preparer is not None:
+                    allowed_responders.add(actor_user_id)
+                if actor_user_id not in allowed_responders:
+                    raise ValueError(
+                        "only a report preparer or project owner can respond to an issue"
+                    )
             if decision == "resolve":
                 allowed_resolver = (
                     int(issue["owner_user_id"])
