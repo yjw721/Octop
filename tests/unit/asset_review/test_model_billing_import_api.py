@@ -47,6 +47,17 @@ from octop.api.routers.asset_review import (
     download_project_billing_review_task_evidence,
     BillingReviewTaskGenerate,
     BillingReviewTaskWrite,
+    BillingSlaPolicyWrite,
+    BillingTaskExtensionRequestWrite,
+    BillingTaskExtensionDecisionWrite,
+    save_project_billing_sla_policy,
+    list_project_billing_sla_policies,
+    list_project_billing_sla_policy_revisions,
+    list_project_overdue_billing_review_tasks,
+    create_project_billing_task_extension_request,
+    list_project_billing_task_extension_requests,
+    decide_project_billing_task_extension_request,
+    list_project_billing_task_extension_events,
 )
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
@@ -989,4 +1000,116 @@ async def test_billing_review_task_api_enforces_project_membership_and_assignmen
             project_id=project_id, task_id=task_id, server=server, user=_user(outsider_id),
         )
     assert evidence_denied.value.status_code == 404
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_sla_api_enforces_manager_configuration_and_extension_approval(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "billing-sla-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="sla-api-owner", password_hash="hash", role="user")
+    assignee_id = users.create(username="sla-api-assignee", password_hash="hash", role="user")
+    outsider_id = users.create(username="sla-api-outsider", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="SLA API project", project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    repo.add_project_member(
+        project_id=project_id, user_id=assignee_id, role="preparer", added_by=owner_id,
+    )
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="sla-api-feed",
+        model_provider_name="provider", mapping_version="v1",
+        field_map={"external_record_key": "id", "provider_request_id": "request_id",
+                   "model_ref": "model", "operation": "operation",
+                   "currency": "currency", "amount": "amount"},
+    )
+    for latency in (1, 2):
+        repo.record_model_invocation(
+            project_id=project_id, report_id=None, actor_user_id=owner_id,
+            model_ref="provider/model-a", operation="generation",
+            provider_request_id="sla-api-request", status="succeeded", latency_ms=latency,
+        )
+    records = [{"id": "sla-api-row", "request_id": "sla-api-request",
+                "model": "provider/model-a", "operation": "generation",
+                "currency": "USD", "amount": "0.1"}]
+    digest = hashlib.sha256(__import__("json").dumps(
+        records, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
+    staged = repo.create_billing_import(
+        project_id=project_id, mapping_id=mapping["mapping_id"], imported_by=owner_id,
+        source_filename="sla-api.json", source_sha256=digest, records=records,
+    )
+    repo.reconcile_billing_import(
+        project_id=project_id, import_id=staged["import_id"], actor_user_id=owner_id,
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    with pytest.raises(HTTPException) as denied_policy:
+        await save_project_billing_sla_policy(
+            project_id=project_id,
+            body=BillingSlaPolicyWrite(task_type="api-review", duration_seconds=60),
+            server=server, user=_user(assignee_id),
+        )
+    assert denied_policy.value.status_code == 403
+    policy = await save_project_billing_sla_policy(
+        project_id=project_id,
+        body=BillingSlaPolicyWrite(task_type="api-review", duration_seconds=60),
+        server=server, user=_user(owner_id),
+    )
+    assert policy["task_type"] == "api-review"
+    assert (await list_project_billing_sla_policies(
+        project_id=project_id, server=server, user=_user(assignee_id),
+    ))["items"][0]["policy_id"] == policy["policy_id"]
+    generated = await generate_project_billing_review_tasks(
+        project_id=project_id,
+        body=BillingReviewTaskGenerate(import_id=staged["import_id"], task_type="api-review"),
+        server=server, user=_user(owner_id),
+    )
+    assert generated["sla_assigned"] == 1
+    task = repo.list_billing_review_tasks(project_id=project_id, import_id=staged["import_id"])["items"][0]
+    overdue = await list_project_overdue_billing_review_tasks(
+        project_id=project_id, as_of=int(task["due_at"]) + 1,
+        server=server, user=_user(assignee_id),
+    )
+    assert overdue["total"] == 1
+    request = await create_project_billing_task_extension_request(
+        project_id=project_id, task_id=task["task_id"],
+        body=BillingTaskExtensionRequestWrite(
+            requested_due_at=int(task["due_at"]) + 3600, rationale="补充材料待收集",
+        ),
+        server=server, user=_user(assignee_id),
+    )
+    assert request["status"] == "pending"
+    with pytest.raises(HTTPException) as denied_decision:
+        await decide_project_billing_task_extension_request(
+            project_id=project_id, request_id=request["request_id"],
+            body=BillingTaskExtensionDecisionWrite(decision="approved"),
+            server=server, user=_user(assignee_id),
+        )
+    assert denied_decision.value.status_code == 403
+    decided = await decide_project_billing_task_extension_request(
+        project_id=project_id, request_id=request["request_id"],
+        body=BillingTaskExtensionDecisionWrite(decision="approved", comment="批准延期"),
+        server=server, user=_user(owner_id),
+    )
+    assert decided["status"] == "approved"
+    history = await list_project_billing_task_extension_events(
+        project_id=project_id, task_id=task["task_id"],
+        server=server, user=_user(assignee_id),
+    )
+    assert history["total"] == 2
+    revisions = await list_project_billing_sla_policy_revisions(
+        project_id=project_id, policy_id=policy["policy_id"],
+        server=server, user=_user(assignee_id),
+    )
+    assert revisions["total"] == 1
+    with pytest.raises(HTTPException) as outsider_denied:
+        await list_project_billing_task_extension_requests(
+            project_id=project_id, server=server, user=_user(outsider_id),
+        )
+    assert outsider_denied.value.status_code == 404
     pool.close()
