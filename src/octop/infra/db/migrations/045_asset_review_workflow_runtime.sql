@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS asset_review_workflow_nodes (
     CHECK (status IN ('pending', 'running', 'retry_wait', 'succeeded', 'failed', 'skipped', 'cancelled')),
   attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   max_attempts INTEGER NOT NULL DEFAULT 1 CHECK (max_attempts >= 1),
+  retry_delay_seconds INTEGER NOT NULL DEFAULT 0 CHECK (retry_delay_seconds >= 0),
   timeout_seconds REAL NOT NULL,
   available_at INTEGER NOT NULL,
   lease_owner TEXT,
