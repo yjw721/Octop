@@ -1912,6 +1912,46 @@ async def list_project_billing_import_batches(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post("/projects/{project_id}/billing-import-batches/{batch_id}/items/{batch_item_id}/retry")
+async def retry_project_billing_import_batch_item(
+    project_id: str,
+    batch_id: str,
+    batch_item_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        return {"batch": repo.retry_billing_import_batch_item(
+            project_id=project_id, batch_id=batch_id, batch_item_id=batch_item_id,
+        )}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/billing-import-batches/recover-stale")
+async def recover_stale_project_billing_import_batch_items(
+    project_id: str,
+    stale_after_seconds: int = Query(default=900, ge=60, le=86400),
+    batch_id: str | None = Query(default=None, max_length=64),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        return repo.recover_stale_billing_import_batch_items(
+            project_id=project_id,
+            stale_before=int(time.time()) - stale_after_seconds,
+            batch_id=batch_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/billing-import-batches/{batch_id}")
 async def get_project_billing_import_batch(
     project_id: str,
