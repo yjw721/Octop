@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, DatePicker, Empty, Input, Space, Table, Tag, message } from "antd";
+import { Alert, Button, Card, DatePicker, Empty, Input, Modal, Space, Table, Tag, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { Dayjs } from "dayjs";
 import { Plus, RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
-import type { AssetReviewModelBudget, AssetReviewModelBudgetSummary } from "../../api/modules/assetReview";
+import type { AssetReviewModelBudget, AssetReviewModelBudgetRevision, AssetReviewModelBudgetSummary } from "../../api/modules/assetReview";
 
 type BudgetRow = AssetReviewModelBudget & { summary: AssetReviewModelBudgetSummary };
 
@@ -20,6 +20,10 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
   const [amount, setAmount] = useState("");
   const [thresholds, setThresholds] = useState("");
   const [range, setRange] = useState<[Dayjs | null, Dayjs | null]>([null, null]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyItems, setHistoryItems] = useState<AssetReviewModelBudgetRevision[]>([]);
+  const [historyBudget, setHistoryBudget] = useState<BudgetRow | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -68,6 +72,56 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
     }
   };
 
+
+  const showHistory = async (row: BudgetRow) => {
+    setHistoryBudget(row);
+    setHistoryOpen(true);
+    setHistoryLoading(true);
+    try {
+      const result = await assetReviewApi.listModelBudgetRevisions(projectId, row.budget_id);
+      setHistoryItems(result.items);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "预算历史记录加载失败");
+      setHistoryItems([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const historyColumns: ColumnsType<AssetReviewModelBudgetRevision> = [
+    {
+      title: "操作",
+      dataIndex: "action",
+      key: "action",
+      render: (action: AssetReviewModelBudgetRevision["action"]) => ({
+        created: "创建",
+        updated: "修改",
+        enabled: "启用",
+        disabled: "停用",
+      })[action],
+    },
+    { title: "操作人 ID", dataIndex: "actor_user_id", key: "actor_user_id", width: 100 },
+    {
+      title: "预算快照",
+      key: "snapshot",
+      render: (_, row) => {
+        const snapshot = row.snapshot;
+        return `${snapshot.currency} ${snapshot.budget_amount} · ${formatTimestamp(snapshot.period_start)}—${formatTimestamp(snapshot.period_end - 1)} · 阈值 ${snapshot.alert_thresholds.join("% / ")}%`;
+      },
+    },
+    {
+      title: "状态",
+      key: "enabled",
+      render: (_, row) => <Tag color={row.snapshot.enabled ? "green" : "default"}>{row.snapshot.enabled ? "启用" : "停用"}</Tag>,
+    },
+    {
+      title: "时间",
+      dataIndex: "created_at",
+      key: "created_at",
+      render: (value: number) => new Date(value * 1000).toLocaleString(),
+    },
+  ];
+
   const columns: ColumnsType<BudgetRow> = [
     { title: "币种", dataIndex: "currency", key: "currency", width: 80 },
     { title: "预算金额", dataIndex: "budget_amount", key: "budget_amount", align: "right" },
@@ -104,6 +158,11 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
       title: "预算周期",
       key: "period",
       render: (_, row) => `${formatTimestamp(row.period_start)} — ${formatTimestamp(row.period_end - 1)}`,
+    },
+    {
+      title: "审计",
+      key: "history",
+      render: (_, row) => <Button size="small" onClick={() => void showHistory(row)}>历史记录</Button>,
     },
   ];
 
@@ -158,9 +217,27 @@ export default function ModelBudgetPanel({ projectId }: { projectId: string }) {
         dataSource={items}
         loading={loading}
         pagination={{ pageSize: 6 }}
-        scroll={{ x: 900 }}
+        scroll={{ x: 1000 }}
         locale={{ emptyText: <Empty description="尚未配置项目模型预算" /> }}
       />
+      <Modal
+        title={historyBudget ? `预算变更历史 · ${historyBudget.currency} ${historyBudget.budget_amount}` : "预算变更历史"}
+        open={historyOpen}
+        onCancel={() => setHistoryOpen(false)}
+        footer={<Button onClick={() => setHistoryOpen(false)}>关闭</Button>}
+        width={900}
+      >
+        <Table
+          rowKey="revision_id"
+          size="small"
+          columns={historyColumns}
+          dataSource={historyItems}
+          loading={historyLoading}
+          pagination={false}
+          scroll={{ x: 760 }}
+          locale={{ emptyText: <Empty description="暂无预算变更记录" /> }}
+        />
+      </Modal>
     </Card>
   );
 }
