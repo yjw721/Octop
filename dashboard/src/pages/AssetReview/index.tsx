@@ -609,7 +609,7 @@ export default function AssetReviewPage() {
             businessType={selected.project_type}
             documents={documents}
           />
-          <ReportsPanel projectId={selected.project_id} businessType={selected.project_type} />
+          <ReportsPanel projectId={selected.project_id} businessType={selected.project_type} memberRole={selected.member_role} />
         </>
       ) : null}
       <div
