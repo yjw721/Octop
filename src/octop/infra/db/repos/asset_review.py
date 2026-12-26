@@ -2262,6 +2262,241 @@ class AssetReviewRepo:
             ),
         )
 
+    @staticmethod
+    def _validate_sha256(value: str, field_name: str) -> str:
+        normalized = str(value or "").strip().lower()
+        if len(normalized) != 64 or any(
+            char not in "0123456789abcdef" for char in normalized
+        ):
+            raise ValueError(f"{field_name} must be a 64-character SHA-256 hex digest")
+        return normalized
+
+    def prepare_workflow_side_effect(
+        self,
+        *,
+        run_id: str,
+        node_execution_id: str,
+        effect_key: str,
+        effect_type: str,
+        provider_ref: str,
+        provider_idempotency_key: str,
+        request_sha256: str,
+    ) -> dict[str, Any]:
+        """Persist an idempotency claim before dispatching an external side effect.
+
+        A prepared record may be submitted once. Any existing submitted or
+        terminal record is returned for reconciliation, never re-dispatched
+        automatically by this repository method.
+        """
+        values = {
+            "effect_key": effect_key,
+            "effect_type": effect_type,
+            "provider_ref": provider_ref,
+            "provider_idempotency_key": provider_idempotency_key,
+        }
+        for name, value in values.items():
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} is required")
+            if len(value.strip()) > 256:
+                raise ValueError(f"{name} must not exceed 256 characters")
+        effect_key = effect_key.strip()
+        effect_type = effect_type.strip()
+        provider_ref = provider_ref.strip()
+        provider_idempotency_key = provider_idempotency_key.strip()
+        request_sha256 = self._validate_sha256(request_sha256, "request_sha256")
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            node = conn.execute(
+                "SELECT recovery_policy_json FROM asset_review_workflow_nodes "
+                "WHERE run_id = ? AND node_execution_id = ?",
+                (run_id, node_execution_id),
+            ).fetchone()
+            if node is None:
+                raise ValueError("workflow node execution not found")
+            policy = json.loads(node["recovery_policy_json"] or "{}")
+            if (
+                policy.get("side_effect_class") != "idempotent_write"
+                or not policy.get("idempotency_strategy")
+                or not policy.get("idempotency_scope")
+            ):
+                raise ValueError(
+                    "workflow node must declare a complete idempotent_write recovery policy"
+                )
+            conn.execute(
+                "INSERT INTO asset_review_workflow_side_effects "
+                "(effect_id, run_id, node_execution_id, effect_key, effect_type, "
+                "provider_ref, provider_idempotency_key, request_sha256, status, "
+                "created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'prepared', ?, ?) "
+                "ON CONFLICT(node_execution_id, effect_key) DO NOTHING",
+                (
+                    new_ulid(), run_id, node_execution_id, effect_key, effect_type,
+                    provider_ref, provider_idempotency_key, request_sha256, ts, ts,
+                ),
+            )
+            effect = conn.execute(
+                "SELECT * FROM asset_review_workflow_side_effects "
+                "WHERE node_execution_id = ? AND effect_key = ?",
+                (node_execution_id, effect_key),
+            ).fetchone()
+            if effect is None:
+                raise RuntimeError("workflow side-effect ledger insert failed")
+            result = dict(effect)
+            expected = {
+                "run_id": run_id,
+                "effect_type": effect_type,
+                "provider_ref": provider_ref,
+                "provider_idempotency_key": provider_idempotency_key,
+                "request_sha256": request_sha256,
+            }
+            if any(result[key] != value for key, value in expected.items()):
+                raise ValueError(
+                    "side-effect key was already used with a different request contract"
+                )
+            if result["status"] == "prepared" and result["created_at"] == ts:
+                conn.execute(
+                    "INSERT INTO asset_review_workflow_side_effect_events "
+                    "(event_id, effect_id, run_id, node_execution_id, event_type, "
+                    "actor, metadata_json, created_at) "
+                    "VALUES (?, ?, ?, ?, 'prepared', 'system', '{}', ?)",
+                    (new_ulid(), result["effect_id"], run_id, node_execution_id, ts),
+                )
+        result["dispatch_permitted"] = result["status"] == "prepared"
+        return result
+
+    def mark_workflow_side_effect_submitted(
+        self, *, effect_id: str, actor: str = "system"
+    ) -> dict[str, Any]:
+        """Atomically consume the one-time dispatch permission for an effect."""
+        actor = str(actor or "system").strip()[:128] or "system"
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_workflow_side_effects WHERE effect_id = ?",
+                (effect_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("workflow side effect not found")
+            updated = conn.execute(
+                "UPDATE asset_review_workflow_side_effects "
+                "SET status = 'submitted', updated_at = ? "
+                "WHERE effect_id = ? AND status = 'prepared'",
+                (ts, effect_id),
+            )
+            if updated.rowcount != 1:
+                raise ValueError("workflow side effect is not in prepared state")
+            conn.execute(
+                "INSERT INTO asset_review_workflow_side_effect_events "
+                "(event_id, effect_id, run_id, node_execution_id, event_type, "
+                "actor, metadata_json, created_at) "
+                "VALUES (?, ?, ?, ?, 'submitted', ?, '{}', ?)",
+                (
+                    new_ulid(), effect_id, row["run_id"], row["node_execution_id"],
+                    actor, ts,
+                ),
+            )
+            result = dict(row)
+            result.update(status="submitted", updated_at=ts, dispatch_permitted=False)
+            return result
+
+    def finish_workflow_side_effect(
+        self,
+        *,
+        effect_id: str,
+        status: str,
+        actor: str = "system",
+        external_reference: str = "",
+        response_sha256: str = "",
+        error_category: str = "",
+    ) -> dict[str, Any]:
+        """Record a provider outcome; ambiguous outcomes must be marked unknown."""
+        if status not in {"succeeded", "failed", "unknown"}:
+            raise ValueError("unsupported workflow side-effect terminal status")
+        if len(external_reference) > 512 or len(error_category) > 128:
+            raise ValueError("workflow side-effect outcome metadata is too long")
+        if response_sha256:
+            response_sha256 = self._validate_sha256(response_sha256, "response_sha256")
+        actor = str(actor or "system").strip()[:128] or "system"
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_workflow_side_effects WHERE effect_id = ?",
+                (effect_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("workflow side effect not found")
+            updated = conn.execute(
+                "UPDATE asset_review_workflow_side_effects SET status = ?, "
+                "external_reference = ?, response_sha256 = ?, error_category = ?, "
+                "updated_at = ? WHERE effect_id = ? AND status = 'submitted'",
+                (
+                    status, external_reference, response_sha256, error_category,
+                    ts, effect_id,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise ValueError("workflow side effect is not in submitted state")
+            conn.execute(
+                "INSERT INTO asset_review_workflow_side_effect_events "
+                "(event_id, effect_id, run_id, node_execution_id, event_type, "
+                "actor, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    new_ulid(), effect_id, row["run_id"], row["node_execution_id"],
+                    status, actor,
+                    json.dumps(
+                        {
+                            "external_reference": external_reference,
+                            "response_sha256": response_sha256,
+                            "error_category": error_category,
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                    ts,
+                ),
+            )
+            result = dict(row)
+            result.update(
+                status=status,
+                external_reference=external_reference,
+                response_sha256=response_sha256,
+                error_category=error_category,
+                updated_at=ts,
+                dispatch_permitted=False,
+            )
+            return result
+
+    def list_workflow_side_effects(
+        self, *, run_id: str, node_execution_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        sql = (
+            "SELECT * FROM asset_review_workflow_side_effects WHERE run_id = ?"
+        )
+        params: tuple[Any, ...] = (run_id,)
+        if node_execution_id is not None:
+            sql += " AND node_execution_id = ?"
+            params += (node_execution_id,)
+        sql += " ORDER BY created_at, id"
+        with self._db.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+            results = [dict(row) for row in rows]
+            for item in results:
+                events = conn.execute(
+                    "SELECT event_id, event_type, actor, metadata_json, created_at "
+                    "FROM asset_review_workflow_side_effect_events "
+                    "WHERE effect_id = ? ORDER BY id",
+                    (item["effect_id"],),
+                ).fetchall()
+                item["events"] = [
+                    {
+                        **dict(event),
+                        "metadata": json.loads(event["metadata_json"] or "{}"),
+                    }
+                    for event in events
+                ]
+                item["dispatch_permitted"] = item["status"] == "prepared"
+        return results
+
     def get_workflow_run(self, run_id: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:
             row = conn.execute(
