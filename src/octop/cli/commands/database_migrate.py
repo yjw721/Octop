@@ -82,15 +82,30 @@ def _timestamp() -> str:
 @click.option("--apply", "apply_changes", is_flag=True,
               help="Apply pending migrations. Without this flag the command is read-only.")
 @click.option("--json", "json_output", is_flag=True, help="Emit status as JSON.")
-def database_migrate(apply_changes: bool, json_output: bool) -> None:
+@click.option(
+    "--require-up-to-date",
+    is_flag=True,
+    help="Read-only check that the database schema exactly matches this OCTOP build.",
+)
+def database_migrate(
+    apply_changes: bool, json_output: bool, require_up_to_date: bool
+) -> None:
     """Inspect the schema version or explicitly apply pending database migrations."""
     from octop.infra.db.migrate import migration_status, run_migrations
 
     db = None
     try:
+        if require_up_to_date and apply_changes:
+            raise click.ClickException("--require-up-to-date is a read-only check and cannot be combined with --apply.")
         db, log_dir = _open_runtime_database()
         before = migration_status(db)
         if not apply_changes:
+            if require_up_to_date and not before["up_to_date"]:
+                raise click.ClickException(
+                    "Database schema is not up to date with this OCTOP build; "
+                    "keep application services stopped and resolve version compatibility "
+                    "before reopening traffic."
+                )
             if json_output:
                 click.echo(json.dumps(before, ensure_ascii=False, sort_keys=True))
             else:
@@ -158,6 +173,8 @@ def database_migrate(apply_changes: bool, json_output: bool) -> None:
                 f"{after['current_version']} ({duration:.3f}s)."
             )
             click.echo(f"Execution log: {log_dir / 'database-migrations.jsonl'}")
+    except click.ClickException:
+        raise
     except Exception as exc:
         # Driver exceptions may embed DSNs, usernames, passwords, or SQL parameters.
         # Keep terminal output safe; the JSONL event records only the exception type.
