@@ -5179,7 +5179,7 @@ class AssetReviewRepo:
             )
             group["line_count"] += 1
             group["match_status_counts"][status] += 1
-            if item["amount"] is not None and currency_code:
+            if status != "ignored" and item["amount"] is not None and currency_code:
                 try:
                     billed = Decimal(str(item["amount"]))
                 except InvalidOperation:
@@ -5267,7 +5267,8 @@ class AssetReviewRepo:
                 for key in sorted(totals_by_currency)
             ],
             "discrepancy_reason_counts": discrepancy_reasons,
-            "billing_only_line_count": status_counts.get("unmatched", 0)
+            "billing_only_line_count": status_counts.get("pending", 0)
+            + status_counts.get("unmatched", 0)
             + status_counts.get("ambiguous", 0),
             "platform_only_invocation_count": int(
                 platform_only_row["total"] if platform_only_row is not None else 0
