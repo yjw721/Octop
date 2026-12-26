@@ -3,6 +3,7 @@ import { Alert, Button, Card, Col, Divider, Empty, Input, InputNumber, Modal, Ro
 import type { ColumnsType } from "antd/es/table";
 import { RefreshCw } from "lucide-react";
 import { assetReviewApi } from "../../api/modules/assetReview";
+import BillingSlaNotificationPanel from "./BillingSlaNotificationPanel";
 import type {
   AssetReviewBillingAnalytics,
   AssetReviewBillingReviewTask,
@@ -1287,6 +1288,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
               ]}
             />
           )}
+          <BillingSlaNotificationPanel projectId={projectId} />
           <Divider />
           <Space wrap style={{ display: "flex", justifyContent: "space-between", marginBottom: 10 }}>
             <Typography.Text strong>延期申请与审批</Typography.Text>
