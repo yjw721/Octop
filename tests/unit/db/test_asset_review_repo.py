@@ -92,7 +92,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
             "SELECT 1 FROM sqlite_master WHERE type = 'table' "
             "AND name = 'asset_review_standard_package_events'"
         ).fetchone()
-    assert upgraded_version == 46
+    assert upgraded_version == 47
     assert upgraded_table is not None
 
 
@@ -113,7 +113,7 @@ def test_asset_review_migrations_replay_when_watermark_lags_physical_schema(
             row["name"]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert version == 46
+    assert version == 47
     assert {
         "workflow_status",
         "reviewer_user_id",
@@ -737,7 +737,7 @@ def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
         ).fetchone()
         version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
 
-    assert version == 46
+    assert version == 47
     assert row["sheet_role"] == "dictionary"
     assert row["canonical_field_code"] == "LEGACY_FIELD"
 
