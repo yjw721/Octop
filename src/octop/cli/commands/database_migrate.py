@@ -150,4 +150,10 @@ def database_migrate(apply_changes: bool, json_output: bool) -> None:
         ) from exc
     finally:
         if db is not None:
-            db.close()
+            try:
+                db.close()
+            except Exception as exc:
+                # Pool shutdown errors can also contain connection details.
+                raise click.ClickException(
+                    f"Database migration command could not close its connection ({type(exc).__name__})."
+                ) from exc
