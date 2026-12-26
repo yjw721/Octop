@@ -1327,6 +1327,7 @@ class AssetReviewRepo:
         prompt_version: str,
         input_snapshot: dict[str, Any],
         created_by: int,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         draft_id = new_ulid()
         ts = now_ts()
@@ -1344,6 +1345,21 @@ class AssetReviewRepo:
                 raise ValueError("report not found")
             if str(report_row["workflow_status"]) not in {"drafting", "rectification"}:
                 raise ValueError("chapter drafts cannot change after report submission")
+            if idempotency_key:
+                # The report row is locked above on PostgreSQL; SQLite's write
+                # transaction serializes this check with the subsequent insert.
+                # Keep the key in the existing provenance JSON to avoid a
+                # schema-only migration for a workflow execution identifier.
+                existing_rows = conn.execute(
+                    "SELECT * FROM asset_review_chapter_drafts "
+                    "WHERE report_id = ? AND section_code = ? ORDER BY version",
+                    (report_id, section_code),
+                ).fetchall()
+                for existing_row in existing_rows:
+                    existing_draft = self._decode_chapter_draft(existing_row) or {}
+                    snapshot = existing_draft.get("input_snapshot") or {}
+                    if snapshot.get("generation_idempotency_key") == idempotency_key:
+                        return existing_draft
             member_query = (
                 "SELECT role FROM asset_review_project_members "
                 "WHERE project_id = ? AND user_id = ?"
