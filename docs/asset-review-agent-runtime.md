@@ -7,7 +7,7 @@ The durable runtime turns the configuration-driven DAG into persisted work. It d
 ## Persistence model (migration 045)
 
 - `asset_review_workflow_runs`: workflow identity, project/report scope, creator, idempotency key, immutable workflow configuration and input snapshot, run status and timestamps.
-- `asset_review_workflow_nodes`: one row per configured node, agent type, dependency/input mappings, execution status, attempt limits, retry delay, timeout, output/error, lease owner/token/expiry and heartbeat.
+- `asset_review_workflow_nodes`: one row per configured node, agent type, dependency/input mappings, execution status, attempt limits, persisted retry delay, timeout, output/error, lease owner/token/expiry and heartbeat.
 - `asset_review_workflow_events`: append-only workflow/node execution events.
 
 SQLite and PostgreSQL schemas are maintained separately. The schema version advances to 45. Foreign keys retain run/event history and prevent referenced project/report records from being deleted while execution history exists.
@@ -30,7 +30,7 @@ SQLite and PostgreSQL schemas are maintained separately. The schema version adva
 
 Handlers must be idempotent. A process can lose its lease after performing an external side effect but before persisting completion; the runtime prevents stale completion but cannot roll back arbitrary external effects. Side-effecting handlers should use the node execution ID or a domain-specific idempotency key with the downstream service.
 
-The worker is an execution primitive and is not yet a supervised long-running process. Deployment wiring, worker process lifecycle, graceful shutdown, metrics, dead-letter handling and backpressure remain separate rollout tasks.
+The project workspace now includes an Agent task center for run status, node progress, attempt counts, errors, event history and authorized cancellation. The worker is an execution primitive and is not yet a supervised long-running process. Deployment wiring, worker process lifecycle, graceful shutdown, metrics, dead-letter handling and backpressure remain separate rollout tasks.
 
 ## APIs
 
@@ -52,4 +52,4 @@ Workflow input/output snapshots can contain confidential appraisal data. Apply p
 - Worker tests cover dependency output handoff and configured timeout/retry.
 - API tests cover project membership visibility, creator/owner cancellation and cross-project 404 behavior.
 
-The new tests have been committed but still require execution in CI and the supported PostgreSQL integration environment.
+The new tests have been committed but still require execution in CI and the supported PostgreSQL integration environment. SQLite migration replay assertions now expect schema version 45.
