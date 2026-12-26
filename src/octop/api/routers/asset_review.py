@@ -72,6 +72,19 @@ class ProjectCreate(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class ProjectMemberCreate(BaseModel):
+    user_id: int = Field(gt=0)
+    role: str = Field(
+        pattern="^(preparer|professional_reviewer|independent_reviewer|viewer)$"
+    )
+
+
+class ProjectMemberRoleUpdate(BaseModel):
+    role: str = Field(
+        pattern="^(preparer|professional_reviewer|independent_reviewer|viewer)$"
+    )
+
+
 class FactCreate(BaseModel):
     field_code: str = Field(min_length=1, max_length=128)
     subject_key: str = Field(default="", max_length=256)
@@ -163,9 +176,31 @@ def _repo(server: OctopServer) -> AssetReviewRepo:
 
 def _project_or_404(repo: AssetReviewRepo, project_id: str, user: User) -> dict[str, Any]:
     project = repo.get_project(project_id)
-    if project is None or (not user.is_admin and int(project["owner_user_id"]) != user.id):
+    if project is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    if not user.is_admin and repo.get_project_member_role(project_id, user.id) is None:
         raise HTTPException(status_code=404, detail="project not found")
     return project
+
+
+def _require_project_roles(
+    repo: AssetReviewRepo,
+    project_id: str,
+    user: User,
+    allowed_roles: set[str],
+) -> dict[str, Any]:
+    project = _project_or_404(repo, project_id, user)
+    if not user.is_admin:
+        role = repo.get_project_member_role(project_id, user.id)
+        if role not in allowed_roles:
+            raise HTTPException(status_code=403, detail="project role does not permit this operation")
+    return project
+
+
+def _require_project_manager(
+    repo: AssetReviewRepo, project_id: str, user: User
+) -> dict[str, Any]:
+    return _require_project_roles(repo, project_id, user, {"project_owner"})
 
 
 def _report_or_404(repo: AssetReviewRepo, report_id: str, user: User) -> dict[str, Any]:
@@ -419,6 +454,85 @@ async def get_project(
 ) -> dict[str, Any]:
     repo = _repo(server)
     return {"project": _project_or_404(repo, project_id, user)}
+
+
+@router.get("/projects/{project_id}/members")
+async def list_project_members(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {"items": repo.list_project_members(project_id)}
+
+
+@router.post("/projects/{project_id}/members", status_code=201)
+async def add_project_member(
+    project_id: str,
+    body: ProjectMemberCreate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        member = repo.add_project_member(
+            project_id=project_id,
+            user_id=body.user_id,
+            role=body.role,
+            added_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        if "UNIQUE" in str(exc).upper() or "DUPLICATE" in str(exc).upper():
+            raise HTTPException(status_code=409, detail="user is already a project member") from exc
+        raise
+    return {"member": member}
+
+
+@router.patch("/projects/{project_id}/members/{member_user_id}")
+async def update_project_member_role(
+    project_id: str,
+    member_user_id: int,
+    body: ProjectMemberRoleUpdate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        member = repo.update_project_member_role(
+            project_id=project_id,
+            user_id=member_user_id,
+            role=body.role,
+            changed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if member is None:
+        raise HTTPException(status_code=404, detail="project member not found")
+    return {"member": member}
+
+
+@router.delete("/projects/{project_id}/members/{member_user_id}", status_code=204)
+async def remove_project_member(
+    project_id: str,
+    member_user_id: int,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> None:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        removed = repo.remove_project_member(
+            project_id=project_id, user_id=member_user_id, removed_by=user.id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not removed:
+        raise HTTPException(status_code=404, detail="project member not found")
 
 
 @router.get("/projects/{project_id}/facts")
