@@ -93,6 +93,7 @@ RESTORE_AUDIT_ACTIVE=false
 RESTORE_STAGE="preflight"
 RESTORE_AUDIT_SCRIPT="$REPO_ROOT/deploy/docker/restore_audit.py"
 MANIFEST_SHA256=""
+SAFETY_MANIFEST_SHA256=""
 
 finish_restore() {
     local restore_exit_code=$?
@@ -272,7 +273,7 @@ python3 "$REPO_ROOT/deploy/docker/restore_asset_review_bundle.py" verify \
 
 # A durable start event is mandatory before replacing either recovery component.
 RESTORE_AUDIT_STARTED_AT="$(date +%s)"
-RESTORE_AUDIT_OPERATION_ID="$(python3 "$RESTORE_AUDIT_SCRIPT" start --backup-sha256 "$MANIFEST_SHA256")"
+RESTORE_AUDIT_OPERATION_ID="$(python3 "$RESTORE_AUDIT_SCRIPT" start --backup-sha256 "$MANIFEST_SHA256" --safety-sha256 "$SAFETY_MANIFEST_SHA256")"
 RESTORE_AUDIT_ACTIVE=true
 
 echo "Restoring PostgreSQL database..."
