@@ -1238,7 +1238,10 @@ the running Compose services and refuses to continue if any configured
 application writer is active. The default writer-service list covers the Web
 service and both Asset Review Worker services. Deployments that rename or add
 writer services must set `OCTOP_RESTORE_WRITER_SERVICES` to a
-space-separated list of their Compose service names. The PostgreSQL service is
+space-separated list of their Compose service names. The script verifies that
+every configured writer name exists in the resolved Compose project and
+rejects an empty list, so a stale or misspelled service configuration cannot
+silently disable the check. The PostgreSQL service is
 not treated as an application writer and is expected to remain running.
 Compose status-query failures are fatal under the script's fail-closed shell
 settings; operators must stop writers and retry rather than bypass the check.
