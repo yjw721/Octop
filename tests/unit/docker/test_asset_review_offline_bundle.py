@@ -315,7 +315,10 @@ def test_coordinated_restore_audit_records_both_bundle_digests() -> None:
     script = (DOCKER_DIR / "restore_asset_review_bundle.sh").read_text(encoding="utf-8")
     assert 'SAFETY_MANIFEST_SHA256=' in script
     assert '--safety-sha256 "$SAFETY_MANIFEST_SHA256"' in script
-    assert 'start --backup-sha256 "$MANIFEST_SHA256" --safety-sha256 "$SAFETY_MANIFEST_SHA256"' in script
+    assert (
+        'start --backup-sha256 "$MANIFEST_SHA256" '
+        '--safety-sha256 "$SAFETY_MANIFEST_SHA256"'
+    ) in script
     assert '--safety-sha256 "$SAFETY_MANIFEST_SHA256"' in script[
         script.index('finish \\') : script.index('fi\n    [ -z "$WORK_DIR" ]')
     ]
