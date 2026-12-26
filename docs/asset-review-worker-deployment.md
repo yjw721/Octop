@@ -1259,9 +1259,11 @@ Set the same value consistently across Web and Worker services.
 
 This advisory lock coordinates OCTOP migration runners that use this lock
 key; it does not coordinate manual DDL or unrelated migration tools. SQLite
-continues to use its existing migration and database-locking path; this
-PostgreSQL advisory-lock implementation does not claim cross-process SQLite
-migration serialization.
+uses a stable OS-managed lock file beside the database and holds it across
+the complete migration batch. POSIX lock files are opened with symlink
+protection, verified as regular files, and restricted to owner-only access;
+Windows uses a CRT byte-range lock. Both dialects honor the same bounded lock
+timeout configuration.
 
 For production upgrades, still run one controlled migration/upgrade window:
 take and verify a database backup, stop business workers where required,
@@ -1284,7 +1286,8 @@ from schema mutation:
   records to `$OCTOP_HOME/logs/database-migrations.jsonl` (or the default
   Octop home). Records contain versions, dialect, timestamps, duration and
   exception type only; database URLs, credentials and exception messages are
-  excluded. A process crash leaves a `started` record for diagnosis.
+  excluded. On POSIX the log is opened without following symlinks, verified as
+  a regular file and restricted to owner-only permissions. A process crash leaves a `started` record for diagnosis.
 - The command closes its database pool and returns a non-zero exit on failure.
   It does not create a backup automatically; operators must take and verify a
   database backup before applying production upgrades.
