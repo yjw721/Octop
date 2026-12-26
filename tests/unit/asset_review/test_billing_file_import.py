@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+import csv
+from io import BytesIO, StringIO
+
+import pytest
+from openpyxl import Workbook
+
+from octop.infra.asset_review.billing_file_import import parse_billing_file
+
+
+def test_parse_csv_preserves_configurable_headers_and_utf8_bom() -> None:
+    stream = StringIO()
+    writer = csv.writer(stream, delimiter=";")
+    writer.writerow(["Request ID", "Model Name", "Amount"])
+    writer.writerow(["req-1", "模型-A", "0.0123"])
+    content = b"\xef\xbb\xbf" + stream.getvalue().encode("utf-8")
+
+    rows = parse_billing_file(content, filename="export.CSV")
+
+    assert rows == [{"Request ID": "req-1", "Model Name": "模型-A", "Amount": "0.0123"}]
+
+
+def test_parse_xlsx_requires_explicit_sheet_when_multiple_sheets_have_data() -> None:
+    workbook = Workbook()
+    first = workbook.active
+    first.title = "Usage"
+    first.append(["Request ID", "Amount"])
+    first.append(["req-1", 0.1])
+    second = workbook.create_sheet("Credits")
+    second.append(["Request ID", "Amount"])
+    second.append(["req-2", -0.1])
+    stream = BytesIO()
+    workbook.save(stream)
+
+    with pytest.raises(ValueError, match="exactly one non-empty worksheet"):
+        parse_billing_file(stream.getvalue(), filename="export.xlsx")
+
+    rows = parse_billing_file(
+        stream.getvalue(), filename="export.xlsx", sheet_name="Usage"
+    )
+    assert rows == [{"Request ID": "req-1", "Amount": 0.1}]
+
+
+def test_parser_rejects_duplicate_headers_and_unsupported_files() -> None:
+    with pytest.raises(ValueError, match="duplicate column headers"):
+        parse_billing_file(b"id,id\n1,2\n", filename="billing.csv")
+    with pytest.raises(ValueError, match="unsupported billing file type"):
+        parse_billing_file(b"data", filename="billing.xls")
+
+
+def test_parser_enforces_row_limit() -> None:
+    with pytest.raises(ValueError, match="row limit"):
+        parse_billing_file(
+            b"id,value\n1,a\n2,b\n", filename="billing.csv", max_rows=2
+        )
