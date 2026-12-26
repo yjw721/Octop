@@ -267,3 +267,33 @@ expects exactly one successful requeue, one conflict, and exactly one pair
 of manual-retry audit events. This test exercises the SQLite shared-connection
 transaction serialization; PostgreSQL multi-connection contention should also
 be covered by the integration test matrix before release.
+
+## Read-only DAG recovery impact analysis
+
+The workflow orchestration module now provides
+`analyze_workflow_recovery(workflow_run)` for recovery planning. It validates
+that the persisted runtime node set matches the configured DAG, computes the
+transitive downstream closure of failed nodes, and returns:
+
+- failed nodes and all affected downstream nodes in topological order;
+- unaffected nodes that must not be replayed as part of the failed branch;
+- downstream nodes still in pristine `pending` state with zero attempts;
+- downstream nodes that are not pristine pending (for example succeeded,
+  running, retry-wait, cancelled, failed, or pending with prior attempts);
+- explicit operator-review and operator-approval flags.
+
+The function is read-only. It does not change run/node state, clear leases,
+rewrite outputs, or enqueue work. Every recovery plan requires explicit
+operator approval, and automatic replay remains disabled even when all
+downstream nodes are pristine. A succeeded downstream node is treated as a
+blocker because replaying its ancestors could invalidate its output or repeat
+external side effects. A node with prior attempts is also a blocker even if
+its current state is pending.
+
+Regression tests cover transitive dependency closure (including a diamond
+DAG), preservation of unrelated/succeeded nodes, blockers for succeeded and
+running descendants, and fail-closed handling of config/runtime node-set
+mismatches and duplicate runtime IDs. These tests are committed but have not
+been executed in this development session. The analysis is not yet exposed as
+an API or Dashboard action; those are separate authorization and presentation
+steps.
