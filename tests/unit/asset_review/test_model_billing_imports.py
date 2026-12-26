@@ -1358,7 +1358,7 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
     assert duplicate["created"] == 0
 
     claimed = repo.claim_billing_notifications(
-        worker_id="notification-worker-a", now=9880, lease_seconds=30,
+        worker_id="notification-worker-a", now=9881, lease_seconds=30,
     )
     assert len(claimed) == 1
     notification_id = claimed[0]["notification_id"]
@@ -1369,11 +1369,11 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
         error="provider temporarily unavailable",
         retry_after_seconds=5,
         max_attempts=2,
-        now=9881,
+        now=9882,
     )
     assert failed["status"] == "failed"
     retried = repo.claim_billing_notifications(
-        worker_id="notification-worker-b", now=9886, lease_seconds=30,
+        worker_id="notification-worker-b", now=9887, lease_seconds=30,
     )
     assert len(retried) == 1
     dead = repo.finish_billing_notification(
@@ -1383,7 +1383,7 @@ def test_sla_notification_rules_outbox_deduplication_and_retry_history(
         error="provider still unavailable",
         retry_after_seconds=5,
         max_attempts=2,
-        now=9887,
+        now=9888,
     )
     assert dead["status"] == "dead"
     events = repo.list_billing_notification_events(
