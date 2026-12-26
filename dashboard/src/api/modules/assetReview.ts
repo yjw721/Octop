@@ -147,6 +147,19 @@ export interface AssetReviewModelCostSummary {
     invocation_count: number;
     total_cost: string;
   }>;
+  estimated_by_workflow_run_and_operation: Array<{
+    currency: string;
+    workflow_run_id: string | null;
+    operation: string;
+    invocation_count: number;
+    total_cost: string;
+  }>;
+  estimated_by_operation: Array<{
+    currency: string;
+    operation: string;
+    invocation_count: number;
+    total_cost: string;
+  }>;
   pricing_status_counts: Record<string, number>;
   filters: {
     report_id?: string | null;
