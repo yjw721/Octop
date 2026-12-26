@@ -610,6 +610,23 @@ export interface AssetReviewBillingReviewTaskState {
   completed_at?: number | null;
 }
 
+export interface AssetReviewBillingReviewTaskNote {
+  note_id: string;
+  project_id: string;
+  task_id: string;
+  parent_note_id?: string | null;
+  note_type: "review" | "reply" | "decision";
+  content: string;
+  created_by: number;
+  created_at: number;
+  evidence: Array<{
+    evidence_id: string;
+    filename: string;
+    sha256: string;
+    byte_size: number;
+  }>;
+}
+
 export interface AssetReviewBillingReviewTaskEvidence {
   evidence_id: string;
   project_id: string;
@@ -1422,6 +1439,29 @@ export const assetReviewApi = {
     projectId: string, taskId: string, limit = 50, offset = 0,
   ) => request<{ items: AssetReviewBillingReviewTaskEvent[]; total: number; limit: number; offset: number }>(
     `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}/events?limit=${limit}&offset=${offset}`,
+  ),
+  listBillingReviewTaskNotes: (
+    projectId: string, taskId: string, limit = 50, offset = 0,
+  ) => request<{
+    items: AssetReviewBillingReviewTaskNote[];
+    total: number;
+    limit: number;
+    offset: number;
+  }>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}/notes?limit=${limit}&offset=${offset}`,
+  ),
+  createBillingReviewTaskNote: (
+    projectId: string,
+    taskId: string,
+    body: {
+      note_type: AssetReviewBillingReviewTaskNote["note_type"];
+      content: string;
+      parent_note_id?: string;
+      evidence_ids?: string[];
+    },
+  ) => request<{ note: AssetReviewBillingReviewTaskNote }>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}/notes`,
+    { method: "POST", body: JSON.stringify(body) },
   ),
   listBillingReviewTaskEvidence: (
     projectId: string, taskId: string, limit = 50, offset = 0,
