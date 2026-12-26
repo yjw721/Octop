@@ -424,6 +424,9 @@ async def test_worker_renews_lease_during_long_provider_delivery() -> None:
         "lease_seconds": 5,
     }
     assert worker.metrics["lease_renewals"] >= 1
+    assert repository.worker_states
+    assert repository.worker_states[-1]["status"] == "running"
+    assert repository.worker_states[-1]["metrics"]["lease_renewals"] >= 1
     assert len(repository.finished) == 1
 
 
