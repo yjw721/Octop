@@ -11,7 +11,7 @@ import pytest
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
 
 
-def test_asset_review_postgres_migrations_033_through_065() -> None:
+def test_asset_review_postgres_migrations_033_through_066() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -27,9 +27,9 @@ def test_asset_review_postgres_migrations_033_through_065() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 65
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 66
             ]
-            assert [version for version, _ in migrations] == list(range(33, 66))
+            assert [version for version, _ in migrations] == list(range(33, 67))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -58,7 +58,7 @@ def test_asset_review_postgres_migrations_033_through_065() -> None:
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 65
+            assert version == 66
 
 
             policy_revision_columns = {
@@ -93,6 +93,30 @@ def test_asset_review_postgres_migrations_033_through_065() -> None:
                 "asset_review_billing_notification_outbox",
                 "asset_review_billing_notification_events",
             }.issubset(notification_tables)
+            worker_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s "
+                    "AND table_name = 'asset_review_billing_notification_workers'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {
+                "worker_id", "status", "host_name", "process_id", "started_at",
+                "heartbeat_at", "stopped_at", "metrics_json", "error_category", "updated_at",
+            }.issubset(worker_columns)
+            worker_indexes = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE schemaname = %s "
+                    "AND tablename = 'asset_review_billing_notification_workers'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert "idx_asset_review_billing_notification_workers_heartbeat" in worker_indexes
+
             notification_event_trigger = conn.execute(
                 "SELECT COUNT(*) FROM pg_trigger "
                 "WHERE tgrelid = 'asset_review_billing_notification_events'::regclass "
