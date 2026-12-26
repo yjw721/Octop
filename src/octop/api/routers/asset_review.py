@@ -104,7 +104,6 @@ class BillingMappingWrite(BaseModel):
 class BillingImportWrite(BaseModel):
     mapping_id: str = Field(min_length=1, max_length=64)
     source_filename: str = Field(min_length=1, max_length=255)
-    source_sha256: str = Field(pattern="^[a-fA-F0-9]{64}$")
     records: list[dict[str, Any]] = Field(min_length=1, max_length=10000)
 
 
@@ -1763,12 +1762,17 @@ async def create_project_billing_import(
     repo = _repo(server)
     _require_project_manager(repo, project_id, user)
     try:
+        import hashlib
+        canonical_payload = json.dumps(
+            body.records, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        payload_digest = hashlib.sha256(canonical_payload).hexdigest()
         return {"import": repo.create_billing_import(
             project_id=project_id,
             mapping_id=body.mapping_id,
             imported_by=user.id,
             source_filename=body.source_filename,
-            source_sha256=body.source_sha256,
+            source_sha256=payload_digest,
             records=body.records,
         )}
     except LookupError as exc:
