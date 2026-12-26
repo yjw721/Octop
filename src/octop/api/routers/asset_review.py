@@ -2588,7 +2588,8 @@ async def list_project_billing_sla_notification_rule_revisions(
 ) -> dict[str, Any]:
     repo = _repo(server)
     _project_or_404(repo, project_id, user)
-    if not any(item["rule_id"] == rule_id for item in repo.list_billing_sla_notification_rules(project_id=project_id, limit=500)["items"]):
+    rules = repo.list_billing_sla_notification_rules(project_id=project_id, limit=500)["items"]
+    if not any(item["rule_id"] == rule_id for item in rules):
         raise HTTPException(status_code=404, detail="SLA notification rule not found")
     return repo.list_billing_sla_notification_rule_revisions(
         project_id=project_id, rule_id=rule_id, limit=limit, offset=offset,
