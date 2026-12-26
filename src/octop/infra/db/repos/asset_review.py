@@ -6823,11 +6823,15 @@ class AssetReviewRepo:
 
     def finish_billing_notification(
         self, *, notification_id: str, worker_id: str, succeeded: bool,
-        error: str = "", retry_after_seconds: int = 60, max_attempts: int = 5,
+        error: str = "", error_category: str = "provider_error",
+        retryable: bool = True, retry_after_seconds: int = 60, max_attempts: int = 5,
         now: int | None = None,
     ) -> dict[str, Any]:
         if retry_after_seconds < 0 or max_attempts < 1:
             raise ValueError("invalid notification retry configuration")
+        normalized_category = str(error_category).strip()
+        if not normalized_category or len(normalized_category) > 64:
+            raise ValueError("error_category must contain 1 to 64 characters")
         normalized_error = error.strip()
         if not succeeded and not normalized_error:
             raise ValueError("a failed notification requires an error description")
@@ -6857,7 +6861,7 @@ class AssetReviewRepo:
                 sent_at = completed_at
                 last_error = None
             else:
-                status = "dead" if int(row["attempt_count"]) >= max_attempts else "failed"
+                status = "dead" if (not retryable or int(row["attempt_count"]) >= max_attempts) else "failed"
                 event_type = "dead_lettered" if status == "dead" else "failed"
                 available_at = completed_at + retry_after_seconds
                 sent_at = None
@@ -6874,7 +6878,7 @@ class AssetReviewRepo:
                 "worker_id, detail_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (new_ulid(), row["project_id"], notification_id, event_type,
                  int(row["attempt_count"]), worker_id,
-                 json.dumps({"error": last_error} if last_error else {}, ensure_ascii=False),
+                 json.dumps({"error": last_error, "error_category": normalized_category, "retryable": bool(retryable)} if last_error else {}, ensure_ascii=False, sort_keys=True),
                  completed_at),
             )
             updated_row = conn.execute(
