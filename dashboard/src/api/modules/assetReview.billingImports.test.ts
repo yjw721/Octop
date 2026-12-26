@@ -334,6 +334,25 @@ describe("assetReviewApi billing import contracts", () => {
     );
   });
 
+  it("bulk assigns billing review tasks", async () => {
+    vi.mocked(request).mockResolvedValueOnce({ updated: 2, unchanged: 1, total: 3 });
+    const result = await assetReviewApi.bulkAssignBillingReviewTasks(
+      "project one", ["task-1", "task-2", "task-3"], 42, "批量分配",
+    );
+    expect(request).toHaveBeenLastCalledWith(
+      "/asset-review/projects/project%20one/billing-review-tasks/bulk-assign",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          task_ids: ["task-1", "task-2", "task-3"],
+          assigned_to: 42,
+          comment: "批量分配",
+        }),
+      },
+    );
+    expect(result.updated).toBe(2);
+  });
+
   it("retrieves detailed billing task evidence", async () => {
     vi.mocked(request).mockResolvedValueOnce({
       task_id: "task-1", billing_line: {
