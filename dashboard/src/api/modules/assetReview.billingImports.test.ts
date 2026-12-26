@@ -1,0 +1,121 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { request } from "../request";
+import { assetReviewApi } from "./assetReview";
+
+vi.mock("../request", () => ({
+  request: vi.fn(),
+  requestBlob: vi.fn(),
+}));
+
+describe("assetReviewApi billing import contracts", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("creates a versioned provider mapping without provider-specific assumptions", async () => {
+    vi.mocked(request).mockResolvedValue({
+      mapping: {
+        mapping_id: "mapping-one",
+        project_id: "project-one",
+        provider_key: "provider.custom",
+        mapping_version: "schema-v2",
+        mapping: { field_map: { model_ref: "payload.model" } },
+        enabled: true,
+        created_by: 7,
+        created_at: 100,
+        updated_at: 100,
+      },
+    });
+
+    const result = await assetReviewApi.saveBillingMappingProfile("project-one", {
+      provider_key: "provider.custom",
+      mapping_version: "schema-v2",
+      field_map: { model_ref: "payload.model" },
+      enabled: true,
+    });
+
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/billing-mapping-profiles",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          provider_key: "provider.custom",
+          mapping_version: "schema-v2",
+          field_map: { model_ref: "payload.model" },
+          enabled: true,
+        }),
+      },
+    );
+    expect(result.mapping.mapping_version).toBe("schema-v2");
+  });
+
+  it("stages records and retrieves paginated import lines", async () => {
+    vi.mocked(request)
+      .mockResolvedValueOnce({
+        import: {
+          import_id: "import-one",
+          project_id: "project-one",
+          mapping_id: "mapping-one",
+          provider_key: "provider.custom",
+          mapping_version: "v1",
+          source_filename: "usage.json",
+          source_sha256: "digest",
+          status: "staged",
+          record_count: 1,
+          valid_count: 1,
+          invalid_count: 0,
+          imported_by: 7,
+          created_at: 100,
+          updated_at: 100,
+        },
+      })
+      .mockResolvedValueOnce({
+        items: [],
+        total: 0,
+        limit: 10,
+        offset: 10,
+      });
+
+    const created = await assetReviewApi.createBillingImport("project-one", {
+      mapping_id: "mapping-one",
+      source_filename: "usage.json",
+      records: [{ id: "line-1" }],
+    });
+    const lines = await assetReviewApi.listBillingImportLines(
+      "project-one",
+      created.import.import_id,
+      { matchStatus: "pending", limit: 10, offset: 10 },
+    );
+
+    expect(request).toHaveBeenNthCalledWith(
+      1,
+      "/asset-review/projects/project-one/billing-imports",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          mapping_id: "mapping-one",
+          source_filename: "usage.json",
+          records: [{ id: "line-1" }],
+        }),
+      },
+    );
+    expect(request).toHaveBeenNthCalledWith(
+      2,
+      "/asset-review/projects/project-one/billing-imports/import-one/lines?match_status=pending&limit=10&offset=10",
+    );
+    expect(lines.offset).toBe(10);
+  });
+});
+
+
+  it("calls the explicit reconciliation endpoint and returns classification counts", async () => {
+    vi.mocked(request).mockResolvedValue({
+      import: { import_id: "import-one", status: "reconciled" },
+      counts: { matched: 2, ambiguous: 1, unmatched: 3, mismatch: 1 },
+    });
+    const result = await assetReviewApi.reconcileBillingImport("project-one", "import-one");
+    expect(request).toHaveBeenCalledWith(
+      "/asset-review/projects/project-one/billing-imports/import-one/reconcile",
+      { method: "POST" },
+    );
+    expect(result.counts.ambiguous).toBe(1);
+  });
