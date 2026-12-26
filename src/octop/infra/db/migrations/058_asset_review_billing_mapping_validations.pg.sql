@@ -15,7 +15,7 @@ CREATE TABLE asset_review_billing_mapping_validations (
 CREATE INDEX idx_asset_review_billing_mapping_validations_latest
   ON asset_review_billing_mapping_validations(project_id, mapping_id, created_at DESC);
 CREATE FUNCTION asset_review_reject_billing_mapping_validation_mutation()
-RETURNS TRIGGER LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'billing mapping validations are immutable'; END; $;
+RETURNS TRIGGER LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'billing mapping validations are immutable'; END; $$;
 CREATE TRIGGER trg_asset_review_billing_mapping_validations_immutable
 BEFORE UPDATE OR DELETE ON asset_review_billing_mapping_validations
 FOR EACH ROW EXECUTE FUNCTION asset_review_reject_billing_mapping_validation_mutation();
