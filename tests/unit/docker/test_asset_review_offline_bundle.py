@@ -145,7 +145,12 @@ def test_postgres_restore_requires_explicit_confirmation_and_checks_archive_firs
     script = (DOCKER_DIR / "restore_asset_review_postgres.sh").read_text(encoding="utf-8")
     assert 'OCTOP_RESTORE_ALLOW_DESTRUCTIVE:-' in script
     assert 'OCTOP_RESTORE_CONFIRM_DB:-' in script
-    assert 'sha256sum -c "$BACKUP_NAME.sha256"' in script
+    assert 'CHECKSUM_PATH="$BACKUP_PATH.sha256"' in script
+    assert 'EXPECTED_NAME="${CHECKSUM_LINE:66}"' in script
+    assert '[ "$EXPECTED_NAME" = "$BACKUP_NAME" ]' in script
+    assert 'ACTUAL_DIGEST="$(sha256sum "$BACKUP_PATH")"' in script
+    assert 'LOCK_DIR="$LOCK_ROOT/octop-restore-${LOCK_KEY}.lock"' in script
+    assert 'mkdir "$LOCK_DIR"' in script
     assert "pg_restore --list" in script
     assert script.index("pg_restore --list") < script.index("dropdb --if-exists")
     assert "dropdb --if-exists --force" in script
