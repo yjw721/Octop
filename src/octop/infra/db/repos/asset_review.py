@@ -2437,14 +2437,14 @@ class AssetReviewRepo:
             if project is None:
                 raise LookupError("project not found")
             existing = conn.execute(
-                "SELECT mapping_id FROM asset_review_billing_mapping_profiles "
+                "SELECT mapping_id, enabled FROM asset_review_billing_mapping_profiles "
                 "WHERE project_id = ? AND provider_key = ? AND mapping_version = ?",
                 (project_id, provider, version),
             ).fetchone()
             if existing is not None:
                 target_id = str(existing["mapping_id"])
                 current = conn.execute(
-                    "SELECT mapping_json FROM asset_review_billing_mapping_profiles "
+                    "SELECT mapping_json, enabled FROM asset_review_billing_mapping_profiles "
                     "WHERE mapping_id = ? AND project_id = ?",
                     (target_id, project_id),
                 ).fetchone()
@@ -2453,11 +2453,21 @@ class AssetReviewRepo:
                     raise ValueError(
                         "mapping versions are immutable; create a new mapping_version for changes"
                     )
-                conn.execute(
-                    "UPDATE asset_review_billing_mapping_profiles SET enabled = ?, updated_at = ? "
-                    "WHERE mapping_id = ? AND project_id = ?",
-                    (bool(enabled), now, target_id, project_id),
-                )
+                previous_enabled = bool(current["enabled"]) if current is not None else False
+                if previous_enabled != bool(enabled):
+                    conn.execute(
+                        "UPDATE asset_review_billing_mapping_profiles SET enabled = ?, updated_at = ? "
+                        "WHERE mapping_id = ? AND project_id = ?",
+                        (bool(enabled), now, target_id, project_id),
+                    )
+                    conn.execute(
+                        "INSERT INTO asset_review_billing_mapping_events "
+                        "(event_id, project_id, mapping_id, event_type, from_enabled, "
+                        "to_enabled, actor_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (new_ulid(), project_id, target_id,
+                         "enabled" if enabled else "disabled", previous_enabled,
+                         bool(enabled), actor_user_id, now),
+                    )
             else:
                 conn.execute(
                     "INSERT INTO asset_review_billing_mapping_profiles "
@@ -2466,6 +2476,12 @@ class AssetReviewRepo:
                     (target_id, project_id, provider, version,
                      json.dumps({"field_map": normalized_map, "model_provider_name": model_provider}, ensure_ascii=False, separators=(",", ":")),
                      bool(enabled), actor_user_id, now, now),
+                )
+                conn.execute(
+                    "INSERT INTO asset_review_billing_mapping_events "
+                    "(event_id, project_id, mapping_id, event_type, from_enabled, "
+                    "to_enabled, actor_user_id, created_at) VALUES (?, ?, ?, 'created', NULL, ?, ?, ?)",
+                    (new_ulid(), project_id, target_id, bool(enabled), actor_user_id, now),
                 )
         item = self.get_billing_mapping_profile(project_id=project_id, mapping_id=target_id)
         if item is None:
@@ -2508,6 +2524,37 @@ class AssetReviewRepo:
             item["mapping"] = json.loads(item.pop("mapping_json"))
             items.append(item)
         return items
+
+    def list_billing_mapping_profile_events(
+        self, *, project_id: str, mapping_id: str, limit: int = 50, offset: int = 0
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid billing mapping event pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_mapping_events "
+                "WHERE project_id = ? AND mapping_id = ? "
+                "ORDER BY created_at DESC, event_id DESC LIMIT ? OFFSET ?",
+                (project_id, mapping_id, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_mapping_events "
+                "WHERE project_id = ? AND mapping_id = ?",
+                (project_id, mapping_id),
+            ).fetchone()
+        items = []
+        for row in rows:
+            item = dict(row)
+            if item.get("from_enabled") is not None:
+                item["from_enabled"] = bool(item["from_enabled"])
+            item["to_enabled"] = bool(item["to_enabled"])
+            items.append(item)
+        return {
+            "items": items,
+            "total": int(total["total"] if total is not None else 0),
+            "limit": limit,
+            "offset": offset,
+        }
 
     def create_billing_import(
         self, *, project_id: str, mapping_id: str, imported_by: int,
