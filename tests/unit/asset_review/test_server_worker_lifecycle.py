@@ -92,6 +92,7 @@ class FakeNotificationWorkerService:
         self.running = False
         self.started = False
         self.stopped = False
+        self.metrics = {"iterations": 0, "sent": 0, "running": self.running}
         self.instances.append(self)
 
     async def start(self):
