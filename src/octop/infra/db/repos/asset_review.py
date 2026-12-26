@@ -2111,6 +2111,16 @@ class AssetReviewRepo:
         input_tokens: int | None = None,
         output_tokens: int | None = None,
         total_tokens: int | None = None,
+        cached_input_tokens: int | None = None,
+        pricing_version: str = "",
+        pricing_currency: str = "",
+        pricing_snapshot: dict[str, Any] | None = None,
+        pricing_effective_at: int | None = None,
+        input_cost: str | None = None,
+        output_cost: str | None = None,
+        cached_input_cost: str | None = None,
+        total_cost: str | None = None,
+        pricing_status: str = "not_estimated",
         error_category: str = "",
         created_at: int | None = None,
         finished_at: int | None = None,
@@ -2123,6 +2133,33 @@ class AssetReviewRepo:
             raise ValueError("model_ref and operation are required")
         if latency_ms < 0:
             raise ValueError("latency_ms cannot be negative")
+        if pricing_status not in {"estimated", "usage_incomplete", "pricing_unavailable", "not_estimated"}:
+            raise ValueError("unsupported pricing_status")
+        if cached_input_tokens is not None and (
+            isinstance(cached_input_tokens, bool) or not isinstance(cached_input_tokens, int)
+            or cached_input_tokens < 0
+        ):
+            raise ValueError("cached_input_tokens must be a non-negative integer")
+        if cached_input_tokens is not None and (
+            input_tokens is None or cached_input_tokens > input_tokens
+        ):
+            raise ValueError("cached_input_tokens must not exceed input_tokens")
+        if pricing_snapshot is not None and not isinstance(pricing_snapshot, dict):
+            raise ValueError("pricing_snapshot must be an object")
+        if pricing_status == "estimated" and (
+            not pricing_version or not pricing_currency or total_cost is None
+            or pricing_snapshot is None
+        ):
+            raise ValueError("estimated cost requires pricing version, currency, snapshot and total")
+        from decimal import Decimal, InvalidOperation
+        for amount in (input_cost, output_cost, cached_input_cost, total_cost):
+            if amount is not None:
+                try:
+                    parsed_amount = Decimal(str(amount))
+                except (InvalidOperation, ValueError):
+                    raise ValueError("cost amounts must be finite non-negative decimals") from None
+                if not parsed_amount.is_finite() or parsed_amount < 0:
+                    raise ValueError("cost amounts must be finite non-negative decimals")
         start_ts = now_ts() if created_at is None else int(created_at)
         finish_ts = now_ts() if finished_at is None else int(finished_at)
         invocation_id = new_ulid()
@@ -2132,13 +2169,18 @@ class AssetReviewRepo:
                 "(invocation_id, project_id, report_id, workflow_run_id, node_execution_id, "
                 "actor_user_id, model_ref, operation, prompt_version, prompt_sha256, "
                 "response_sha256, status, latency_ms, input_tokens, output_tokens, total_tokens, "
-                "error_category, created_at, finished_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "cached_input_tokens, pricing_version, pricing_currency, pricing_snapshot_json, "
+                "pricing_effective_at, input_cost, output_cost, cached_input_cost, total_cost, "
+                "pricing_status, error_category, created_at, finished_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     invocation_id, project_id, report_id, workflow_run_id, node_execution_id,
                     actor_user_id, model_ref, operation, prompt_version, prompt_sha256,
                     response_sha256, status, int(latency_ms), input_tokens, output_tokens,
-                    total_tokens, error_category[:128], start_ts, finish_ts,
+                    total_tokens, cached_input_tokens, pricing_version, pricing_currency,
+                    json.dumps(pricing_snapshot or {}, ensure_ascii=False, sort_keys=True),
+                    pricing_effective_at, input_cost, output_cost, cached_input_cost, total_cost,
+                    pricing_status, error_category[:128], start_ts, finish_ts,
                 ),
             )
         return self.get_model_invocation(invocation_id) or {}
@@ -2149,7 +2191,15 @@ class AssetReviewRepo:
                 "SELECT * FROM asset_review_model_invocations WHERE invocation_id = ?",
                 (invocation_id,),
             ).fetchone()
-        return dict(row) if row is not None else None
+        if row is None:
+            return None
+        result = dict(row)
+        raw_snapshot = result.pop("pricing_snapshot_json", "{}")
+        result["pricing_snapshot"] = (
+            json.loads(raw_snapshot) if isinstance(raw_snapshot, str) else raw_snapshot or {}
+        )
+        result["usage_complete"] = result.get("pricing_status") == "estimated"
+        return result
 
     def list_model_invocations(
         self,
@@ -2254,6 +2304,72 @@ class AssetReviewRepo:
                 "created_after": created_after,
                 "created_before": created_before,
             },
+        }
+
+    def summarize_model_invocation_costs(
+        self, *, project_id: str, report_id: str | None = None,
+        created_after: int | None = None, created_before: int | None = None,
+    ) -> dict[str, Any]:
+        """Aggregate estimates using exact decimal arithmetic, never across currencies."""
+        if not project_id.strip():
+            raise ValueError("project_id is required")
+        if created_after is not None and created_after < 0:
+            raise ValueError("created_after cannot be negative")
+        if created_before is not None and created_before < 0:
+            raise ValueError("created_before cannot be negative")
+        if created_after is not None and created_before is not None and created_after >= created_before:
+            raise ValueError("created_after must be earlier than created_before")
+        where = ["project_id = ?"]
+        params: list[Any] = [project_id]
+        if report_id is not None:
+            where.append("report_id = ?")
+            params.append(report_id)
+        if created_after is not None:
+            where.append("created_at >= ?")
+            params.append(int(created_after))
+        if created_before is not None:
+            where.append("created_at < ?")
+            params.append(int(created_before))
+        from decimal import Decimal
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT model_ref, pricing_version, pricing_currency, pricing_status, total_cost "
+                "FROM asset_review_model_invocations WHERE " + " AND ".join(where)
+                + " ORDER BY pricing_currency, model_ref, pricing_version",
+                tuple(params),
+            ).fetchall()
+        currencies: dict[str, dict[str, Any]] = {}
+        groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+        statuses = {"estimated": 0, "usage_incomplete": 0, "pricing_unavailable": 0, "not_estimated": 0}
+        for row in rows:
+            item = dict(row)
+            status = str(item["pricing_status"])
+            statuses[status] = statuses.get(status, 0) + 1
+            if status != "estimated" or item["total_cost"] is None:
+                continue
+            currency = str(item["pricing_currency"])
+            amount = Decimal(str(item["total_cost"]))
+            currencies.setdefault(currency, {"currency": currency, "invocation_count": 0, "total_cost": Decimal(0)})
+            currencies[currency]["invocation_count"] += 1
+            currencies[currency]["total_cost"] += amount
+            key = (currency, str(item["model_ref"]), str(item["pricing_version"]))
+            group = groups.setdefault(key, {
+                "currency": currency, "model_ref": key[1], "pricing_version": key[2],
+                "invocation_count": 0, "total_cost": Decimal(0),
+            })
+            group["invocation_count"] += 1
+            group["total_cost"] += amount
+        def serialize(items: dict[Any, dict[str, Any]]) -> list[dict[str, Any]]:
+            return [
+                {**item, "total_cost": format(item["total_cost"].quantize(Decimal("0.00000001")), "f")}
+                for item in items.values()
+            ]
+        return {
+            "estimated_by_currency": serialize(currencies),
+            "estimated_by_model_and_pricing_version": serialize(groups),
+            "pricing_status_counts": statuses,
+            "filters": {"report_id": report_id, "created_after": created_after, "created_before": created_before},
+            "billing_notice": "Application estimates only; not provider invoices or settled charges.",
         }
 
     def create_workflow_run(
