@@ -393,7 +393,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
               { title: "状态", dataIndex: "enabled", key: "enabled", render: (value: boolean) => <Tag color={value ? "success" : "default"}>{value ? "启用" : "停用"}</Tag> },
               { title: "生命周期", key: "history", render: (_, row) => <Button size="small" loading={mappingHistoryLoading} onClick={() => void loadMappingHistory(row.mapping_id)}>查看历史</Button> },
             ]}
-            locale={{ emptyText: <Empty description="暂无已启用映射版本" /> }}
+            locale={{ emptyText: <Empty description="暂无字段映射版本" /> }}
           />
         </Card>
         <Typography.Text strong style={{ display: "block", marginTop: 16 }}>暂存账单记录</Typography.Text>
