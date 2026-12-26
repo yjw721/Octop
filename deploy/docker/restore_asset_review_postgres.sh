@@ -30,7 +30,35 @@ fi
 
 BACKUP_DIR="$(cd "$(dirname "$BACKUP_PATH")" && pwd)"
 BACKUP_NAME="$(basename "$BACKUP_PATH")"
-(cd "$BACKUP_DIR" && sha256sum -c "$BACKUP_NAME.sha256")
+BACKUP_PATH="$BACKUP_DIR/$BACKUP_NAME"
+CHECKSUM_PATH="$BACKUP_PATH.sha256"
+
+# Reject links and non-regular inputs before reading either recovery artifact.
+for input_path in "$BACKUP_PATH" "$CHECKSUM_PATH"; do
+    [ ! -L "$input_path" ] || { echo "Refusing symlinked recovery input: $input_path" >&2; exit 1; }
+    [ -f "$input_path" ] || { echo "Recovery input is not a regular file: $input_path" >&2; exit 1; }
+done
+
+# Parse the sidecar strictly and hash the exact requested backup path.
+CHECKSUM_LINE="$(cat "$CHECKSUM_PATH")"
+EXPECTED_DIGEST="${CHECKSUM_LINE:0:64}"
+EXPECTED_NAME="${CHECKSUM_LINE:66}"
+case "$EXPECTED_DIGEST" in
+    *[!A-Fa-f0-9]*|"") echo "Invalid SHA-256 digest in checksum sidecar." >&2; exit 1 ;;
+esac
+[ "${#EXPECTED_DIGEST}" -eq 64 ] || { echo "Invalid SHA-256 digest length." >&2; exit 1; }
+[ "${CHECKSUM_LINE:64:2}" = "  " ] || { echo "Invalid checksum sidecar format." >&2; exit 1; }
+[ "$EXPECTED_NAME" = "$BACKUP_NAME" ] || { echo "Checksum sidecar does not name the requested backup." >&2; exit 1; }
+ACTUAL_DIGEST="$(sha256sum "$BACKUP_PATH")"
+ACTUAL_DIGEST="${ACTUAL_DIGEST:0:64}"
+[ "$ACTUAL_DIGEST" = "$EXPECTED_DIGEST" ] || { echo "Backup SHA-256 verification failed." >&2; exit 1; }
+
+# Serialize restore attempts for the same Compose project/database on this host.
+LOCK_ROOT="${TMPDIR:-/tmp}"
+LOCK_DIR="$LOCK_ROOT/octop-restore-${PROJECT_NAME}-${PG_DB}.lock"
+mkdir "$LOCK_DIR" 2>/dev/null || { echo "Another restore may already be running (lock: $LOCK_DIR)." >&2; exit 1; }
+cleanup_restore_lock() { rmdir "$LOCK_DIR" 2>/dev/null || true; }
+trap cleanup_restore_lock EXIT
 
 compose() {
     docker compose --project-name "$PROJECT_NAME" --env-file "$ENV_FILE" \
