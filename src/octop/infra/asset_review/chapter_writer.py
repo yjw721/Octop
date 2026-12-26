@@ -235,3 +235,39 @@ def parse_chapter_response(
         "missing_data": _string_items(payload.get("missing_data")),
         "warnings": warnings + _string_items(payload.get("warnings")),
     }
+
+
+def build_evidence_manifest(facts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Create a deterministic, value-bearing evidence snapshot for chapter provenance.
+
+    The manifest is persisted with the chapter draft so citations can be audited
+    even when source facts are later superseded. Only supplied confirmed facts
+    should be passed by the caller.
+    """
+    records: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for fact in facts:
+        fact_id = str(fact.get("fact_version_id") or fact.get("fact_id") or "").strip()
+        if not fact_id or fact_id in seen:
+            continue
+        seen.add(fact_id)
+        records.append(
+            {
+                "fact_version_id": fact_id,
+                "field_code": str(fact.get("field_code") or ""),
+                "value": fact.get("value"),
+                "unit": str(fact.get("unit") or ""),
+                "subject_key": fact.get("subject_key"),
+                "period_key": fact.get("period_key"),
+                "source_document_id": fact.get("source_document_id"),
+                "source_locator": fact.get("source_locator") or {},
+            }
+        )
+    records.sort(key=lambda item: item["fact_version_id"])
+    canonical = json.dumps(records, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    return {
+        "schema_version": 1,
+        "fact_count": len(records),
+        "facts": records,
+        "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+    }
