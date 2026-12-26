@@ -80,7 +80,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     } finally {
       setMappingLoading(false);
     }
-  }, [projectId]);
+  }, [projectId, selectedMapping]);
 
   useEffect(() => { void load(); }, [load]);
 
