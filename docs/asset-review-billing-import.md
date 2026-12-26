@@ -119,3 +119,42 @@ GET /api/asset-review/projects/{project_id}/unmatched-model-invocations
 - 账单侧：通过导入明细及匹配状态筛选定位 pending、unmatched、ambiguous 记录。
 - 平台侧：通过上述接口定位尚未与任何账单行关联的模型调用。
 - 两侧结果均为核查线索，不直接构成漏记、漏计费或财务差错结论。
+
+
+## 项目级账单人工复核任务中心
+
+### 数据与生命周期
+
+Migration 060 新增项目范围的复核任务表及不可变任务事件表，并提供 SQLite / PostgreSQL 双版本迁移。
+
+任务由账单导入行派生，默认针对 ambiguous、unmatched、mismatch 三类行创建。生成操作可按导入批次限制，也可覆盖整个项目；通过 (project_id, line_id) 唯一约束保证重复生成幂等，不重复创建同一账单行任务。
+
+任务状态：
+- open：待分配；
+- assigned：已分配；
+- in_progress：处理中；
+- completed：已完成；
+- cancelled：已取消。
+
+assigned 和 in_progress 必须有项目成员负责人。completed 只有在账单行已经通过既有人工复核操作变为 matched 或 ignored 后才能设置。已取消任务不能重新打开；已完成任务允许显式重新打开，所有状态和负责人变更均追加事件。
+
+### API
+
+- POST /api/asset-review/projects/{project_id}/billing-review-tasks/generate：项目负责人/管理员生成任务，可选 import_id。
+- GET /api/asset-review/projects/{project_id}/billing-review-tasks：项目成员分页查询，支持状态、负责人和导入批次筛选。
+- PATCH /api/asset-review/projects/{project_id}/billing-review-tasks/{task_id}：项目负责人/管理员分配或改派；当前负责人或项目负责人可更新任务状态。
+- GET /api/asset-review/projects/{project_id}/billing-review-tasks/{task_id}/events：查看不可变操作历史。
+
+负责人必须是当前项目成员且未禁用。所有查询和变更均带项目 ID 约束，任务与账单明细、导入批次关联，不复制原始账单正文。
+
+### 操作顺序
+
+1. 项目负责人生成或补充复核任务。
+2. 项目负责人将任务分配给项目成员。
+3. 负责人开始处理任务。
+4. 从任务进入对应导入批次的账单明细，查看匹配依据及候选调用。
+5. 使用既有账单行人工复核功能确认匹配或驳回并填写理由。
+6. 账单行变为 matched 或 ignored 后，任务方可标记为 completed。
+7. 任务历史保留创建、分配、改派、状态变更的操作人、前后状态及备注。
+
+任务完成状态不代替财务确认、付款审批或会计入账；本模块只记录账单核查和人工匹配决策。
