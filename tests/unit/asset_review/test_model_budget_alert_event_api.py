@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from octop.api.routers.asset_review import (
     ModelBudgetAlertEventStatusWrite,
     evaluate_project_model_budget_alert_events,
+    list_project_model_budget_alert_event_history,
     list_project_model_budget_alert_events,
     update_project_model_budget_alert_event_status,
 )
@@ -125,6 +126,26 @@ async def test_budget_alert_api_enforces_project_manager_writes(tmp_path: Path) 
             user=_user(viewer_id),
         )
     assert denied_update.value.status_code == 403
+
+    updated = await update_project_model_budget_alert_event_status(
+        project_id=project_id,
+        event_id=event_id,
+        body=ModelBudgetAlertEventStatusWrite(
+            status="acknowledged", comment="Manager reviewed"
+        ),
+        server=server,
+        user=_user(owner_id),
+    )
+    assert updated["event"]["status"] == "acknowledged"
+    history = await list_project_model_budget_alert_event_history(
+        project_id=project_id,
+        event_id=event_id,
+        limit=10,
+        offset=0,
+        server=server,
+        user=_user(viewer_id),
+    )
+    assert history["items"][0]["action"] == "acknowledged"
 
     with pytest.raises(HTTPException) as hidden:
         await list_project_model_budget_alert_events(
