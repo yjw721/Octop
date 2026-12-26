@@ -674,6 +674,40 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports`,
       { method: "POST", body: JSON.stringify(body) },
     ),
+  previewBillingFileMapping: (
+    projectId: string,
+    mappingId: string,
+    file: File,
+    sheetName?: string,
+  ) => {
+    const params = new URLSearchParams({
+      mapping_id: mappingId,
+      filename: file.name,
+      sample_limit: "10",
+    });
+    if (sheetName) params.set("sheet_name", sheetName);
+    return request<{
+      mapping_id: string;
+      mapping_version: string;
+      provider_key: string;
+      total_record_count: number;
+      sample_count: number;
+      missing_mapping_fields: string[];
+      samples: Array<{
+        record_index: number;
+        normalized: Record<string, unknown>;
+        missing_values: string[];
+      }>;
+      persisted: false;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports/file/preview?${params.toString()}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      },
+    );
+  },
   createBillingFileImport: (
     projectId: string,
     mappingId: string,
