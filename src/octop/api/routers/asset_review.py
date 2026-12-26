@@ -2618,6 +2618,17 @@ async def evaluate_project_billing_sla_notifications(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/notification-worker/health")
+async def get_asset_review_notification_worker_health(
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Expose process-local notification worker health to OCTOP administrators."""
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="administrator permission required")
+    return server.asset_review_notification_worker_health
+
+
 @router.get("/projects/{project_id}/billing-notification-delivery-summary")
 async def get_project_billing_notification_delivery_summary(
     project_id: str,
