@@ -2537,6 +2537,116 @@ async def list_project_billing_review_task_events(
     )
 
 
+@router.post(
+    "/projects/{project_id}/billing-review-tasks/{task_id}/evidence",
+    status_code=201,
+)
+async def upload_project_billing_review_task_evidence(
+    project_id: str,
+    task_id: str,
+    request: Request,
+    filename_header: str = Header(..., alias="X-Asset-Review-Filename"),
+    description_header: str = Header(default="", alias="X-Asset-Review-Evidence-Description"),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    task = repo.get_billing_review_task(project_id=project_id, task_id=task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="billing review task not found")
+    role = repo.get_project_member_role(project_id, user.id)
+    if not user.is_admin and role != "project_owner" and task.get("assigned_to") != user.id:
+        raise HTTPException(status_code=403, detail="only the task assignee or project owner can upload evidence")
+    config = getattr(server.services, "config", None)
+    configured_max = getattr(config, "max_upload_bytes", None)
+    max_bytes = (
+        configured_max
+        if isinstance(configured_max, int) and not isinstance(configured_max, bool) and configured_max > 0
+        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+    )
+    content = await _read_request_capped(request, max_bytes)
+    if not content:
+        raise HTTPException(status_code=400, detail="uploaded evidence file is empty")
+    filename = Path(unquote(filename_header).replace(chr(92), "/")).name
+    if not filename or filename in {".", ".."} or len(filename) > 255:
+        raise HTTPException(status_code=422, detail="invalid evidence filename")
+    description = description_header.strip()
+    if len(description) > 2000:
+        raise HTTPException(status_code=422, detail="evidence description cannot exceed 2000 characters")
+    evidence_id = allocate_document_id()
+    storage_key = write_source(evidence_id, content)
+    digest = hashlib.sha256(content).hexdigest()
+    try:
+        evidence = repo.create_billing_review_task_evidence(
+            project_id=project_id,
+            task_id=task_id,
+            evidence_id=evidence_id,
+            uploaded_by=user.id,
+            filename=filename,
+            media_type=mimetypes.guess_type(filename)[0] or "application/octet-stream",
+            byte_size=len(content),
+            sha256=digest,
+            storage_key=storage_key,
+            description=description,
+        )
+    except Exception:
+        delete_document_files(evidence_id)
+        raise
+    return {"evidence": evidence}
+
+
+@router.get("/projects/{project_id}/billing-review-tasks/{task_id}/evidence")
+async def list_project_billing_review_task_evidence(
+    project_id: str,
+    task_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    if repo.get_billing_review_task(project_id=project_id, task_id=task_id) is None:
+        raise HTTPException(status_code=404, detail="billing review task not found")
+    return repo.list_billing_review_task_evidence(
+        project_id=project_id, task_id=task_id, limit=limit, offset=offset,
+    )
+
+
+@router.get(
+    "/projects/{project_id}/billing-review-tasks/{task_id}/evidence/{evidence_id}/download"
+)
+async def download_project_billing_review_task_evidence(
+    project_id: str,
+    task_id: str,
+    evidence_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> FileResponse:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    evidence = repo.get_billing_review_task_evidence(
+        project_id=project_id, task_id=task_id, evidence_id=evidence_id,
+    )
+    if evidence is None:
+        raise HTTPException(status_code=404, detail="billing review evidence not found")
+    try:
+        path = source_path(evidence_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="billing review evidence file not found") from exc
+    with path.open("rb") as source:
+        actual_hash = hashlib.file_digest(source, "sha256").hexdigest()
+    if actual_hash != evidence["sha256"]:
+        raise HTTPException(status_code=500, detail="billing review evidence integrity check failed")
+    return FileResponse(
+        path,
+        filename=evidence["filename"],
+        media_type="application/octet-stream",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.get("/projects/{project_id}/billing-imports/{import_id}/reconciliation-events")
 async def list_project_billing_reconciliation_events(
     project_id: str, import_id: str, line_id: str | None = None,
