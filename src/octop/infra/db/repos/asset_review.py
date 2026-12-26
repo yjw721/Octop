@@ -6358,3 +6358,426 @@ class AssetReviewRepo:
         return {"items": [dict(row) for row in rows],
                 "total": int(total["total"] if total is not None else 0),
                 "limit": limit, "offset": offset}
+
+
+    def save_billing_sla_notification_rule(
+        self, *, project_id: str, actor_user_id: int, task_type: str,
+        trigger_type: str, threshold_seconds: int, escalation_level: int,
+        recipient_strategy: str, channel_key: str, config: dict[str, Any] | None = None,
+        recipient_role: str | None = None, recipient_user_id: int | None = None,
+        enabled: bool = True, rule_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or revise a project-scoped, configuration-driven SLA notification rule."""
+        normalized_type = task_type.strip()
+        normalized_channel = channel_key.strip()
+        if not normalized_type or len(normalized_type) > 128:
+            raise ValueError("task_type must contain 1 to 128 characters")
+        if trigger_type not in {"before_due", "after_due"}:
+            raise ValueError("unsupported notification trigger_type")
+        if isinstance(threshold_seconds, bool) or not isinstance(threshold_seconds, int) or threshold_seconds < 0:
+            raise ValueError("threshold_seconds must be a non-negative integer")
+        if isinstance(escalation_level, bool) or not isinstance(escalation_level, int) or escalation_level < 0:
+            raise ValueError("escalation_level must be a non-negative integer")
+        if recipient_strategy not in {"assignee", "project_owner", "project_role", "explicit_user"}:
+            raise ValueError("unsupported recipient_strategy")
+        role = recipient_role.strip() if recipient_role is not None else None
+        if recipient_strategy == "project_role":
+            if not role:
+                raise ValueError("recipient_role is required for project_role strategy")
+        elif role is not None:
+            raise ValueError("recipient_role is only valid for project_role strategy")
+        if recipient_strategy == "explicit_user":
+            if recipient_user_id is None:
+                raise ValueError("recipient_user_id is required for explicit_user strategy")
+        elif recipient_user_id is not None:
+            raise ValueError("recipient_user_id is only valid for explicit_user strategy")
+        if not normalized_channel or len(normalized_channel) > 128:
+            raise ValueError("channel_key must contain 1 to 128 characters")
+        config_json = json.dumps(config or {}, ensure_ascii=False, allow_nan=False, sort_keys=True)
+        now = now_ts()
+        selected_id = rule_id or new_ulid()
+        with self._db.transaction() as conn:
+            sla_policy = conn.execute(
+                "SELECT 1 FROM asset_review_billing_sla_policies "
+                "WHERE project_id = ? AND task_type = ?",
+                (project_id, normalized_type),
+            ).fetchone()
+            if sla_policy is None:
+                raise ValueError("an SLA policy must exist for the notification rule task_type")
+            if recipient_strategy == "explicit_user":
+                member = conn.execute(
+                    "SELECT 1 FROM asset_review_project_members WHERE project_id = ? AND user_id = ?",
+                    (project_id, recipient_user_id),
+                ).fetchone()
+                if member is None:
+                    raise ValueError("explicit notification recipient must be a project member")
+            existing = conn.execute(
+                "SELECT * FROM asset_review_billing_sla_notification_rules "
+                "WHERE project_id = ? AND rule_id = ?",
+                (project_id, selected_id),
+            ).fetchone()
+            values = {
+                "task_type": normalized_type, "trigger_type": trigger_type,
+                "threshold_seconds": threshold_seconds, "escalation_level": escalation_level,
+                "recipient_strategy": recipient_strategy, "recipient_role": role,
+                "recipient_user_id": recipient_user_id, "channel_key": normalized_channel,
+                "enabled": bool(enabled), "config_json": config_json,
+            }
+            if existing is not None:
+                if self._db.dialect == "postgresql":
+                    conn.execute(
+                        "SELECT rule_id FROM asset_review_billing_sla_notification_rules "
+                        "WHERE project_id = ? AND rule_id = ? FOR UPDATE",
+                        (project_id, selected_id),
+                    ).fetchone()
+                previous = {
+                    "task_type": existing["task_type"], "trigger_type": existing["trigger_type"],
+                    "threshold_seconds": int(existing["threshold_seconds"]),
+                    "escalation_level": int(existing["escalation_level"]),
+                    "recipient_strategy": existing["recipient_strategy"],
+                    "recipient_role": existing["recipient_role"],
+                    "recipient_user_id": existing["recipient_user_id"],
+                    "channel_key": existing["channel_key"], "enabled": bool(existing["enabled"]),
+                    "config_json": existing["config_json"],
+                }
+                if previous == values:
+                    result = dict(existing)
+                    result["config"] = json.loads(result.pop("config_json"))
+                    return result
+                action = "disabled" if previous["enabled"] and not enabled else (
+                    "enabled" if not previous["enabled"] and enabled else "updated"
+                )
+                conn.execute(
+                    "UPDATE asset_review_billing_sla_notification_rules SET task_type = ?, "
+                    "trigger_type = ?, threshold_seconds = ?, escalation_level = ?, "
+                    "recipient_strategy = ?, recipient_role = ?, recipient_user_id = ?, "
+                    "channel_key = ?, enabled = ?, config_json = ?, updated_at = ? "
+                    "WHERE project_id = ? AND rule_id = ?",
+                    (normalized_type, trigger_type, threshold_seconds, escalation_level,
+                     recipient_strategy, role, recipient_user_id, normalized_channel,
+                     enabled if self._db.dialect == "postgresql" else int(enabled),
+                     config_json, now, project_id, selected_id),
+                )
+            else:
+                action = "created" if enabled else "disabled"
+                conn.execute(
+                    "INSERT INTO asset_review_billing_sla_notification_rules "
+                    "(rule_id, project_id, task_type, trigger_type, threshold_seconds, "
+                    "escalation_level, recipient_strategy, recipient_role, recipient_user_id, "
+                    "channel_key, enabled, config_json, created_by, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (selected_id, project_id, normalized_type, trigger_type, threshold_seconds,
+                     escalation_level, recipient_strategy, role, recipient_user_id, normalized_channel,
+                     enabled if self._db.dialect == "postgresql" else int(enabled),
+                     config_json, actor_user_id, now, now),
+                )
+            revision = conn.execute(
+                "SELECT COALESCE(MAX(revision_number), 0) + 1 AS next_revision "
+                "FROM asset_review_billing_sla_notification_rule_revisions "
+                "WHERE project_id = ? AND rule_id = ?",
+                (project_id, selected_id),
+            ).fetchone()
+            snapshot = {**values, "project_id": project_id, "rule_id": selected_id,
+                        "revision_number": int(revision["next_revision"])}
+            conn.execute(
+                "INSERT INTO asset_review_billing_sla_notification_rule_revisions "
+                "(revision_id, project_id, rule_id, revision_number, snapshot_json, action, "
+                "actor_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (new_ulid(), project_id, selected_id, int(revision["next_revision"]),
+                 json.dumps(snapshot, ensure_ascii=False, sort_keys=True), action, actor_user_id, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM asset_review_billing_sla_notification_rules "
+                "WHERE project_id = ? AND rule_id = ?",
+                (project_id, selected_id),
+            ).fetchone()
+        result = dict(row)
+        result["config"] = json.loads(result.pop("config_json"))
+        return result
+
+    def list_billing_sla_notification_rules(
+        self, *, project_id: str, task_type: str | None = None,
+        enabled: bool | None = None, limit: int = 100, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 500 or offset < 0:
+            raise ValueError("invalid SLA notification rule pagination")
+        where = ["project_id = ?"]
+        params: list[Any] = [project_id]
+        if task_type is not None:
+            where.append("task_type = ?")
+            params.append(task_type)
+        if enabled is not None:
+            where.append("enabled = ?")
+            params.append(enabled if self._db.dialect == "postgresql" else int(enabled))
+        predicate = " AND ".join(where)
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_sla_notification_rules WHERE "
+                + predicate + " ORDER BY task_type, trigger_type, threshold_seconds, escalation_level, rule_id "
+                "LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_sla_notification_rules WHERE " + predicate,
+                tuple(params),
+            ).fetchone()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["config"] = json.loads(item.pop("config_json") or "{}")
+            items.append(item)
+        return {"items": items, "total": int(total["total"] if total is not None else 0),
+                "limit": limit, "offset": offset}
+
+    def list_billing_sla_notification_rule_revisions(
+        self, *, project_id: str, rule_id: str, limit: int = 100, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 500 or offset < 0:
+            raise ValueError("invalid SLA notification rule revision pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_sla_notification_rule_revisions "
+                "WHERE project_id = ? AND rule_id = ? "
+                "ORDER BY revision_number DESC LIMIT ? OFFSET ?",
+                (project_id, rule_id, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_sla_notification_rule_revisions "
+                "WHERE project_id = ? AND rule_id = ?", (project_id, rule_id),
+            ).fetchone()
+        items = [dict(row) for row in rows]
+        for item in items:
+            item["snapshot"] = json.loads(item.pop("snapshot_json"))
+        return {"items": items, "total": int(total["total"] if total is not None else 0),
+                "limit": limit, "offset": offset}
+
+    def enqueue_due_billing_sla_notifications(
+        self, *, project_id: str | None = None, as_of: int | None = None,
+        limit: int = 500,
+    ) -> dict[str, int]:
+        """Materialize eligible reminder/escalation events into an idempotent outbox."""
+        evaluated_at = now_ts() if as_of is None else int(as_of)
+        if evaluated_at < 0 or not 1 <= limit <= 5000:
+            raise ValueError("invalid notification evaluation time or limit")
+        where = ["r.enabled = ?", "t.due_at IS NOT NULL",
+                 "t.status IN ('open', 'assigned', 'in_progress')"]
+        params: list[Any] = [True if self._db.dialect == "postgresql" else 1]
+        if project_id is not None:
+            where.append("t.project_id = ?")
+            params.append(project_id)
+        params.append(limit)
+        created = 0
+        skipped = 0
+        with self._db.transaction() as conn:
+            candidates = conn.execute(
+                "SELECT r.*, t.project_id AS task_project_id, t.task_id, t.task_type AS current_task_type, "
+                "t.assigned_to, t.due_at, p.owner_user_id "
+                "FROM asset_review_billing_sla_notification_rules r "
+                "JOIN asset_review_billing_review_tasks t ON t.project_id = r.project_id "
+                "AND t.task_type = r.task_type "
+                "JOIN asset_review_projects p ON p.project_id = t.project_id "
+                f"WHERE {' AND '.join(where)} ORDER BY t.due_at, r.escalation_level, r.rule_id "
+                "LIMIT ?",
+                tuple(params),
+            ).fetchall()
+            for rule in candidates:
+                due_at = int(rule["due_at"])
+                threshold = int(rule["threshold_seconds"])
+                eligible = (
+                    due_at - threshold <= evaluated_at < due_at
+                    if rule["trigger_type"] == "before_due"
+                    else evaluated_at >= due_at + threshold
+                )
+                if not eligible:
+                    continue
+                if rule["recipient_strategy"] == "assignee":
+                    recipients = [int(rule["assigned_to"])] if rule["assigned_to"] is not None else []
+                elif rule["recipient_strategy"] == "project_owner":
+                    recipients = [int(rule["owner_user_id"])]
+                elif rule["recipient_strategy"] == "explicit_user":
+                    recipients = [int(rule["recipient_user_id"])]
+                else:
+                    member_rows = conn.execute(
+                        "SELECT user_id FROM asset_review_project_members "
+                        "WHERE project_id = ? AND role = ? ORDER BY user_id",
+                        (rule["task_project_id"], rule["recipient_role"]),
+                    ).fetchall()
+                    recipients = [int(item["user_id"]) for item in member_rows]
+                if not recipients:
+                    skipped += 1
+                    continue
+                revision_row = conn.execute(
+                    "SELECT COALESCE(MAX(revision_number), 1) AS revision_number "
+                    "FROM asset_review_billing_sla_notification_rule_revisions "
+                    "WHERE project_id = ? AND rule_id = ?",
+                    (rule["project_id"], rule["rule_id"]),
+                ).fetchone()
+                revision_number = int(revision_row["revision_number"])
+                for recipient in recipients:
+                    dedupe_key = (
+                        f"{rule['project_id']}:{rule['task_id']}:{rule['rule_id']}:"
+                        f"{revision_number}:{due_at}:{recipient}"
+                    )
+                    payload = {
+                        "project_id": rule["project_id"], "task_id": rule["task_id"],
+                        "task_type": rule["current_task_type"], "due_at": due_at,
+                        "trigger_type": rule["trigger_type"], "threshold_seconds": threshold,
+                        "escalation_level": int(rule["escalation_level"]),
+                        "recipient_user_id": recipient, "channel_key": rule["channel_key"],
+                        "config": json.loads(rule["config_json"] or "{}"),
+                    }
+                    notification_id = new_ulid()
+                    result = conn.execute(
+                        "INSERT INTO asset_review_billing_notification_outbox "
+                        "(notification_id, project_id, task_id, rule_id, recipient_user_id, "
+                        "channel_key, dedupe_key, payload_json, status, attempt_count, "
+                        "available_at, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?) "
+                        "ON CONFLICT(dedupe_key) DO NOTHING",
+                        (notification_id, rule["project_id"], rule["task_id"], rule["rule_id"],
+                         recipient, rule["channel_key"], dedupe_key,
+                         json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                         evaluated_at, evaluated_at, evaluated_at),
+                    )
+                    if result.rowcount:
+                        created += 1
+                        conn.execute(
+                            "INSERT INTO asset_review_billing_notification_events "
+                            "(event_id, project_id, notification_id, event_type, attempt_number, "
+                            "detail_json, created_at) VALUES (?, ?, ?, 'queued', 0, '{}', ?)",
+                            (new_ulid(), rule["project_id"], notification_id, evaluated_at),
+                        )
+            return {"created": created, "skipped_unassigned": skipped, "evaluated_at": evaluated_at}
+
+    def claim_billing_notifications(
+        self, *, worker_id: str, now: int | None = None,
+        lease_seconds: int = 60, limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        if not worker_id.strip() or lease_seconds <= 0 or not 1 <= limit <= 200:
+            raise ValueError("invalid notification worker lease or batch size")
+        claimed_at = now_ts() if now is None else int(now)
+        if claimed_at < 0:
+            raise ValueError("now must be a non-negative Unix timestamp")
+        claimed: list[dict[str, Any]] = []
+        with self._db.transaction() as conn:
+            query = (
+                "SELECT * FROM asset_review_billing_notification_outbox "
+                "WHERE (status IN ('pending', 'failed') AND available_at <= ?) "
+                "OR (status = 'processing' AND lease_expires_at <= ?) "
+                "ORDER BY available_at, created_at, notification_id LIMIT ?"
+            )
+            if self._db.dialect == "postgresql":
+                query = query.replace(
+                    "LIMIT ?", "LIMIT ? FOR UPDATE SKIP LOCKED"
+                )
+            rows = conn.execute(query, (claimed_at, claimed_at, limit)).fetchall()
+            for row in rows:
+                attempt = int(row["attempt_count"]) + 1
+                updated = conn.execute(
+                    "UPDATE asset_review_billing_notification_outbox SET status = 'processing', "
+                    "attempt_count = ?, lease_owner = ?, lease_expires_at = ?, "
+                    "updated_at = ?, last_error = NULL WHERE notification_id = ? "
+                    "AND ((status IN ('pending', 'failed') AND available_at <= ?) "
+                    "OR (status = 'processing' AND lease_expires_at <= ?))",
+                    (attempt, worker_id, claimed_at + lease_seconds, claimed_at,
+                     row["notification_id"], claimed_at, claimed_at),
+                )
+                if not updated.rowcount:
+                    continue
+                conn.execute(
+                    "INSERT INTO asset_review_billing_notification_events "
+                    "(event_id, project_id, notification_id, event_type, attempt_number, "
+                    "worker_id, detail_json, created_at) VALUES (?, ?, ?, 'claimed', ?, ?, '{}', ?)",
+                    (new_ulid(), row["project_id"], row["notification_id"],
+                     attempt, worker_id, claimed_at),
+                )
+                item = dict(row)
+                item.update({"status": "processing", "attempt_count": attempt,
+                             "lease_owner": worker_id, "lease_expires_at": claimed_at + lease_seconds})
+                item["payload"] = json.loads(item.pop("payload_json"))
+                claimed.append(item)
+        return claimed
+
+    def finish_billing_notification(
+        self, *, notification_id: str, worker_id: str, succeeded: bool,
+        error: str = "", retry_after_seconds: int = 60, max_attempts: int = 5,
+        now: int | None = None,
+    ) -> dict[str, Any]:
+        if retry_after_seconds < 0 or max_attempts < 1:
+            raise ValueError("invalid notification retry configuration")
+        normalized_error = error.strip()
+        if not succeeded and not normalized_error:
+            raise ValueError("a failed notification requires an error description")
+        if len(normalized_error) > 4000:
+            normalized_error = normalized_error[:4000]
+        completed_at = now_ts() if now is None else int(now)
+        with self._db.transaction() as conn:
+            query = (
+                "SELECT * FROM asset_review_billing_notification_outbox "
+                "WHERE notification_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                query += " FOR UPDATE"
+            row = conn.execute(query, (notification_id,)).fetchone()
+            if row is None:
+                raise LookupError("billing notification not found")
+            if row["status"] != "processing" or row["lease_owner"] != worker_id:
+                raise ValueError("notification lease is not owned by this worker")
+            if succeeded:
+                status = "sent"
+                event_type = "delivered"
+                available_at = int(row["available_at"])
+                sent_at = completed_at
+                last_error = None
+            else:
+                status = "dead" if int(row["attempt_count"]) >= max_attempts else "failed"
+                event_type = "dead_lettered" if status == "dead" else "failed"
+                available_at = completed_at + retry_after_seconds
+                sent_at = None
+                last_error = normalized_error
+            conn.execute(
+                "UPDATE asset_review_billing_notification_outbox SET status = ?, "
+                "available_at = ?, lease_owner = NULL, lease_expires_at = NULL, "
+                "last_error = ?, sent_at = ?, updated_at = ? WHERE notification_id = ?",
+                (status, available_at, last_error, sent_at, completed_at, notification_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_billing_notification_events "
+                "(event_id, project_id, notification_id, event_type, attempt_number, "
+                "worker_id, detail_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (new_ulid(), row["project_id"], notification_id, event_type,
+                 int(row["attempt_count"]), worker_id,
+                 json.dumps({"error": last_error} if last_error else {}, ensure_ascii=False),
+                 completed_at),
+            )
+            updated_row = conn.execute(
+                "SELECT * FROM asset_review_billing_notification_outbox WHERE notification_id = ?",
+                (notification_id,),
+            ).fetchone()
+        result = dict(updated_row)
+        result["payload"] = json.loads(result.pop("payload_json"))
+        return result
+
+    def list_billing_notification_events(
+        self, *, project_id: str, notification_id: str,
+        limit: int = 100, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 500 or offset < 0:
+            raise ValueError("invalid notification event pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_billing_notification_events "
+                "WHERE project_id = ? AND notification_id = ? "
+                "ORDER BY created_at, event_id LIMIT ? OFFSET ?",
+                (project_id, notification_id, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_billing_notification_events "
+                "WHERE project_id = ? AND notification_id = ?",
+                (project_id, notification_id),
+            ).fetchone()
+        items = [dict(row) for row in rows]
+        for item in items:
+            item["detail"] = json.loads(item.pop("detail_json") or "{}")
+        return {"items": items, "total": int(total["total"] if total is not None else 0),
+                "limit": limit, "offset": offset}
