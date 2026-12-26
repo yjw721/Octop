@@ -3319,3 +3319,20 @@ def run_migrations(db: DatabasePool) -> None:
         finally:
             if acquired:
                 lock_conn.execute("SELECT pg_advisory_unlock(?)", (lock_key,))
+
+
+def migration_status(db: DatabasePool) -> dict[str, Any]:
+    """Describe the installed schema watermark and discovered pending migrations."""
+    current = _current_version(db)
+    discovered = _discover(db.dialect)
+    versions = [version for version, _path in discovered]
+    latest = max(versions, default=0)
+    pending = [version for version in versions if version > current]
+    return {
+        "dialect": db.dialect,
+        "current_version": current,
+        "latest_version": latest,
+        "pending_versions": pending,
+        "pending_count": len(pending),
+        "up_to_date": not pending,
+    }
