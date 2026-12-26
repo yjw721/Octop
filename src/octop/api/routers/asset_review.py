@@ -26,6 +26,7 @@ from octop.infra.asset_review.chapter_generation_agent import (
     DEFAULT_CHAPTER_GENERATION_AGENT_TYPE,
 )
 from octop.infra.asset_review.workflow_context import workflow_audit_fields
+from octop.infra.asset_review.workflow_orchestrator import analyze_workflow_recovery
 from octop.infra.asset_review.chapter_writer import (
     build_chapter_prompt,
     build_citation_trace,
@@ -1232,6 +1233,33 @@ async def get_workflow_run_detail(
     elif not user.is_admin and int(run["created_by"]) != user.id:
         raise HTTPException(status_code=404, detail="workflow run not found")
     return {"run": run}
+
+
+@router.get("/workflow-runs/{run_id}/recovery-analysis")
+async def analyze_workflow_run_recovery(
+    run_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Return a permission-scoped, read-only recovery impact assessment."""
+    repo = _repo(server)
+    run = repo.get_workflow_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    if run.get("project_id"):
+        _project_or_404(repo, str(run["project_id"]), user)
+    elif not user.is_admin and int(run["created_by"]) != user.id:
+        raise HTTPException(status_code=404, detail="workflow run not found")
+    try:
+        analysis = analyze_workflow_recovery(run)
+    except (TypeError, ValueError) as exc:
+        # Persisted workflow definitions can predate current validation rules.
+        # Do not expose raw config, node outputs, or event payloads on this API.
+        raise HTTPException(
+            status_code=409,
+            detail="workflow recovery analysis is unavailable for inconsistent persisted state",
+        ) from exc
+    return {"analysis": analysis}
 
 
 @router.post("/workflow-runs/{run_id}/retry")
