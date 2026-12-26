@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import pytest
 from click.testing import CliRunner
 
 from octop.cli.commands import asset_review_notification_worker as command_module
@@ -31,8 +30,7 @@ class FakeServer:
         self.stopped = True
 
 
-@pytest.mark.asyncio
-async def test_standalone_command_starts_runtime_and_restores_environment(monkeypatch) -> None:
+def test_standalone_command_starts_runtime_and_restores_environment(monkeypatch) -> None:
     FakeServer.instances.clear()
     monkeypatch.setattr(command_module, "OctopServer", FakeServer)
     monkeypatch.setattr(command_module, "_wait_for_shutdown_signal", _return_immediately)
