@@ -912,6 +912,13 @@ def test_billing_review_task_queue_is_idempotent_assignable_and_auditable(tmp_pa
     )["items"][0]
     assert task["status"] == "open"
     assert task["match_status"] == "ambiguous"
+    detail = repo.get_billing_review_task_detail(
+        project_id=project_id, task_id=task["task_id"],
+    )
+    assert detail is not None
+    assert detail["billing_line"]["raw_record"]["id"] == "task-row"
+    assert detail["billing_line"]["normalized_record"]["provider_request_id"] == "duplicate-request"
+    assert len(detail["billing_line"]["candidate_invocations"]) == 2
     with pytest.raises(ValueError, match="manually confirmed or rejected"):
         repo.update_billing_review_task(
             project_id=project_id, task_id=task["task_id"],
