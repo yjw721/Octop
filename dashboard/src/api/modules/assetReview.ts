@@ -635,6 +635,43 @@ export interface AssetReviewBillingNotificationEvent {
   created_at: number;
 }
 
+export interface AssetReviewBillingNotificationDeliverySummary {
+  total_notifications: number;
+  pending: number;
+  processing: number;
+  sent: number;
+  failed: number;
+  dead: number;
+  cancelled: number;
+  average_delivery_seconds?: number | null;
+  average_attempts_for_delivery?: number | null;
+  delivery_success_rate?: number | null;
+  delivery_failure_rate?: number | null;
+  terminal_delivery_count: number;
+  by_channel: Array<{
+    channel_key: string;
+    total_notifications: number;
+    sent: number;
+    failed: number;
+    dead: number;
+    cancelled: number;
+  }>;
+  by_task_type: Array<{
+    task_type: string;
+    total_notifications: number;
+    sent: number;
+    failed: number;
+    dead: number;
+    cancelled: number;
+  }>;
+  filters: {
+    channel_key?: string | null;
+    task_type?: string | null;
+    created_after?: number | null;
+    created_before?: number | null;
+  };
+}
+
 export interface AssetReviewBillingSlaPolicyRevision {
   revision_id: string;
   project_id: string;
@@ -1623,6 +1660,20 @@ export const assetReviewApi = {
     request<{ items: AssetReviewBillingNotificationEvent[]; total: number; limit: number; offset: number }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-notifications/${encodeURIComponent(notificationId)}/events?limit=${limit}&offset=${offset}`,
     ),
+  getBillingNotificationDeliverySummary: (
+    projectId: string,
+    filters: { channelKey?: string; taskType?: string; createdAfter?: number; createdBefore?: number } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (filters.channelKey) params.set("channel_key", filters.channelKey);
+    if (filters.taskType) params.set("task_type", filters.taskType);
+    if (filters.createdAfter !== undefined) params.set("created_after", String(filters.createdAfter));
+    if (filters.createdBefore !== undefined) params.set("created_before", String(filters.createdBefore));
+    const query = params.toString();
+    return request<AssetReviewBillingNotificationDeliverySummary>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-notification-delivery-summary${query ? `?${query}` : ""}`,
+    );
+  },
   getBillingReviewSlaSummary: (
     projectId: string,
     filters: { assignedTo?: number; taskType?: string; createdAfter?: number; createdBefore?: number; asOf?: number } = {},
