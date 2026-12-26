@@ -27,7 +27,7 @@ def test_asset_review_postgres_migrations_033_through_043() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 43
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 44
             ]
             assert [version for version, _ in migrations] == list(range(33, 44))
 
@@ -52,21 +52,21 @@ def test_asset_review_postgres_migrations_033_through_043() -> None:
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 43
+            assert version == 44
 
             # A restored database can have an older watermark than its physical
             # schema; the later Asset Review migrations must be replay-safe.
             replay_migrations = {
                 version_number: path
                 for version_number, path in migrations
-                if version_number in {41, 42, 43}
+                if version_number in {41, 42, 43, 44}
             }
-            for version_number in (41, 42, 43):
+            for version_number in (41, 42, 43, 44):
                 with conn.transaction():
                     _apply_postgresql_migration(
                         conn, replay_migrations[version_number].read_text(encoding="utf-8")
                     )
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 43
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 44
 
             legacy = conn.execute(
                 "SELECT sheet_role, canonical_field_code FROM asset_review_standard_items "
