@@ -6618,10 +6618,11 @@ class AssetReviewRepo:
                 for recipient in recipients:
                     dedupe_key = (
                         f"{rule['project_id']}:{rule['task_id']}:{rule['rule_id']}:"
-                        f"{revision_number}:{due_at}:{recipient}"
+                        f"{due_at}:{recipient}"
                     )
                     payload = {
                         "project_id": rule["project_id"], "task_id": rule["task_id"],
+                        "rule_revision": revision_number,
                         "task_type": rule["current_task_type"], "due_at": due_at,
                         "trigger_type": rule["trigger_type"], "threshold_seconds": threshold,
                         "escalation_level": int(rule["escalation_level"]),
