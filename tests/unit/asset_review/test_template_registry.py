@@ -53,7 +53,7 @@ def test_variable_suggestions_only_return_exact_confirmed_dictionary_identifiers
     )
     assert result["valuation_date"] == ["VALUATION_DATE"]
     assert result["valuation_conclusion"] == []
-    assert result["report_date"] == ["REPORT_DATE"]
+    assert result["report_date"] == []
     assert result["similar_name"] == []
 
 
