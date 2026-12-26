@@ -19,6 +19,7 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
   const [mappingValidations, setMappingValidations] = useState<AssetReviewBillingMappingValidation[]>([]);
   const [mappingValidationLoading, setMappingValidationLoading] = useState(false);
   const [mappingPublishLoading, setMappingPublishLoading] = useState(false);
+  const [mappingDisableLoading, setMappingDisableLoading] = useState(false);
   const [mappingHistoryOpen, setMappingHistoryOpen] = useState(false);
   const [mappingHistoryLoading, setMappingHistoryLoading] = useState(false);
   const [imports, setImports] = useState<AssetReviewBillingImport[]>([]);
@@ -175,6 +176,20 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
       message.error(error instanceof Error ? error.message : "映射版本发布失败");
     } finally {
       setMappingPublishLoading(false);
+    }
+  };
+
+  const disableMapping = async () => {
+    if (!selectedMapping) return;
+    setMappingDisableLoading(true);
+    try {
+      await assetReviewApi.disableBillingMappingProfile(projectId, selectedMapping);
+      message.success("字段映射版本已停用；历史导入批次不受影响");
+      await load();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "映射版本停用失败");
+    } finally {
+      setMappingDisableLoading(false);
     }
   };
 
@@ -419,7 +434,13 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             loading={mappingPublishLoading}
             disabled={!selectedMapping || mappings.find((item) => item.mapping_id === selectedMapping)?.enabled
               || !mappingValidations.length || mappingValidations[0].validation_status !== "passed"}
-          >验证通过后发布</Button>
+          >验证通过后发布 / 重新启用</Button>
+          <Button
+            danger
+            onClick={() => void disableMapping()}
+            loading={mappingDisableLoading}
+            disabled={!selectedMapping || !mappings.find((item) => item.mapping_id === selectedMapping)?.enabled}
+          >停用当前版本</Button>
           <Button
             onClick={() => void stageFileImport()}
             loading={importLoading}
