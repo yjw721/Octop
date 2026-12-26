@@ -1291,8 +1291,8 @@ from schema mutation:
 
 This is an operator entry point, not a release-acceptance substitute. The
 migration lock coordinates cooperating OCTOP processes, not manual DDL or
-external migration tools that do not acquire the same advisory lock.
-SQLite continues to use its existing migration path.
+external migration tools that do not acquire the application migration lock.
+SQLite uses a separate OS-managed lock file as described below.
 
 
 ### Application/database schema compatibility check
