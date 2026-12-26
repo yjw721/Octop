@@ -1385,6 +1385,15 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks${query ? `?${query}` : ""}`,
     );
   },
+  bulkAssignBillingReviewTasks: (
+    projectId: string, taskIds: string[], assignedTo: number, comment = "",
+  ) => request<{ updated: number; unchanged: number; total: number }>(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/bulk-assign`,
+    {
+      method: "POST",
+      body: JSON.stringify({ task_ids: taskIds, assigned_to: assignedTo, comment }),
+    },
+  ),
   getBillingReviewTaskDetail: (projectId: string, taskId: string) =>
     request<AssetReviewBillingReviewTaskDetail>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-review-tasks/${encodeURIComponent(taskId)}`,
