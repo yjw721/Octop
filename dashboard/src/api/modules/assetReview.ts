@@ -322,6 +322,20 @@ export const assetReviewApi = {
       `/asset-review/reports/${encodeURIComponent(reportId)}/sections/${encodeURIComponent(sectionCode)}/generate`,
       { method: "POST", body: JSON.stringify({}) },
     ),
+  enqueueChapterGeneration: (
+    reportId: string,
+    sectionCode: string,
+    idempotencyKey: string,
+    body: { model_ref?: string; allow_remote_model?: boolean } = {},
+  ) =>
+    request<{ run: AssetReviewWorkflowRun; queued: boolean }>(
+      `/asset-review/reports/${encodeURIComponent(reportId)}/sections/${encodeURIComponent(sectionCode)}/generate-async`,
+      {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify(body),
+      },
+    ),
   listChapterDrafts: (reportId: string, sectionCode: string) =>
     request<{ items: AssetReviewChapterDraft[] }>(
       `/asset-review/reports/${encodeURIComponent(reportId)}/sections/${encodeURIComponent(sectionCode)}/drafts`,
