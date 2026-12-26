@@ -749,6 +749,19 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports`,
       { method: "POST", body: JSON.stringify(body) },
     ),
+  inspectBillingWorkbookWorksheets: (projectId: string, file: File) =>
+    request<{
+      worksheets: Array<{ name: string; state: string }>;
+      requires_selection: boolean;
+      worksheet_count: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports/file/worksheets?filename=${encodeURIComponent(file.name)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      },
+    ),
   previewBillingFileMapping: (
     projectId: string,
     mappingId: string,
