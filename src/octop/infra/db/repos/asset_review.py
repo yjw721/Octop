@@ -2106,6 +2106,7 @@ class AssetReviewRepo:
         prompt_version: str = "",
         prompt_sha256: str = "",
         response_sha256: str = "",
+        provider_request_id: str | None = None,
         status: str,
         latency_ms: int,
         input_tokens: int | None = None,
@@ -2131,6 +2132,10 @@ class AssetReviewRepo:
             raise ValueError("unsupported model invocation status")
         if not model_ref.strip() or not operation.strip():
             raise ValueError("model_ref and operation are required")
+        if provider_request_id is not None:
+            if not isinstance(provider_request_id, str) or not provider_request_id.strip() or len(provider_request_id) > 256:
+                raise ValueError("provider_request_id must be a non-empty string of at most 256 characters")
+            provider_request_id = provider_request_id.strip()
         if latency_ms < 0:
             raise ValueError("latency_ms cannot be negative")
         if pricing_status not in {"estimated", "usage_incomplete", "pricing_unavailable", "not_estimated"}:
@@ -2168,15 +2173,15 @@ class AssetReviewRepo:
                 "INSERT INTO asset_review_model_invocations "
                 "(invocation_id, project_id, report_id, workflow_run_id, node_execution_id, "
                 "actor_user_id, model_ref, operation, prompt_version, prompt_sha256, "
-                "response_sha256, status, latency_ms, input_tokens, output_tokens, total_tokens, "
+                "response_sha256, provider_request_id, status, latency_ms, input_tokens, output_tokens, total_tokens, "
                 "cached_input_tokens, pricing_version, pricing_currency, pricing_snapshot_json, "
                 "pricing_effective_at, input_cost, output_cost, cached_input_cost, total_cost, "
                 "pricing_status, error_category, created_at, finished_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     invocation_id, project_id, report_id, workflow_run_id, node_execution_id,
                     actor_user_id, model_ref, operation, prompt_version, prompt_sha256,
-                    response_sha256, status, int(latency_ms), input_tokens, output_tokens,
+                    response_sha256, provider_request_id, status, int(latency_ms), input_tokens, output_tokens,
                     total_tokens, cached_input_tokens, pricing_version, pricing_currency,
                     json.dumps(pricing_snapshot or {}, ensure_ascii=False, sort_keys=True),
                     pricing_effective_at, input_cost, output_cost, cached_input_cost, total_cost,
