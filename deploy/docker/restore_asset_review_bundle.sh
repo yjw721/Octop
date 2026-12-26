@@ -247,22 +247,28 @@ SAFETY_DIR="$(mktemp -d "$SAFETY_ROOT/pre-restore-$BATCH_ID.XXXXXXXX")"
 chmod 700 "$SAFETY_DIR"
 RESTORE_STAGE=pre_restore_safety_snapshot
 compose exec -T postgres pg_dump --format=custom --no-owner --no-acl \
-    --username="$PG_USER" --dbname="$PG_DB" > "$SAFETY_DIR/database-before.dump"
-[ -s "$SAFETY_DIR/database-before.dump" ] || { echo "Pre-restore database snapshot is empty." >&2; exit 1; }
-compose exec -T postgres pg_restore --list < "$SAFETY_DIR/database-before.dump" >/dev/null
-chmod 600 "$SAFETY_DIR/database-before.dump"
+    --username="$PG_USER" --dbname="$PG_DB" > "$SAFETY_DIR/database.dump"
+[ -s "$SAFETY_DIR/database.dump" ] || { echo "Pre-restore database snapshot is empty." >&2; exit 1; }
+compose exec -T postgres pg_restore --list < "$SAFETY_DIR/database.dump" >/dev/null
+chmod 600 "$SAFETY_DIR/database.dump"
 docker run --rm --network none \
     --volume "$DOCUMENTS_VOLUME:/source:ro" \
     --entrypoint tar "$POSTGRES_IMAGE_REF" \
-    -czf - -C /source . > "$SAFETY_DIR/documents-before.tar.gz"
-[ -s "$SAFETY_DIR/documents-before.tar.gz" ] || { echo "Pre-restore document snapshot is empty." >&2; exit 1; }
-tar -tzf "$SAFETY_DIR/documents-before.tar.gz" >/dev/null
-chmod 600 "$SAFETY_DIR/documents-before.tar.gz"
-(
-    cd "$SAFETY_DIR"
-    sha256sum database-before.dump documents-before.tar.gz > SHA256SUMS
-)
-chmod 600 "$SAFETY_DIR/SHA256SUMS"
+    -czf - -C /source . > "$SAFETY_DIR/documents.tar.gz"
+[ -s "$SAFETY_DIR/documents.tar.gz" ] || { echo "Pre-restore document snapshot is empty." >&2; exit 1; }
+tar -tzf "$SAFETY_DIR/documents.tar.gz" >/dev/null
+chmod 600 "$SAFETY_DIR/documents.tar.gz"
+compose run --rm --no-deps --entrypoint octop octop database-migrate --json > "$WORK_DIR/pre-restore-schema-status.json"
+RESTORE_STAGE=seal_pre_restore_safety_bundle
+python3 "$REPO_ROOT/deploy/docker/restore_asset_review_bundle.py" seal-snapshot \
+    --batch-dir "$SAFETY_DIR" \
+    --schema-status-file "$WORK_DIR/pre-restore-schema-status.json" \
+    --documents-volume-alias "$DOCUMENTS_ALIAS" \
+    --documents-mount-target "$DOCUMENTS_TARGET"
+python3 "$REPO_ROOT/deploy/docker/restore_asset_review_bundle.py" verify \
+    --batch-dir "$SAFETY_DIR" \
+    --expected-batch-id "$(basename "$SAFETY_DIR")" \
+    --extract-dir "$WORK_DIR/pre-restore-documents-verify" >/dev/null
 
 # A durable start event is mandatory before replacing either recovery component.
 RESTORE_AUDIT_STARTED_AT="$(date +%s)"
