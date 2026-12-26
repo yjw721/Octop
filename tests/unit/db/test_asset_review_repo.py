@@ -884,6 +884,12 @@ def test_report_review_workflow_requires_distinct_reviewer_and_resolved_issues(
             reviewer_user_id=reviewer_id,
             submitted_by=outsider_id,
         )
+    with pytest.raises(ValueError, match="must have the independent_reviewer"):
+        repo.submit_report_for_review(
+            report_id=report["report_id"],
+            reviewer_user_id=outsider_id,
+            submitted_by=owner_id,
+        )
     with pytest.raises(ValueError, match="cannot be the independent reviewer"):
         repo.submit_report_for_review(
             report_id=report["report_id"],
