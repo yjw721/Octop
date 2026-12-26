@@ -1614,7 +1614,7 @@ async def generate_report_section(
                 operation="chapter_generation",
                 prompt_version=prompt["prompt_version"],
                 prompt_sha256=hashlib.sha256(
-                    (prompt["system"] + "\\n" + prompt["user"]).encode("utf-8")
+                    (prompt["system"] + "\n" + prompt["user"]).encode("utf-8")
                 ).hexdigest(),
                 status=invocation_status,
                 latency_ms=elapsed_ms,
@@ -1636,7 +1636,7 @@ async def generate_report_section(
                 operation="chapter_generation",
                 prompt_version=prompt["prompt_version"],
                 prompt_sha256=hashlib.sha256(
-                    (prompt["system"] + "\\n" + prompt["user"]).encode("utf-8")
+                    (prompt["system"] + "\n" + prompt["user"]).encode("utf-8")
                 ).hexdigest(),
                 status=invocation_status,
                 latency_ms=elapsed_ms,
@@ -1668,7 +1668,7 @@ async def generate_report_section(
             operation="chapter_generation",
             prompt_version=prompt["prompt_version"],
             prompt_sha256=hashlib.sha256(
-                (prompt["system"] + "\\n" + prompt["user"]).encode("utf-8")
+                (prompt["system"] + "\n" + prompt["user"]).encode("utf-8")
             ).hexdigest(),
             response_sha256=hashlib.sha256(response_content.encode("utf-8")).hexdigest(),
             status="succeeded",
@@ -1726,7 +1726,7 @@ async def generate_report_section(
             "guidance": guidance,
             "prompt_profile": prompt_profile,
             "prompt_sha256": hashlib.sha256(
-                (prompt["system"] + "\\n" + prompt["user"]).encode("utf-8")
+                (prompt["system"] + "\n" + prompt["user"]).encode("utf-8")
             ).hexdigest(),
             "prompt_profile_sha256": hashlib.sha256(
                 json.dumps(prompt_profile, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
