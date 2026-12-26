@@ -1568,6 +1568,10 @@ async def generate_report_section(
         prompt_profile=prompt_profile,
     )
     model, model_ref = _choose_chapter_model(server, user, project, body)
+    invocation_started = asyncio.get_running_loop().time()
+    invocation_status = "succeeded"
+    invocation_error = ""
+    response = None
     try:
         response = await asyncio.wait_for(
             model.ainvoke(
@@ -1576,11 +1580,83 @@ async def generate_report_section(
             timeout=150,
         )
     except TimeoutError as exc:
+        invocation_status = "timed_out"
+        invocation_error = "timeout"
+        elapsed_ms = max(0, int((asyncio.get_running_loop().time() - invocation_started) * 1000))
+        try:
+            repo.record_model_invocation(
+                project_id=str(report["project_id"]),
+                report_id=report_id,
+                actor_user_id=user.id,
+                model_ref=model_ref,
+                operation="chapter_generation",
+                prompt_version=prompt["prompt_version"],
+                prompt_sha256=hashlib.sha256(
+                    (prompt["system"] + "\\n" + prompt["user"]).encode("utf-8")
+                ).hexdigest(),
+                status=invocation_status,
+                latency_ms=elapsed_ms,
+                error_category=invocation_error,
+            )
+        except Exception as audit_exc:
+            raise HTTPException(status_code=503, detail="model invocation audit could not be persisted") from audit_exc
         raise HTTPException(status_code=504, detail="chapter generation timed out") from exc
     except Exception as exc:
+        invocation_status = "failed"
+        invocation_error = type(exc).__name__
+        elapsed_ms = max(0, int((asyncio.get_running_loop().time() - invocation_started) * 1000))
+        try:
+            repo.record_model_invocation(
+                project_id=str(report["project_id"]),
+                report_id=report_id,
+                actor_user_id=user.id,
+                model_ref=model_ref,
+                operation="chapter_generation",
+                prompt_version=prompt["prompt_version"],
+                prompt_sha256=hashlib.sha256(
+                    (prompt["system"] + "\\n" + prompt["user"]).encode("utf-8")
+                ).hexdigest(),
+                status=invocation_status,
+                latency_ms=elapsed_ms,
+                error_category=invocation_error,
+            )
+        except Exception as audit_exc:
+            raise HTTPException(status_code=503, detail="model invocation audit could not be persisted") from audit_exc
         raise HTTPException(
             status_code=502, detail="chapter generation failed at model provider"
         ) from exc
+
+    response_content = str(getattr(response, "content", "") or "")
+    usage = getattr(response, "usage_metadata", None) or {}
+    if not isinstance(usage, dict):
+        usage = {}
+    response_metadata = getattr(response, "response_metadata", None) or {}
+    token_usage = response_metadata.get("token_usage") if isinstance(response_metadata, dict) else {}
+    token_usage = token_usage if isinstance(token_usage, dict) else {}
+    input_tokens = usage.get("input_tokens", token_usage.get("prompt_tokens"))
+    output_tokens = usage.get("output_tokens", token_usage.get("completion_tokens"))
+    total_tokens = usage.get("total_tokens", token_usage.get("total_tokens"))
+    elapsed_ms = max(0, int((asyncio.get_running_loop().time() - invocation_started) * 1000))
+    try:
+        repo.record_model_invocation(
+            project_id=str(report["project_id"]),
+            report_id=report_id,
+            actor_user_id=user.id,
+            model_ref=model_ref,
+            operation="chapter_generation",
+            prompt_version=prompt["prompt_version"],
+            prompt_sha256=hashlib.sha256(
+                (prompt["system"] + "\\n" + prompt["user"]).encode("utf-8")
+            ).hexdigest(),
+            response_sha256=hashlib.sha256(response_content.encode("utf-8")).hexdigest(),
+            status="succeeded",
+            latency_ms=elapsed_ms,
+            input_tokens=int(input_tokens) if input_tokens is not None else None,
+            output_tokens=int(output_tokens) if output_tokens is not None else None,
+            total_tokens=int(total_tokens) if total_tokens is not None else None,
+        )
+    except Exception as audit_exc:
+        raise HTTPException(status_code=503, detail="model invocation audit could not be persisted") from audit_exc
 
     allowed_fact_fields = {
         str(item.get("fact_version_id") or item.get("fact_id")): str(item.get("field_code") or "")
@@ -1590,7 +1666,7 @@ async def generate_report_section(
     allowed_ids = set(allowed_fact_fields)
     try:
         parsed = parse_chapter_response(
-            response.content,
+            response_content,
             allowed_fact_ids=allowed_ids,
             allowed_fact_fields=allowed_fact_fields,
         )
