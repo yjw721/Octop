@@ -138,3 +138,66 @@ def test_deployment_pricing_loader_rejects_invalid_config(tmp_path) -> None:
     path.write_text('{"entries": "not-an-array"}', encoding="utf-8")
     with pytest.raises(ValueError, match="entries array"):
         load_model_pricing_registry({MODEL_PRICING_FILE_ENV: str(path)})
+
+
+def test_live_invocation_cost_fields_snapshot_price_and_decimal_amount(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import octop.api.routers.asset_review as api
+    from octop.infra.asset_review.model_pricing import ModelPricingRegistry
+
+    registry = ModelPricingRegistry.from_config([{
+        "model_ref": "provider/model", "pricing_version": "contract-v1",
+        "currency": "USD", "input_per_million": "2",
+        "output_per_million": "4", "effective_from": 100,
+    }])
+    monkeypatch.setattr(api, "load_model_pricing_registry", lambda: registry)
+    result = api._model_cost_audit_fields(
+        "provider/model",
+        SimpleNamespace(input_tokens=1000, output_tokens=500, cached_input_tokens=None),
+        invoked_at=150,
+    )
+    assert result["pricing_status"] == "estimated"
+    assert result["pricing_version"] == "contract-v1"
+    assert result["pricing_effective_at"] == 150
+    assert result["input_cost"] == "0.00200000"
+    assert result["output_cost"] == "0.00200000"
+    assert result["total_cost"] == "0.00400000"
+    assert result["pricing_snapshot"]["input_per_million"] == "2"
+
+
+def test_live_invocation_cost_fields_fail_closed_for_invalid_cached_usage(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import octop.api.routers.asset_review as api
+    from octop.infra.asset_review.model_pricing import ModelPricingRegistry
+
+    registry = ModelPricingRegistry.from_config([{
+        "model_ref": "provider/model", "pricing_version": "contract-v1",
+        "currency": "USD", "input_per_million": "2",
+        "output_per_million": "4", "effective_from": 100,
+    }])
+    monkeypatch.setattr(api, "load_model_pricing_registry", lambda: registry)
+    result = api._model_cost_audit_fields(
+        "provider/model",
+        SimpleNamespace(input_tokens=100, output_tokens=50, cached_input_tokens=120),
+        invoked_at=150,
+    )
+    assert result["pricing_status"] == "usage_incomplete"
+    assert result["cached_input_tokens"] is None
+    assert result.get("total_cost") is None
+
+
+def test_live_invocation_cost_fields_do_not_estimate_without_registry(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import octop.api.routers.asset_review as api
+
+    monkeypatch.setattr(api, "load_model_pricing_registry", lambda: None)
+    result = api._model_cost_audit_fields(
+        "provider/model",
+        SimpleNamespace(input_tokens=100, output_tokens=50, cached_input_tokens=None),
+        invoked_at=150,
+    )
+    assert result["pricing_status"] == "not_estimated"
+    assert result.get("total_cost") is None
