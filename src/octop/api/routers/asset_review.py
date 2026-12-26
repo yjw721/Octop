@@ -23,6 +23,7 @@ from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 from octop.infra.agents.providers.model_flags import is_chat_eligible_model
 from octop.infra.agents.providers.probe import build_probe_chat_model
+from octop.infra.asset_review.billing_file_import import parse_billing_file
 from octop.infra.asset_review.chapter_generation_agent import (
     DEFAULT_CHAPTER_GENERATION_AGENT_TYPE,
 )
@@ -1792,6 +1793,52 @@ async def create_project_billing_import(
             source_sha256=payload_digest,
             records=body.records,
         )}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="billing mapping profile not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/billing-imports/file", status_code=201)
+async def create_project_billing_file_import(
+    project_id: str,
+    request: Request,
+    mapping_id: str = Query(min_length=1, max_length=64),
+    filename: str = Query(min_length=1, max_length=255),
+    sheet_name: str | None = Query(default=None, max_length=128),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Stage a CSV/XLSX provider export using the selected versioned mapping."""
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    config = getattr(server.services, "config", None)
+    configured_limit = getattr(config, "max_upload_bytes", None)
+    payload_limit = (
+        configured_limit
+        if isinstance(configured_limit, int) and configured_limit > 0
+        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+    )
+    content = await request.body()
+    if len(content) > payload_limit:
+        raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
+    try:
+        records = parse_billing_file(
+            content,
+            filename=filename,
+            sheet_name=sheet_name,
+            max_rows=10000,
+        )
+        digest = hashlib.sha256(content).hexdigest()
+        imported = repo.create_billing_import(
+            project_id=project_id,
+            mapping_id=mapping_id,
+            imported_by=user.id,
+            source_filename=Path(filename).name,
+            source_sha256=digest,
+            records=records,
+        )
+        return {"import": imported, "parsed_record_count": len(records)}
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="billing mapping profile not found") from exc
     except ValueError as exc:
