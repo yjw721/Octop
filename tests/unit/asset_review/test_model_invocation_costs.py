@@ -157,3 +157,99 @@ def test_model_cost_summary_attributes_estimates_to_workflow_and_operation(tmp_p
     ]
     assert summary["pricing_status_counts"]["usage_incomplete"] == 1
     pool.close()
+
+
+def test_model_invocation_details_filter_and_paginate_without_prompt_content(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "model-invocation-details.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(
+        username="invocation-details-owner", password_hash="hash", role="user"
+    )
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Invocation detail project",
+        project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    workflow = repo.create_workflow_run(
+        workflow_config={
+            "workflow_id": "invocation-detail-workflow",
+            "nodes": [{"node_id": "writer", "agent_type": "test.writer"}],
+        },
+        input_data={},
+        created_by=owner_id,
+        project_id=project_id,
+    )
+    workflow_run_id = str(workflow["run_id"])
+    node_execution_id = str(workflow["nodes"][0]["node_execution_id"])
+    first = repo.record_model_invocation(
+        project_id=project_id,
+        report_id=None,
+        workflow_run_id=workflow_run_id,
+        node_execution_id=node_execution_id,
+        actor_user_id=owner_id,
+        model_ref="local/model-a",
+        operation="chapter_generation",
+        status="succeeded",
+        latency_ms=100,
+        input_tokens=10,
+        output_tokens=5,
+        total_tokens=15,
+        pricing_version="price-v1",
+        pricing_currency="USD",
+        pricing_snapshot={"version": "price-v1"},
+        input_cost="0.01",
+        output_cost="0.02",
+        cached_input_cost="0",
+        total_cost="0.03",
+        pricing_status="estimated",
+        created_at=100,
+        finished_at=101,
+    )
+    repo.record_model_invocation(
+        project_id=project_id,
+        report_id=None,
+        actor_user_id=owner_id,
+        model_ref="remote/model-b",
+        operation="validation",
+        status="failed",
+        latency_ms=200,
+        pricing_status="pricing_unavailable",
+        created_at=110,
+        finished_at=111,
+    )
+    result = repo.list_model_invocation_details(
+        project_id=project_id,
+        workflow_run_id=workflow_run_id,
+        node_execution_id=node_execution_id,
+        status="succeeded",
+        pricing_status="estimated",
+        model_ref="local/model-a",
+        created_after=90,
+        created_before=105,
+        limit=1,
+        offset=0,
+    )
+    assert result["total"] == 1
+    assert result["limit"] == 1
+    assert result["offset"] == 0
+    assert len(result["items"]) == 1
+    item = result["items"][0]
+    assert item["invocation_id"] == first["invocation_id"]
+    assert item["workflow_run_id"] == workflow_run_id
+    assert item["node_execution_id"] == node_execution_id
+    assert item["pricing_snapshot"] == {"version": "price-v1"}
+    assert item["total_cost"] == "0.03"
+    assert "prompt" not in item
+    assert "response" not in item
+
+    page = repo.list_model_invocation_details(
+        project_id=project_id, limit=1, offset=1
+    )
+    assert page["total"] == 2
+    assert len(page["items"]) == 1
+    pool.close()
