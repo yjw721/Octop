@@ -308,3 +308,17 @@ steps.
 - 配置损坏或配置节点与持久化运行节点不一致时返回 409，不尝试修复或重放。
 - `automatic_replay_permitted` 固定为 false，`requires_operator_approval` 固定为 true。此接口不修改任务状态、不清理租约、不重置尝试次数，也不入队。
 - Dashboard 仅在失败的多节点任务详情中展示分析入口；分析结果用于人工判断，不提供自动恢复操作。
+
+
+## 多节点工作流人工恢复审批（migration 047）
+
+本能力只建立审批申请、独立审批和审计闭环；**审批通过不等于恢复执行授权，也不会自动重放节点**。
+
+- SQLite/PostgreSQL migration 047 新增 `asset_review_workflow_recovery_approvals` 与 append-only `asset_review_workflow_recovery_approval_events`。
+- 每个 workflow run 同时最多存在一条待处理申请；数据库部分唯一索引负责并发约束。
+- 申请仅允许任务创建者、项目所有者或系统管理员发起；必须提供人工核查理由，且任务必须处于 failed 状态并存在失败节点。
+- 审批仅允许项目所有者、专业审核人、独立审核人或系统管理员执行；申请人不得审批自己的申请。
+- 驳回必须填写意见；审批人、决策时间、理由、分析快照和申请/审批/驳回事件均持久化。
+- 审批时重新计算恢复分析，并与申请时快照比对；工作流状态或节点影响发生变化时返回 409，要求重新发起申请。
+- 申请与审批接口均明确返回 `replay_enqueued: false`。审批结论不会清理租约、重置 attempts、改变节点状态或向 Worker 入队。
+- 即使审批通过，当前 `automatic_replay_permitted` 仍为 false。后续若实现恢复执行，仍须先建立 Agent 节点副作用策略、幂等能力和恢复执行专用授权流程。
