@@ -97,7 +97,7 @@ The service intentionally does not install default business handlers. The applic
 - Runtime teardown stops the attached worker before closing the shared database.
 - Worker identity and lease/poll settings can be supplied explicitly or configured with `OCTOP_ASSET_REVIEW_WORKER_ID`, `OCTOP_ASSET_REVIEW_WORKER_LEASE_SECONDS`, and `OCTOP_ASSET_REVIEW_WORKER_POLL_SECONDS`. Values are range-validated.
 
-This hook deliberately does not auto-start a worker or register a placeholder handler. The production chapter-generation handler and its permission/model revalidation contract must be composed before the application calls this hook. Until that handler is implemented, the existing synchronous chapter-generation API remains the active path; durable async chapter generation is not yet available.
+This hook deliberately does not auto-start a worker or register a placeholder handler. The application must compose the chapter-generation handler and its permission/model revalidation contract before calling this hook. The dedicated asynchronous submission endpoint is now implemented, but deployments must still register the handler and start the worker explicitly; synchronous generation remains available as a separate execution path.
 
 
 ## Durable chapter-generation Agent adapter
