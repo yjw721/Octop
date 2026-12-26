@@ -489,6 +489,7 @@ async def upload_project_document(
     if not content:
         raise HTTPException(status_code=400, detail="uploaded file is empty")
     filename = Path(unquote(filename_header).replace(chr(92), "/")).name
+    filename = "".join(char for char in filename if ord(char) >= 32 and ord(char) != 127)
     _validate_document(filename, content)
     document_id = allocate_document_id()
     storage_key = write_source(document_id, content)
