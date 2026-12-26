@@ -112,6 +112,11 @@ class BillingNotificationWorkerService:
                     max_attempts=self._max_attempts,
                 )
                 continue
+            if not self._repository.validate_billing_notification_before_delivery(
+                notification_id=str(item["notification_id"]),
+                worker_id=self._worker_id,
+            ):
+                continue
             try:
                 await asyncio.wait_for(
                     provider.send(item),
