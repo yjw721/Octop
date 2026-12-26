@@ -1416,3 +1416,39 @@ coordinate external tools that ignore the lock file.
 - PostgreSQL restore now runs this check in a one-off container using the same Compose service environment and deployed image after `pg_restore`. It does not apply migrations. If the check fails, restore reports that the database contents were restored but requires Web/Worker services to remain stopped.
 - Added CLI regression coverage for matching, behind and ahead schemas, plus static restore-script ordering assertions. Tests are committed but have not been executed in this session.
 - This check validates schema compatibility only; document-volume integrity and business workflow verification remain required before traffic is reopened.
+
+
+## PostgreSQL restore audit trail
+
+The PostgreSQL restore operator now appends a correlated start and terminal
+event to a protected JSON Lines audit file. Configure
+`OCTOP_RESTORE_AUDIT_LOG` with an absolute path when the default location is
+not suitable. By default, the file is
+`$OCTOP_HOME/logs/asset-review-restores.jsonl`, or
+`$HOME/.octop/logs/asset-review-restores.jsonl` when `OCTOP_HOME` is unset.
+
+The audit writer creates the log directory with owner-only permissions and
+opens the directory and file without following a final-component symlink. It
+requires POSIX directory-relative no-follow support, verifies that the
+directory and regular log file are owned by the effective OCTOP process user,
+rejects hard-linked log files, and enforces mode 0700 on the directory and
+0600 on the file. If the start event cannot be written, the restore refuses to
+begin database changes. If terminal audit finalization fails after a successful
+restore, the command exits non-zero and operators must inspect the audit log
+before restarting application services.
+
+Events share an operation ID and include UTC timestamp, backup SHA-256,
+outcome, elapsed seconds, exit code and the last restore stage reached. They do
+not include the database name, Compose project name, backup path, credentials,
+SQL, or exception messages. The stage identifies the last operation attempted;
+a failed restore can have already dropped or partially restored the database.
+The audit log is local to the host and is not a tamper-proof remote audit
+service. Protect, retain and export it according to the deployment's
+operational audit policy.
+
+The helper is included in the offline deployment package alongside the
+restore script. Python 3 is therefore required on the operator host. Unit
+coverage includes correlated events, restrictive permissions, symlink and
+hard-link rejection, input validation, and the shell-level start-before-drop
+ordering. These tests must be run in the supported deployment test environment
+before release acceptance.
