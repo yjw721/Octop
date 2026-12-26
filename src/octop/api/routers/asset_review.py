@@ -32,6 +32,10 @@ from octop.infra.asset_review.model_invocation_config import (
 from octop.infra.asset_review.model_provider_registry import (
     ModelProviderRegistry,
 )
+from octop.infra.asset_review.model_invocation_service import (
+    ModelInvocationRequest,
+    ModelInvocationService,
+)
 from octop.infra.asset_review.workflow_orchestrator import analyze_workflow_recovery
 from octop.infra.asset_review.chapter_writer import (
     build_chapter_prompt,
@@ -1884,13 +1888,21 @@ async def generate_report_section(
     invocation_status = "succeeded"
     invocation_error = ""
     response = None
+    invocation_result = None
     try:
-        response = await asyncio.wait_for(
-            model.ainvoke(
-                [SystemMessage(content=prompt["system"]), HumanMessage(content=prompt["user"])]
+        invocation_result = await ModelInvocationService().invoke(
+            model,
+            ModelInvocationRequest(
+                model_ref=model_ref,
+                operation="chapter_generation",
+                messages=[
+                    SystemMessage(content=prompt["system"]),
+                    HumanMessage(content=prompt["user"]),
+                ],
+                timeout_seconds=invocation_settings.timeout_seconds,
             ),
-            timeout=invocation_settings.timeout_seconds,
         )
+        response = invocation_result.response
     except asyncio.CancelledError:
         # Cancellation only stops the local await; it cannot prove the remote
         # model provider did not finish processing the request.
@@ -1981,7 +1993,9 @@ async def generate_report_section(
     input_tokens = usage.get("input_tokens", token_usage.get("prompt_tokens"))
     output_tokens = usage.get("output_tokens", token_usage.get("completion_tokens"))
     total_tokens = usage.get("total_tokens", token_usage.get("total_tokens"))
-    elapsed_ms = max(0, int((asyncio.get_running_loop().time() - invocation_started) * 1000))
+    elapsed_ms = invocation_result.latency_ms if invocation_result is not None else max(
+        0, int((asyncio.get_running_loop().time() - invocation_started) * 1000)
+    )
     try:
         repo.record_model_invocation(
             project_id=str(report["project_id"]),
