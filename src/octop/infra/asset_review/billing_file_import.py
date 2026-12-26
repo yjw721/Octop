@@ -109,7 +109,7 @@ def _parse_csv(content: bytes, *, max_rows: int, max_columns: int) -> list[dict[
         raise ValueError("CSV encoding must be UTF-8 or UTF-8 with BOM") from exc
     sample = text[:8192]
     try:
-        dialect = csv.Sniffer().sniff(sample, delimiters=",;\\t|")
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
     except csv.Error:
         dialect = csv.excel
     try:
