@@ -27,3 +27,10 @@ def test_acp_help_loads() -> None:
     result = runner.invoke(cli, ["acp", "--help"])
     assert result.exit_code == 0, result.output or result.exception
     assert "ACP" in result.output or "acp" in result.output.lower()
+
+
+def test_asset_review_notification_worker_help_loads_without_starting_runtime() -> None:
+    runner = CliRunner()
+    result = runner.invoke(cli, ["asset-review-notification-worker", "--help"])
+    assert result.exit_code == 0, result.output or result.exception
+    assert "--worker-id" in result.output
