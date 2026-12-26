@@ -1040,3 +1040,62 @@ def test_project_membership_roles_are_audited_and_scoped(
         "role_changed",
         "added",
     ]
+
+
+
+def test_model_invocation_audit_persists_metadata_without_prompt_or_response(db, owner_id) -> None:
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Invocation audit project",
+        project_type="configurable",
+    )
+    project_id = str(project["project_id"])
+    invocation = repo.record_model_invocation(
+        project_id=project_id,
+        report_id=None,
+        actor_user_id=owner_id,
+        model_ref="local-provider/model-from-config",
+        operation="chapter_generation",
+        prompt_version="profile@version",
+        prompt_sha256="a" * 64,
+        response_sha256="b" * 64,
+        status="succeeded",
+        latency_ms=1250,
+        input_tokens=120,
+        output_tokens=80,
+        total_tokens=200,
+    )
+    assert invocation["status"] == "succeeded"
+    assert invocation["latency_ms"] == 1250
+    assert invocation["total_tokens"] == 200
+    assert "prompt" not in invocation
+    assert "response" not in invocation
+
+    listed = repo.list_model_invocations(project_id=project_id)
+    assert [item["invocation_id"] for item in listed] == [invocation["invocation_id"]]
+    assert listed[0]["prompt_sha256"] == "a" * 64
+
+
+def test_model_invocation_audit_rejects_invalid_status_and_latency(db, owner_id) -> None:
+    repo = AssetReviewRepo(db)
+    with pytest.raises(ValueError, match="unsupported model invocation status"):
+        repo.record_model_invocation(
+            project_id=None,
+            report_id=None,
+            actor_user_id=owner_id,
+            model_ref="provider/model",
+            operation="chapter_generation",
+            status="pending",
+            latency_ms=1,
+        )
+    with pytest.raises(ValueError, match="latency_ms cannot be negative"):
+        repo.record_model_invocation(
+            project_id=None,
+            report_id=None,
+            actor_user_id=owner_id,
+            model_ref="provider/model",
+            operation="chapter_generation",
+            status="failed",
+            latency_ms=-1,
+        )
