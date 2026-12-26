@@ -322,3 +322,27 @@ below.
 - 审批时重新计算恢复分析，并与申请时快照比对；工作流状态或节点影响发生变化时返回 409，要求重新发起申请。
 - 申请与审批接口均明确返回 `replay_enqueued: false`。审批结论不会清理租约、重置 attempts、改变节点状态或向 Worker 入队。
 - 即使审批通过，当前 `automatic_replay_permitted` 仍为 false。后续若实现恢复执行，仍须先建立 Agent 节点副作用策略、幂等能力和恢复执行专用授权流程。
+
+
+## Agent 节点业务副作用与幂等策略（migration 048）
+
+工作流节点可在配置中声明 `recovery_policy`，不再依赖程序内按 Agent 类型写死恢复判断：
+
+```json
+{
+  "side_effect_class": "idempotent_write",
+  "idempotency_strategy": "node-execution-id",
+  "idempotency_scope": "report-section"
+}
+```
+
+支持的 `side_effect_class`：
+
+- `read_only`：只读节点；仍需人工审批。
+- `idempotent_write`：写入节点；必须同时声明 `idempotency_strategy` 与 `idempotency_scope`。
+- `non_idempotent_write`：非幂等写入；恢复分析将其标记为策略阻断。
+- `unknown`：默认值；缺少可靠声明时按未知副作用处理并阻断恢复候选资格。
+
+Migration 048 将策略快照持久化到每个节点的 `recovery_policy_json`。恢复分析会校验工作流配置与持久化节点策略一致性；不一致时失败关闭。分析结果会列出受影响节点的副作用分类、策略评估和策略阻断节点。
+
+这些字段目前是审计与风险评估元数据，不会自动证明外部系统具备幂等能力，也不代表审批通过后可以重放。当前所有策略均不启用自动重放；后续必须增加可验证的幂等执行契约、外部副作用核对及恢复执行专用授权，才可考虑开放人工触发的恢复执行。
