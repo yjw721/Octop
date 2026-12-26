@@ -450,4 +450,12 @@ class WorkflowWorker:
             heartbeat_task.cancel()
             if not execution_task.done():
                 execution_task.cancel()
+            # Retrieve both task outcomes before returning or propagating
+            # cancellation. This lets handler finally-blocks release resources
+            # and prevents unobserved task exceptions during lease loss/shutdown.
+            await asyncio.gather(
+                heartbeat_task,
+                execution_task,
+                return_exceptions=True,
+            )
 
