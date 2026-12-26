@@ -7,6 +7,11 @@ COMMANDS: dict[str, tuple[str, str, str]] = {
     "memory": (".commands.memory", "memory", "Live memory maintenance (backup and slim)."),
     "init": (".commands.init", "init", "Bootstrap an Octop server install."),
     "run": (".commands.run", "run", "Run octop-server in the foreground."),
+    "asset-review-notification-worker": (
+        ".commands.asset_review_notification_worker",
+        "asset_review_notification_worker",
+        "Run the Asset Review notification worker without the HTTP server.",
+    ),
     "service": (
         ".commands.service",
         "service",
