@@ -2001,6 +2001,9 @@ async def enqueue_report_section_generation(
                 "agent_type": DEFAULT_CHAPTER_GENERATION_AGENT_TYPE,
                 "timeout_seconds": 180,
                 "retry": {"max_attempts": 1, "delay_seconds": 0},
+                "recovery_policy": {
+                    "side_effect_class": "non_idempotent_write",
+                },
             }
         ],
     }
