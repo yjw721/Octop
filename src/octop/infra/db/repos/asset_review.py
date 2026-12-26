@@ -2097,7 +2097,19 @@ class AssetReviewRepo:
                     (created_by, idempotency_key),
                 ).fetchone()
                 if existing is not None:
-                    return self.get_workflow_run(str(existing["run_id"])) or {}
+                    existing_run = self.get_workflow_run(str(existing["run_id"]))
+                    if existing_run is None:
+                        raise RuntimeError("idempotent workflow run disappeared")
+                    if (
+                        existing_run.get("config") != workflow_config
+                        or existing_run.get("input") != input_data
+                        or existing_run.get("project_id") != project_id
+                        or existing_run.get("report_id") != report_id
+                    ):
+                        raise ValueError(
+                            "idempotency key was already used with a different workflow payload"
+                        )
+                    return existing_run
             conn.execute(
                 "INSERT INTO asset_review_workflow_runs "
                 "(run_id, workflow_id, project_id, report_id, created_by, idempotency_key, "
@@ -2390,14 +2402,15 @@ class AssetReviewRepo:
             "SELECT status FROM asset_review_workflow_nodes WHERE run_id = ?", (run_id,)
         ).fetchall()
         statuses = {str(row["status"]) for row in rows}
-        if statuses and statuses <= {"succeeded"}:
+        if statuses & {"pending", "running", "retry_wait"}:
+            status = "running" if statuses & {"running", "retry_wait"} else "queued"
+            finished = None
+        elif statuses and statuses <= {"succeeded"}:
             status, finished = "succeeded", ts
-        elif "failed" in statuses or "skipped" in statuses or "cancelled" in statuses:
+        elif statuses:
             status, finished = "failed", ts
-        elif "running" in statuses or "retry_wait" in statuses:
-            status, finished = "running", None
         else:
-            status, finished = "queued", None
+            status, finished = "failed", ts
         conn.execute(
             "UPDATE asset_review_workflow_runs SET status = ?, finished_at = ?, updated_at = ? "
             "WHERE run_id = ? AND status <> 'cancelled'",
