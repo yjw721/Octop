@@ -180,7 +180,7 @@ class WorkflowOrchestrator:
     """Execute a validated, configuration-defined DAG using registered handlers."""
 
     def __init__(self, handlers: Mapping[str, NodeHandler] | AgentRegistry) -> None:
-        self._handlers = dict(handlers)
+        self._handlers = handlers if isinstance(handlers, AgentRegistry) else dict(handlers)
 
     async def execute(
         self,
