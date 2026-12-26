@@ -112,4 +112,11 @@ compose exec -T postgres dropdb --if-exists --force --username="$PG_USER" "$PG_D
 compose exec -T postgres createdb --username="$PG_USER" --owner="$PG_USER" "$PG_DB"
 compose exec -T postgres pg_restore --exit-on-error --no-owner --no-acl \
     --username="$PG_USER" --dbname="$PG_DB" < "$BACKUP_PATH"
-echo "Restore completed. Verify application migrations, document storage and business workflows before restarting traffic."
+echo "Database restore completed; checking schema compatibility with the deployed OCTOP image..."
+if ! compose run --rm --no-deps --entrypoint octop octop database-migrate --require-up-to-date --json; then
+    echo "Database contents were restored, but schema compatibility verification failed." >&2
+    echo "Keep Web and all Worker services stopped; resolve the application/schema version mismatch before reopening traffic." >&2
+    exit 1
+fi
+echo "Database restore and read-only schema compatibility check completed."
+echo "Verify document storage and representative business workflows before restarting traffic."
