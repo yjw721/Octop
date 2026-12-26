@@ -241,3 +241,85 @@ async def test_billing_line_review_api_records_manual_confirmation(tmp_path: Pat
     )
     assert result["match_status"] == "matched"
     pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_file_import_api_parses_csv_and_uses_selected_mapping(tmp_path: Path) -> None:
+    from starlette.requests import Request
+
+    pool = SqlitePool(tmp_path / "billing-file-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="billing-file-owner", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="CSV billing import", project_type="configurable"
+    )
+    project_id = str(project["project_id"])
+    mapping = repo.save_billing_mapping_profile(
+        project_id=project_id, actor_user_id=owner_id, provider_key="custom-feed",
+        mapping_version="v1",
+        field_map={
+            "external_record_key": "Record ID", "model_ref": "Model",
+            "operation": "Operation", "occurred_at": "Timestamp",
+            "currency": "Currency", "amount": "Amount",
+        },
+    )
+    payload = b"Record ID,Model,Operation,Timestamp,Currency,Amount\\nr-1,m/model,generate,1800000000,USD,0.1\\n"
+    delivered = False
+
+    async def receive():
+        nonlocal delivered
+        if delivered:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        delivered = True
+        return {"type": "http.request", "body": payload, "more_body": False}
+
+    request = Request(
+        {"type": "http", "method": "POST", "path": "/", "headers": []},
+        receive,
+    )
+    result = await create_project_billing_file_import(
+        project_id=project_id, request=request, mapping_id=mapping["mapping_id"],
+        filename="provider-export.csv", sheet_name=None,
+        server=SimpleNamespace(services=SimpleNamespace(db=pool)), user=_user(owner_id),
+    )
+    assert result["parsed_record_count"] == 1
+    lines = repo.list_billing_import_lines(
+        project_id=project_id, import_id=result["import"]["import_id"], limit=10,
+    )
+    assert lines["items"][0]["external_record_key"] == "r-1"
+    pool.close()
+
+
+@pytest.mark.asyncio
+async def test_billing_file_import_api_rejects_unsupported_extension(tmp_path: Path) -> None:
+    from starlette.requests import Request
+
+    pool = SqlitePool(tmp_path / "billing-file-invalid-api.sqlite3")
+    run_migrations(pool)
+    users = UserRepo(pool)
+    owner_id = users.create(username="billing-file-invalid-owner", password_hash="hash", role="user")
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=owner_id, name="Invalid billing file", project_type="configurable"
+    )
+    mapping = repo.save_billing_mapping_profile(
+        project_id=str(project["project_id"]), actor_user_id=owner_id,
+        provider_key="feed", mapping_version="v1",
+        field_map={"external_record_key": "id", "currency": "currency", "amount": "amount"},
+    )
+
+    async def receive():
+        return {"type": "http.request", "body": b"data", "more_body": False}
+
+    request = Request(
+        {"type": "http", "method": "POST", "path": "/", "headers": []}, receive,
+    )
+    with pytest.raises(ValueError, match="unsupported billing file type"):
+        await create_project_billing_file_import(
+            project_id=str(project["project_id"]), request=request,
+            mapping_id=mapping["mapping_id"], filename="billing.json", sheet_name=None,
+            server=SimpleNamespace(services=SimpleNamespace(db=pool)), user=_user(owner_id),
+        )
+    pool.close()
