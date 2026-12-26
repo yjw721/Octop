@@ -277,6 +277,10 @@ export const assetReviewApi = {
     request<{ items: Array<Record<string, unknown>> }>(
       `/asset-review/chapter-drafts/${encodeURIComponent(draftId)}/events`,
     ),
+  getChapterDraftProvenance: (draftId: string) =>
+    request<{ provenance: AssetReviewChapterProvenance }>(
+      `/asset-review/chapter-drafts/${encodeURIComponent(draftId)}/provenance`,
+    ),
   listAssignedReportReviewInbox: () =>
     request<{ items: AssetReviewReport[] }>("/asset-review/review-inbox"),
   submitReportForReview: (reportId: string, reviewerUserId: number, comment = "") =>
@@ -480,6 +484,25 @@ export interface AssetReviewStandardItem {
   review_comment: string;
 }
 
+
+export interface AssetReviewChapterProvenance {
+  draft_id: string;
+  report_id: string;
+  section_code: string;
+  version: number;
+  model_ref: string;
+  prompt_version: string;
+  evidence_manifest_sha256?: string | null;
+  evidence_count: number;
+  traceable_citation_count: number;
+  unresolved_citations: Array<Record<string, unknown>>;
+  citations: Array<{
+    citation: Record<string, unknown>;
+    evidence: Record<string, unknown>;
+  }>;
+  prompt_sha256?: string | null;
+  prompt_profile_sha256?: string | null;
+}
 
 export interface AssetReviewChapterDraft {
   draft_id: string;
