@@ -2314,7 +2314,7 @@ class AssetReviewRepo:
             if node is None:
                 raise ValueError("workflow node execution not found")
             policy = json.loads(node["recovery_policy_json"] or "{}")
-            if (
+            if not isinstance(policy, dict) or (
                 policy.get("side_effect_class") != "idempotent_write"
                 or not policy.get("idempotency_strategy")
                 or not policy.get("idempotency_scope")
@@ -2361,7 +2361,8 @@ class AssetReviewRepo:
                     "VALUES (?, ?, ?, ?, 'prepared', 'system', '{}', ?)",
                     (new_ulid(), result["effect_id"], run_id, node_execution_id, ts),
                 )
-        result["dispatch_permitted"] = result["status"] == "prepared"
+        result["ready_for_submission"] = result["status"] == "prepared"
+        result["dispatch_permitted"] = False
         return result
 
     def mark_workflow_side_effect_submitted(
@@ -2396,7 +2397,7 @@ class AssetReviewRepo:
                 ),
             )
             result = dict(row)
-            result.update(status="submitted", updated_at=ts, dispatch_permitted=False)
+            result.update(status="submitted", updated_at=ts, dispatch_permitted=True)
             return result
 
     def finish_workflow_side_effect(
@@ -2412,6 +2413,8 @@ class AssetReviewRepo:
         """Record a provider outcome; ambiguous outcomes must be marked unknown."""
         if status not in {"succeeded", "failed", "unknown"}:
             raise ValueError("unsupported workflow side-effect terminal status")
+        if not isinstance(external_reference, str) or not isinstance(error_category, str):
+            raise ValueError("workflow side-effect outcome metadata must be strings")
         if len(external_reference) > 512 or len(error_category) > 128:
             raise ValueError("workflow side-effect outcome metadata is too long")
         if response_sha256:
@@ -2494,7 +2497,8 @@ class AssetReviewRepo:
                     }
                     for event in events
                 ]
-                item["dispatch_permitted"] = item["status"] == "prepared"
+                item["ready_for_submission"] = item["status"] == "prepared"
+                item["dispatch_permitted"] = False
         return results
 
     def get_workflow_run(self, run_id: str) -> dict[str, Any] | None:
