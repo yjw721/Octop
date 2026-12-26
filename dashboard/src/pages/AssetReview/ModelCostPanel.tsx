@@ -10,6 +10,7 @@ import type { AssetReviewModelCostSummary, AssetReviewReport } from "../../api/m
 type CurrencyCost = AssetReviewModelCostSummary["estimated_by_currency"][number];
 type ModelCost = AssetReviewModelCostSummary["estimated_by_model_and_pricing_version"][number];
 type WorkflowCost = AssetReviewModelCostSummary["estimated_by_workflow_run_and_operation"][number];
+type AgentNodeCost = AssetReviewModelCostSummary["estimated_by_agent_node"][number];
 type OperationCost = AssetReviewModelCostSummary["estimated_by_operation"][number];
 
 const statusLabels: Record<string, string> = {
@@ -112,6 +113,18 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
     },
   ];
 
+  const agentNodeColumns: ColumnsType<AgentNodeCost> = [
+    { title: "Agent 类型", dataIndex: "agent_type", key: "agent_type", render: (value: string | null) => value || "非工作流调用" },
+    { title: "节点标识", dataIndex: "node_id", key: "node_id", render: (value: string | null) => value || "—" },
+    { title: "节点执行 ID", dataIndex: "node_execution_id", key: "node_execution_id", ellipsis: true, render: (value: string | null) => value || "—" },
+    { title: "模型引用", dataIndex: "model_ref", key: "model_ref", ellipsis: true },
+    { title: "价格版本", dataIndex: "pricing_version", key: "pricing_version" },
+    { title: "操作", dataIndex: "operation", key: "operation" },
+    { title: "币种", dataIndex: "currency", key: "currency", width: 90 },
+    { title: "调用数", dataIndex: "invocation_count", key: "invocation_count", align: "right" },
+    { title: "估算金额", dataIndex: "total_cost", key: "total_cost", align: "right", render: (value: string, row) => `${row.currency} ${value}` },
+  ];
+
   const operationColumns: ColumnsType<OperationCost> = [
     { title: "操作类型", dataIndex: "operation", key: "operation" },
     { title: "币种", dataIndex: "currency", key: "currency", width: 90 },
@@ -212,6 +225,17 @@ export default function ModelCostPanel({ projectId }: { projectId: string }) {
           pagination={{ pageSize: 8 }}
           scroll={{ x: 760 }}
           locale={{ emptyText: <Empty description="当前筛选条件下暂无工作流成本记录" /> }}
+        />
+      </Card>
+      <Card size="small" title="按 Agent 节点归集" style={{ marginTop: 16 }}>
+        <Table
+          rowKey={(row) => [row.currency, row.workflow_run_id ?? "direct", row.node_execution_id ?? "no-node", row.model_ref, row.pricing_version, row.operation].join(":")}
+          size="small"
+          columns={agentNodeColumns}
+          dataSource={summary?.estimated_by_agent_node ?? []}
+          pagination={{ pageSize: 8 }}
+          scroll={{ x: 1100 }}
+          locale={{ emptyText: <Empty description="当前筛选条件下暂无 Agent 节点成本记录" /> }}
         />
       </Card>
       <Card size="small" title="按操作类型归集" style={{ marginTop: 16 }}>
