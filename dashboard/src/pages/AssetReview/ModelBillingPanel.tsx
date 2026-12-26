@@ -331,6 +331,61 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
     }
   };
 
+  const retryBatchItem = async (
+    batch: AssetReviewBillingImportBatch,
+    item: AssetReviewBillingImportBatch["items"][number],
+  ) => {
+    const files = billingFiles.length ? billingFiles : billingFile ? [billingFile] : [];
+    const file = files.find((candidate) => candidate.name === item.source_filename);
+    if (!file) {
+      message.warning(`请先选择原文件：${item.source_filename}`);
+      return;
+    }
+    const key = fileSelectionKey(file);
+    const selectedSheet = worksheetSelections[key] || "";
+    if (selectedSheet !== item.source_sheet_name) {
+      message.warning(`请为文件选择原任务工作表：${item.source_sheet_name || "默认工作表"}`);
+      return;
+    }
+    setImportLoading(true);
+    try {
+      if (item.status === "failed") {
+        await assetReviewApi.retryBillingImportBatchItem(
+          projectId, batch.batch_id, item.batch_item_id,
+        );
+      } else if (item.status !== "pending") {
+        message.warning("只有失败或待处理文件可以重新上传");
+        return;
+      }
+      await assetReviewApi.createBillingFileImport(
+        projectId, batch.mapping_id, file, item.source_sheet_name || undefined,
+        batch.batch_id, item.batch_item_id,
+      );
+      message.success(`文件重新处理成功：${item.source_filename}`);
+      await load();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "文件重新处理失败");
+      await load();
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
+  const recoverStaleBatchItems = async (batchId?: string) => {
+    setImportLoading(true);
+    try {
+      const result = await assetReviewApi.recoverStaleBillingImportBatchItems(
+        projectId, { staleAfterSeconds: 900, batchId },
+      );
+      message.success(`已恢复 ${result.recovered_count} 个超时处理项；请重新选择原文件继续上传`);
+      await load();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "恢复超时任务失败");
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
   const loadLines = async (importId: string, page = 1) => {
     setLinesLoading(true);
     try {
@@ -691,7 +746,12 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
             locale={{ emptyText: <Empty description="暂无账单导入批次" /> }}
           />
         </Card>
-        <Card size="small" title="批量导入任务历史" style={{ marginTop: 12 }}>
+        <Card
+          size="small"
+          title="批量导入任务历史"
+          style={{ marginTop: 12 }}
+          extra={<Button size="small" loading={importLoading} onClick={() => void recoverStaleBatchItems()}>恢复超时任务（15分钟）</Button>}
+        >
           <Table
             rowKey="batch_id"
             size="small"
@@ -713,6 +773,13 @@ export default function ModelBillingPanel({ projectId }: { projectId: string }) 
                     { title: "尝试次数", dataIndex: "attempt_count", key: "attempt_count" },
                     { title: "错误", dataIndex: "error_message", key: "error_message", render: (value: string) => value || "—" },
                     { title: "导入批次 ID", dataIndex: "import_id", key: "import_id", render: (value?: string | null) => value || "—" },
+                    {
+                      title: "操作",
+                      key: "action",
+                      render: (_, item) => item.status === "failed" || item.status === "pending"
+                        ? <Button size="small" loading={importLoading} onClick={() => void retryBatchItem(batch, item)}>重新上传</Button>
+                        : "—",
+                    },
                   ]}
                 />
               ),
