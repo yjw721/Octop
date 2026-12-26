@@ -10,6 +10,7 @@ import errno
 import json
 import os
 import re
+import stat
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -3342,6 +3343,31 @@ def run_migrations(db: DatabasePool) -> None:
 
 
 @contextmanager
+def _open_sqlite_migration_lock_file(lock_path: Path) -> Iterator[Any]:
+    """Open a regular lock file without following POSIX symlinks."""
+    if os.name != "posix":
+        with lock_path.open("a+b") as lock_file:
+            yield lock_file
+        return
+
+    flags = os.O_CREAT | os.O_RDWR
+    flags |= getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(lock_path, flags, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EINVAL, "SQLite migration lock must be a regular file", str(lock_path))
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "r+b") as lock_file:
+            descriptor = -1
+            yield lock_file
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+@contextmanager
 def _sqlite_migration_file_lock(db: DatabasePool) -> Iterator[None]:
     """Serialize SQLite migrations across processes with an OS-managed file lock."""
     raw_path = getattr(db, "path", None)
@@ -3355,13 +3381,11 @@ def _sqlite_migration_file_lock(db: DatabasePool) -> Iterator[None]:
     timeout = _migration_lock_timeout_seconds()
     deadline = time.monotonic() + timeout
 
-    with lock_path.open("a+b") as lock_file:
+    with _open_sqlite_migration_lock_file(lock_path) as lock_file:
         lock_file.seek(0, os.SEEK_END)
         if lock_file.tell() == 0:
             lock_file.write(b"0")
             lock_file.flush()
-        if os.name == "posix":
-            os.chmod(lock_path, 0o600)
 
         acquired = False
         try:
