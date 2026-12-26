@@ -1213,6 +1213,13 @@ export const assetReviewApi = {
     }),
   downloadReportTemplate: (templateId: string) =>
     requestBlob(`/asset-review/templates/${encodeURIComponent(templateId)}/source`),
+  exportBillingImport: (
+    projectId: string,
+    importId: string,
+    exportType: "raw" | "normalized" | "reconciliation" = "reconciliation",
+  ) => requestBlob(
+    `/asset-review/projects/${encodeURIComponent(projectId)}/billing-imports/${encodeURIComponent(importId)}/export?export_type=${encodeURIComponent(exportType)}`,
+  ),
   getBillingAnalytics: (
     projectId: string,
     filters: {
