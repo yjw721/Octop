@@ -391,6 +391,17 @@ async def test_report_issue_api_requires_response_and_resolution_comment(
         )
         assert resolved["issue"]["status"] == "resolved"
         assert len(repo.list_report_issue_events(issue_id)) == 3
+        resubmitted = await submit_report_for_review(
+            report_id,
+            ReportSubmit(
+                reviewer_user_id=reviewer_id,
+                comment="整改已完成，申请重新审核。",
+            ),
+            server=server,
+            user=_user(owner_id),
+        )
+        assert resubmitted["report"]["workflow_status"] == "submitted"
+        assert resubmitted["report"]["reviewer_user_id"] == reviewer_id
     finally:
         pool.close()
 
