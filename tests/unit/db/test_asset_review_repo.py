@@ -119,7 +119,7 @@ def test_asset_review_migrations_replay_when_watermark_lags_physical_schema(
             row["name"]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert version == 48
+    assert version == 49
     assert {
         "workflow_status",
         "reviewer_user_id",
@@ -743,7 +743,7 @@ def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
         ).fetchone()
         version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
 
-    assert version == 48
+    assert version == 49
     assert row["sheet_role"] == "dictionary"
     assert row["canonical_field_code"] == "LEGACY_FIELD"
 
