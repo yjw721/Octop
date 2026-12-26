@@ -120,6 +120,7 @@ def test_offline_compose_overlays_resolve_when_compose_is_available(tmp_path: Pa
         "backup_asset_review_postgres.sh",
         "restore_asset_review_postgres.sh",
         "backup_asset_review_bundle.sh",
+        "restore_asset_review_bundle.sh",
     ],
 )
 def test_postgres_maintenance_scripts_have_valid_bash_syntax(script_name: str) -> None:
@@ -245,3 +246,30 @@ def test_coordinated_backup_serializes_with_restore_and_refuses_existing_batch()
     assert 'mkdir "$LOCK_DIR"' in script
     assert '[ ! -e "$BATCH_DIR" ] && [ ! -L "$BATCH_DIR" ]' in script
     assert 'umask 077' in script
+
+
+
+def test_offline_export_includes_coordinated_restore_operator_and_verifier() -> None:
+    script = (DOCKER_DIR / "export_asset_review_offline.sh").read_text(encoding="utf-8")
+    assert (
+        'cp deploy/docker/restore_asset_review_bundle.sh '
+        '"$PACKAGE_DIR/deploy/docker/restore_asset_review_bundle.sh"'
+    ) in script
+    assert (
+        'cp deploy/docker/restore_asset_review_bundle.py '
+        '"$PACKAGE_DIR/deploy/docker/restore_asset_review_bundle.py"'
+    ) in script
+
+
+def test_coordinated_restore_requires_batch_and_database_confirmations() -> None:
+    script = (DOCKER_DIR / "restore_asset_review_bundle.sh").read_text(encoding="utf-8")
+    assert 'OCTOP_RESTORE_CONFIRM_BATCH_ID' in script
+    assert 'OCTOP_RESTORE_CONFIRM_DB' in script
+    assert 'OCTOP_RESTORE_ALLOW_DESTRUCTIVE' in script
+    assert 'restore_asset_review_bundle.py" verify' in script
+    assert 'OCTOP_RESTORE_MAX_DOCUMENT_FILES' not in script
+    assert 'database-before.dump' in script
+    assert 'documents-before.tar.gz' in script
+    assert 'manifest_sha256' in script
+    assert 'database-migrate --require-up-to-date --json' in script
+    assert 'not an atomic transaction' in script
