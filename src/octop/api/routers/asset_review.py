@@ -23,7 +23,10 @@ from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 from octop.infra.agents.providers.model_flags import is_chat_eligible_model
 from octop.infra.agents.providers.probe import build_probe_chat_model
-from octop.infra.asset_review.billing_file_import import parse_billing_file
+from octop.infra.asset_review.billing_file_import import (
+    inspect_billing_workbook,
+    parse_billing_file,
+)
 from octop.infra.asset_review.chapter_generation_agent import (
     DEFAULT_CHAPTER_GENERATION_AGENT_TYPE,
 )
@@ -1912,6 +1915,35 @@ async def create_project_billing_import(
         )}
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="billing mapping profile not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/billing-imports/file/worksheets")
+async def inspect_project_billing_workbook(
+    project_id: str,
+    request: Request,
+    filename: str = Query(min_length=1, max_length=255),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Return available non-empty XLSX worksheets without staging an import."""
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    if Path(filename).suffix.casefold() != ".xlsx":
+        raise HTTPException(status_code=422, detail="worksheet inspection requires an XLSX file")
+    config = getattr(server.services, "config", None)
+    configured_limit = getattr(config, "max_upload_bytes", None)
+    payload_limit = (
+        configured_limit
+        if isinstance(configured_limit, int) and configured_limit > 0
+        else upload_mb_to_bytes(DEFAULT_MAX_UPLOAD_MB)
+    )
+    content = await request.body()
+    if len(content) > payload_limit:
+        raise HTTPException(status_code=413, detail="billing file exceeds upload size limit")
+    try:
+        return inspect_billing_workbook(content)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
