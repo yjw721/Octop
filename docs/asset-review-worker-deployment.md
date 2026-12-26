@@ -728,3 +728,42 @@ visible without being coerced to zero cost. Workflow and node identifiers
 provide drill-through correlation keys for the existing workflow task center;
 this increment does not expose or infer node details from untrusted model
 payloads.
+
+
+## Provider billing import staging (migration 054)
+
+Provider billing exports are staged through a provider-neutral mapping profile.
+Each profile is scoped to a project and identified by a provider key plus an
+immutable mapping version. The profile maps normalized fields to source field
+paths; nested paths use dot notation. Required normalized fields are the
+external record key, model reference, operation, occurrence timestamp, currency
+and amount. Optional fields include provider request ID and input/output tokens.
+Changing a mapping requires publishing a new version; an existing version cannot
+silently change its interpretation.
+
+The initial import API accepts a JSON array of provider records and stores:
+- the provider-neutral normalized fields used by reconciliation;
+- the original row and normalized row for traceability;
+- row-level validation errors and an initial match status;
+- the import filename, mapping version, counts and a server-computed SHA-256
+  fingerprint of the canonical JSON payload.
+
+The payload is bounded by the deployment's configured upload-size limit and
+the import endpoint caps each request at 10,000 rows. Duplicate external record
+keys are quarantined as invalid rows rather than causing the entire import to
+fail. Repeated imports with the same project, provider, payload fingerprint and
+mapping version return the existing import batch.
+
+Only project owners (or administrators) can create mapping profiles or stage
+imports. Project members can view the staged imports and their line details.
+Original provider rows may contain commercially sensitive billing metadata and
+remain protected by project membership checks. Do not place prompt text,
+model responses, API keys or other credentials in provider billing exports.
+
+This increment intentionally stops at staging and structural validation.
+It does not yet parse uploaded CSV/XLSX files, reconcile provider request IDs or
+usage against model invocation records, calculate financial variances, or accept
+a batch as an accounting result. The Dashboard currently provides a generic
+JSON-record entry surface; provider-specific file parsers and matching rules
+must be introduced as separately configured adapters rather than inferred from
+provider names.
