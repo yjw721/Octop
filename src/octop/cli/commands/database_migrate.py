@@ -58,7 +58,7 @@ def database_migrate(apply_changes: bool, json_output: bool) -> None:
                     f"Database: {before['dialect']} | schema {before['current_version']} "
                     f"/ {before['latest_version']} | pending: {before['pending_count']}"
                 )
-                if before["code_behind_database"]:
+                if before.get("code_behind_database", False):
                     click.echo(
                         "Incompatible schema: the database is newer than this OCTOP build; "
                         "do not run migrations with this application version.",
