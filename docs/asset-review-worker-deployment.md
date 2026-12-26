@@ -886,3 +886,17 @@ The task can still change after the validation transaction commits and before
 the remote provider accepts the message; local database state and a remote
 notification API cannot be committed atomically. Providers should therefore
 keep messages concise and include a link to the live task state where supported.
+
+
+### Manual dead-letter replay
+
+A dead-letter notification can be requeued through the project-scoped
+`POST /api/asset-review/projects/{project_id}/billing-notifications/{notification_id}/replay` endpoint.
+Only a project owner or OCTOP administrator may perform this operation, and a
+1–4000 character rationale is required. The repository rechecks that the task
+is still active and that its current deadline matches the deadline captured by
+the notification; stale notifications cannot be replayed. The operation resets
+the current retry counter and makes the notification immediately eligible,
+while retaining all prior delivery events. An immutable `retried` event records
+the actor, rationale and previous attempt count. A notification that is no
+longer in `dead` state cannot be replayed again.
