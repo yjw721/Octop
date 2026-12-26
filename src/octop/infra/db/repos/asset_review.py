@@ -2497,6 +2497,171 @@ class AssetReviewRepo:
             "over_budget": consumed > limit,
         }
 
+    def evaluate_model_budget_alert_events(
+        self, *, project_id: str, actor_user_id: int
+    ) -> dict[str, Any]:
+        """Persist threshold/over-budget events once per budget period and threshold."""
+        from decimal import Decimal
+
+        if not project_id.strip():
+            raise ValueError("project_id is required")
+        now = now_ts()
+        created = 0
+        with self._db.transaction() as conn:
+            budgets = conn.execute(
+                "SELECT * FROM asset_review_model_budgets "
+                "WHERE project_id = ? AND enabled = TRUE ORDER BY budget_id",
+                (project_id,),
+            ).fetchall()
+            for row in budgets:
+                budget = dict(row)
+                currency = str(budget["currency"])
+                start = int(budget["period_start"])
+                end = int(budget["period_end"])
+                amount = Decimal(str(budget["budget_amount"]))
+                usage_rows = conn.execute(
+                    "SELECT total_cost FROM asset_review_model_invocations "
+                    "WHERE project_id = ? AND pricing_currency = ? "
+                    "AND pricing_status = 'estimated' AND total_cost IS NOT NULL "
+                    "AND created_at >= ? AND created_at < ?",
+                    (project_id, currency, start, end),
+                ).fetchall()
+                consumed = sum(
+                    (Decimal(str(item["total_cost"])) for item in usage_rows),
+                    Decimal(0),
+                )
+                ratio = (consumed / amount * Decimal(100)) if amount else Decimal(0)
+                thresholds = json.loads(budget["alert_thresholds_json"] or "[]")
+                candidates: list[tuple[str, str, float | None]] = []
+                for threshold in thresholds:
+                    threshold_value = Decimal(str(threshold))
+                    if ratio >= threshold_value:
+                        normalized = format(threshold_value.normalize(), "f")
+                        candidates.append(
+                            ("threshold_reached", f"threshold:{normalized}", float(threshold_value))
+                        )
+                if consumed > amount:
+                    candidates.append(("over_budget", "over_budget", None))
+                for event_type, discriminator, threshold_percent in candidates:
+                    event_key = (
+                        f"{budget['budget_id']}:{start}:{end}:{discriminator}"
+                    )
+                    cursor = conn.execute(
+                        "INSERT INTO asset_review_model_budget_alert_events "
+                        "(event_id, project_id, budget_id, event_key, event_type, "
+                        "threshold_percent, currency, budget_amount, consumed_amount, "
+                        "consumption_percent, period_start, period_end, status, "
+                        "observed_at, updated_at, updated_by) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?) "
+                        "ON CONFLICT(project_id, event_key) DO NOTHING",
+                        (
+                            new_ulid(), project_id, str(budget["budget_id"]), event_key,
+                            event_type, threshold_percent, currency, format(amount, "f"),
+                            format(consumed.quantize(Decimal("0.00000001")), "f"),
+                            float(ratio.quantize(Decimal("0.01"))), start, end,
+                            now, now, actor_user_id,
+                        ),
+                    )
+                    created += max(int(cursor.rowcount or 0), 0)
+            rows = conn.execute(
+                "SELECT * FROM asset_review_model_budget_alert_events "
+                "WHERE project_id = ? ORDER BY observed_at DESC, event_id DESC",
+                (project_id,),
+            ).fetchall()
+        return {"created_count": created, "items": [dict(item) for item in rows]}
+
+    def list_model_budget_alert_events(
+        self, *, project_id: str, status: str | None = None,
+        limit: int = 50, offset: int = 0,
+    ) -> dict[str, Any]:
+        if not project_id.strip():
+            raise ValueError("project_id is required")
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid alert event pagination")
+        if status is not None and status not in {"open", "acknowledged", "closed"}:
+            raise ValueError("unsupported alert event status")
+        where = ["project_id = ?"]
+        params: list[Any] = [project_id]
+        if status is not None:
+            where.append("status = ?")
+            params.append(status)
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_model_budget_alert_events WHERE "
+                + " AND ".join(where)
+                + " ORDER BY observed_at DESC, event_id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            total = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_model_budget_alert_events WHERE "
+                + " AND ".join(where),
+                tuple(params),
+            ).fetchone()
+        return {
+            "items": [dict(row) for row in rows],
+            "total": int(total["total"] if total is not None else 0),
+            "limit": limit,
+            "offset": offset,
+        }
+
+    def update_model_budget_alert_event_status(
+        self, *, project_id: str, event_id: str, actor_user_id: int,
+        status: str, comment: str = "",
+    ) -> dict[str, Any]:
+        if status not in {"open", "acknowledged", "closed"}:
+            raise ValueError("unsupported alert event status")
+        if len(comment) > 4000:
+            raise ValueError("comment exceeds the supported length")
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_model_budget_alert_events "
+                "WHERE project_id = ? AND event_id = ?",
+                (project_id, event_id),
+            ).fetchone()
+            if row is None:
+                raise LookupError("model budget alert event not found")
+            previous = str(row["status"])
+            if previous == status:
+                return dict(row)
+            action = {
+                "acknowledged": "acknowledged",
+                "closed": "closed",
+                "open": "reopened",
+            }[status]
+            conn.execute(
+                "UPDATE asset_review_model_budget_alert_events "
+                "SET status = ?, updated_at = ?, updated_by = ? "
+                "WHERE project_id = ? AND event_id = ? AND status = ?",
+                (status, now_ts(), actor_user_id, project_id, event_id, previous),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_model_budget_alert_event_history "
+                "(history_id, event_id, project_id, actor_user_id, action, comment, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (new_ulid(), event_id, project_id, actor_user_id, action, comment, now_ts()),
+            )
+            updated = conn.execute(
+                "SELECT * FROM asset_review_model_budget_alert_events "
+                "WHERE project_id = ? AND event_id = ?",
+                (project_id, event_id),
+            ).fetchone()
+        return dict(updated)
+
+    def list_model_budget_alert_event_history(
+        self, *, project_id: str, event_id: str,
+        limit: int = 50, offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("invalid alert event history pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_model_budget_alert_event_history "
+                "WHERE project_id = ? AND event_id = ? "
+                "ORDER BY created_at DESC, history_id DESC LIMIT ? OFFSET ?",
+                (project_id, event_id, limit, offset),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def summarize_model_invocation_costs(
         self, *, project_id: str, report_id: str | None = None,
         created_after: int | None = None, created_before: int | None = None,
