@@ -11,7 +11,7 @@ import pytest
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
 
 
-def test_asset_review_postgres_migrations_033_through_046() -> None:
+def test_asset_review_postgres_migrations_033_through_047() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -27,9 +27,9 @@ def test_asset_review_postgres_migrations_033_through_046() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 46
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 47
             ]
-            assert [version for version, _ in migrations] == list(range(33, 47))
+            assert [version for version, _ in migrations] == list(range(33, 48))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -58,21 +58,21 @@ def test_asset_review_postgres_migrations_033_through_046() -> None:
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 46
+            assert version == 47
 
             # A restored database can have an older watermark than its physical
             # schema; the later Asset Review migrations must be replay-safe.
             replay_migrations = {
                 version_number: path
                 for version_number, path in migrations
-                if version_number in {41, 42, 43, 44, 45, 46}
+                if version_number in {41, 42, 43, 44, 45, 46, 47}
             }
-            for version_number in (41, 42, 43, 44, 45, 46):
+            for version_number in (41, 42, 43, 44, 45, 46, 47):
                 with conn.transaction():
                     _apply_postgresql_migration(
                         conn, replay_migrations[version_number].read_text(encoding="utf-8")
                     )
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 46
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 47
 
             legacy = conn.execute(
                 "SELECT sheet_role, canonical_field_code FROM asset_review_standard_items "
@@ -104,6 +104,53 @@ def test_asset_review_postgres_migrations_033_through_046() -> None:
             assert "asset_review_workflow_nodes" in workflow_tables
             assert "asset_review_workflow_events" in workflow_tables
             assert "asset_review_model_invocations" in workflow_tables
+            assert "asset_review_workflow_recovery_approvals" in workflow_tables
+            assert "asset_review_workflow_recovery_approval_events" in workflow_tables
+            recovery_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s "
+                    "AND table_name = 'asset_review_workflow_recovery_approvals'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {
+                "approval_id", "run_id", "requested_by", "rationale", "analysis_json",
+                "status", "decided_by", "decided_at", "decision_comment",
+            }.issubset(recovery_columns)
+            conn.execute(
+                "INSERT INTO asset_review_workflow_runs "
+                "(run_id, workflow_id, created_by, config_json, input_json, status, "
+                "created_at, updated_at) "
+                "VALUES ('recovery-run', 'recovery-test', 1, '{}', '{}', 'failed', 1, 1)"
+            )
+            conn.execute(
+                "INSERT INTO asset_review_workflow_recovery_approvals "
+                "(approval_id, run_id, requested_by, requested_at, rationale, "
+                "analysis_json, status, updated_at) "
+                "VALUES ('recovery-approval-a', 'recovery-run', 1, 1, 'review', '{}', "
+                "'pending', 1)"
+            )
+            with pytest.raises(psycopg.errors.UniqueViolation), conn.transaction():
+                conn.execute(
+                    "INSERT INTO asset_review_workflow_recovery_approvals "
+                    "(approval_id, run_id, requested_by, requested_at, rationale, "
+                    "analysis_json, status, updated_at) "
+                    "VALUES ('recovery-approval-b', 'recovery-run', 1, 2, 'duplicate', '{}', "
+                    "'pending', 2)"
+                )
+            conn.execute(
+                "INSERT INTO asset_review_workflow_recovery_approval_events "
+                "(event_id, approval_id, run_id, event_type, actor_user_id, comment, created_at) "
+                "VALUES ('recovery-event-a', 'recovery-approval-a', 'recovery-run', "
+                "'requested', 1, 'review', 1)"
+            )
+            with pytest.raises(psycopg.errors.ForeignKeyViolation), conn.transaction():
+                conn.execute(
+                    "DELETE FROM asset_review_workflow_recovery_approvals "
+                    "WHERE approval_id = 'recovery-approval-a'"
+                )
             invocation_columns = {
                 row[0]
                 for row in conn.execute(
