@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import hashlib
 import ipaddress
 import json
 import mimetypes
 import time
 import zipfile
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -2248,6 +2249,91 @@ async def list_project_billing_import_lines(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+@router.get("/projects/{project_id}/billing-imports/{import_id}/export")
+async def export_project_billing_import(
+    project_id: str,
+    import_id: str,
+    export_type: str = Query(default="reconciliation", pattern="^(raw|normalized|reconciliation)$"),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> StreamingResponse:
+    """Export one project-scoped billing import as a spreadsheet-safe CSV."""
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    imported = repo.get_billing_import(project_id=project_id, import_id=import_id)
+    if imported is None:
+        raise HTTPException(status_code=404, detail="billing import not found")
+    config = getattr(server.services, "config", None)
+    configured_limit = getattr(config, "max_billing_export_rows", None)
+    max_rows = configured_limit if isinstance(configured_limit, int) and configured_limit > 0 else 10000
+    total_rows = int(imported.get("record_count") or 0)
+    if total_rows > max_rows:
+        raise HTTPException(
+            status_code=413,
+            detail=f"billing export exceeds configured row limit ({max_rows})",
+        )
+    fields = {
+        "raw": ["record_index", "external_record_key", "raw_record"],
+        "normalized": [
+            "record_index", "external_record_key", "provider_request_id", "model_ref",
+            "operation", "occurred_at", "currency", "amount", "input_tokens", "output_tokens",
+            "validation_errors",
+        ],
+        "reconciliation": [
+            "record_index", "external_record_key", "provider_request_id", "model_ref",
+            "operation", "occurred_at", "currency", "amount", "input_tokens", "output_tokens",
+            "match_status", "matched_invocation_id", "discrepancy", "validation_errors",
+        ],
+    }[export_type]
+
+    def safe_cell(value: Any) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+        rendered = str(value)
+        if rendered.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
+            return "'" + rendered
+        return rendered
+
+    output = StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
+    writer.writeheader()
+    offset = 0
+    while offset < total_rows:
+        page = repo.list_billing_import_lines(
+            project_id=project_id, import_id=import_id,
+            limit=min(200, max_rows - offset), offset=offset,
+        )
+        items = page["items"]
+        if not items:
+            break
+        for item in items:
+            if export_type == "raw":
+                row = {
+                    "record_index": item.get("record_index"),
+                    "external_record_key": item.get("external_record_key"),
+                    "raw_record": item.get("raw_record"),
+                }
+            elif export_type == "normalized":
+                row = {key: item.get(key) for key in fields}
+                row["validation_errors"] = item.get("validation_errors")
+            else:
+                row = {key: item.get(key) for key in fields}
+                row["discrepancy"] = item.get("discrepancy")
+                row["validation_errors"] = item.get("validation_errors")
+            writer.writerow({key: safe_cell(value) for key, value in row.items()})
+        offset += len(items)
+    filename = f"billing-{export_type}-{import_id}.csv"
+    payload = "\ufeff" + output.getvalue()
+    return StreamingResponse(
+        iter([payload]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.post("/projects/{project_id}/billing-imports/{import_id}/reconcile")
