@@ -209,3 +209,21 @@ def test_database_migrate_redacts_database_close_errors(
     assert "could not close its connection (RuntimeError)" in result.output
     assert "super-secret" not in result.output
 
+
+def test_migration_log_fails_closed_when_posix_no_follow_is_unavailable(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    import errno
+    import os
+
+    if os.name != "posix":
+        pytest.skip("POSIX no-follow behavior is platform-specific")
+
+    from octop.cli.commands.database_migrate import _append_migration_log
+
+    monkeypatch.setattr(os, "O_NOFOLLOW", None)
+    with pytest.raises(OSError) as error:
+        _append_migration_log(tmp_path, {"event": "started"})
+
+    assert error.value.errno == errno.ENOTSUP
+    assert not (tmp_path / "database-migrations.jsonl").exists()
