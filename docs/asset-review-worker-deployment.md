@@ -1083,3 +1083,68 @@ extensions; it is not a minimal database-only process. A future deployment
 optimization may extract provider registration and the worker's database
 composition into a lighter runtime once extension dependencies are separated
 from the web application lifecycle.
+
+
+## Three-service Docker Compose deployment
+
+The repository includes an optional Compose overlay at
+`deploy/docker/docker-compose.asset-review-workers.yml`. It separates the
+Asset Review runtime into three processes:
+
+- `octop`: HTTP/API and Dashboard only; both Asset Review worker roles are
+  explicitly disabled.
+- `asset-review-workflow-worker`: durable report-generation workflow nodes.
+- `asset-review-notification-worker`: notification outbox delivery; opt-in
+  through the Compose profile `notification-delivery`.
+
+The overlay requires a shared PostgreSQL database. Set
+`OCTOP_DATABASE_URL` to a PostgreSQL DSN before starting it; separate
+containers must not silently fall back to independent SQLite databases. The
+web service is started first and must pass its HTTP health check before either
+worker starts. The worker containers bypass the first-run web entrypoint and
+invoke the dedicated CLI directly, so they do not race to initialize the
+administrator account.
+
+Run from the repository root:
+
+```bash
+export OCTOP_DATABASE_URL='postgresql://<user>:<password>@<db-host>:5432/<database>'
+docker compose \
+  -f deploy/docker/docker-compose.yml \
+  -f deploy/docker/docker-compose.asset-review-workers.yml \
+  up -d --build
+```
+
+The workflow worker starts with a distinct `OCTOP_ASSET_REVIEW_WORKER_ID`.
+To enable notification delivery after a concrete Provider adapter has been
+registered by the OCTOP extension startup hooks, configure its credentials via
+secret-backed environment injection and start the optional profile:
+
+```bash
+docker compose \
+  -f deploy/docker/docker-compose.yml \
+  -f deploy/docker/docker-compose.asset-review-workers.yml \
+  --profile notification-delivery up -d
+```
+
+The notification worker intentionally remains opt-in: the base repository
+currently defines the Provider contract and registry, but does not ship a
+production email/SMS/IM Provider adapter. Enabling the profile before a
+Provider is registered causes startup to fail rather than silently consuming
+notifications.
+
+The overlay gives each process its own `/data/.octop` state volume to avoid
+concurrent writes to process-local workspace, plugin and connector state. The
+Asset Review document storage directory is mounted as a separate shared named
+volume at `/data/asset-review-documents`, while relational business state is
+shared through PostgreSQL. Ensure every process receives the same required
+model/provider/database settings through environment configuration; do not
+assume a worker can read settings stored only in the web container's local
+state volume.
+
+The overlay uses Compose's `!reset` merge tag to remove inherited HTTP port
+mappings from worker services and disables the image's HTTP health check for
+those services. Use a Docker Compose release that supports `!reset` merge
+semantics. The web service retains the image health check. Worker health should
+be monitored through the persisted Asset Review worker registry and container
+process state, not by probing an HTTP endpoint inside a worker container.
