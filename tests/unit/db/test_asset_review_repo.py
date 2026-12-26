@@ -574,8 +574,28 @@ def test_report_template_version_mapping_and_publication(db: SqlitePool, owner_i
         prompt_version="chapter-v1",
         input_snapshot={"fact_version_ids": ["FACT-1"]},
         created_by=owner_id,
+        idempotency_key="workflow-node-execution-1",
     )
     assert chapter["version"] == 1
+    duplicate_execution = repo.create_chapter_draft(
+        report_id=report["report_id"],
+        section_code="C1",
+        content_markdown="不应覆盖首次持久化的章节内容。",
+        citations=[],
+        missing_data=[],
+        warnings=[],
+        model_ref="local/model",
+        prompt_version="chapter-v1",
+        input_snapshot={"fact_version_ids": ["DIFFERENT"]},
+        created_by=owner_id,
+        idempotency_key="workflow-node-execution-1",
+    )
+    assert duplicate_execution["draft_id"] == chapter["draft_id"]
+    assert duplicate_execution["version"] == chapter["version"]
+    assert duplicate_execution["content_markdown"] == chapter["content_markdown"]
+    assert duplicate_execution["input_snapshot"]["generation_idempotency_key"] == (
+        "workflow-node-execution-1"
+    )
     chapter_events = repo.list_chapter_draft_events(chapter["draft_id"])
     assert chapter_events[0]["event_type"] == "generated"
     revised = repo.create_chapter_draft(
