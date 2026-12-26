@@ -32,4 +32,18 @@ WHERE NOT EXISTS (
   SELECT 1 FROM asset_review_project_members m
   WHERE m.project_id = p.project_id AND m.user_id = p.owner_user_id
 );
+INSERT INTO asset_review_project_members (
+  project_id, user_id, role, added_by, created_at
+)
+SELECT r.project_id, r.reviewer_user_id, 'independent_reviewer',
+       COALESCE(r.submitted_by, p.owner_user_id), COALESCE(r.submitted_at, r.created_at)
+FROM asset_review_reports r
+JOIN asset_review_projects p ON p.project_id = r.project_id
+WHERE r.reviewer_user_id IS NOT NULL
+  AND r.reviewer_user_id <> p.owner_user_id
+  AND r.reviewer_user_id <> r.created_by
+  AND NOT EXISTS (
+    SELECT 1 FROM asset_review_project_members m
+    WHERE m.project_id = r.project_id AND m.user_id = r.reviewer_user_id
+  );
 UPDATE _schema_version SET version = 44;
