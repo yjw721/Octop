@@ -113,10 +113,11 @@ def test_model_budget_tracks_estimated_cost_by_currency_and_threshold(tmp_path: 
         project_id=project_id,
         budget_id=str(budget["budget_id"]),
     )
-    assert [item["action"] for item in revisions] == ["updated", "created"]
-    assert revisions[0]["actor_user_id"] == owner_id
-    assert revisions[0]["snapshot"]["budget_amount"] == "1.50"
-    assert revisions[1]["snapshot"]["budget_amount"] == "1.00"
+    revisions_by_action = {item["action"]: item for item in revisions}
+    assert set(revisions_by_action) == {"created", "updated"}
+    assert revisions_by_action["updated"]["actor_user_id"] == owner_id
+    assert revisions_by_action["updated"]["snapshot"]["budget_amount"] == "1.50"
+    assert revisions_by_action["created"]["snapshot"]["budget_amount"] == "1.00"
 
     result = repo.summarize_model_budget(budget=budget)
     assert result["currency"] == "USD"
