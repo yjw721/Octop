@@ -238,6 +238,14 @@ async def test_async_chapter_generation_uses_server_owned_workflow_and_idempoten
         assert first["run"]["config"]["nodes"][0]["agent_type"] == (
             api.DEFAULT_CHAPTER_GENERATION_AGENT_TYPE
         )
+        assert first["run"]["config"]["nodes"][0]["recovery_policy"] == {
+            "side_effect_class": "non_idempotent_write",
+        }
+        assert first["run"]["nodes"][0]["recovery_policy"] == {
+            "side_effect_class": "non_idempotent_write",
+            "idempotency_strategy": None,
+            "idempotency_scope": None,
+        }
         assert first["run"]["input"] == {
             "report_id": str(report["report_id"]),
             "section_code": "S-INTRO",
