@@ -78,3 +78,23 @@ def test_database_migrate_apply_logs_failure_without_exception_details(
     assert "sensitive connection detail" not in log
     assert '"error_type": "RuntimeError"' in log
     assert db.closed
+
+
+def test_migration_status_is_read_only_for_an_uninitialized_database(tmp_path: Path) -> None:
+    from octop.infra.db.migrate import migration_status
+    from octop.infra.db.pool import SqlitePool
+
+    db = SqlitePool(tmp_path / "empty.sqlite")
+    try:
+        status = migration_status(db)
+        assert status["dialect"] == "sqlite"
+        assert status["current_version"] == 0
+        assert status["latest_version"] >= 0
+        assert status["pending_count"] == len(status["pending_versions"])
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_schema_version'"
+            ).fetchone()
+        assert row is None
+    finally:
+        db.close()
