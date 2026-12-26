@@ -4,8 +4,8 @@ import os
 
 from click.testing import CliRunner
 
-from octop.cli.commands import asset_review_notification_worker as command_module
 import octop.infra.server as server_module
+from octop.cli.commands import asset_review_notification_worker as command_module
 
 
 class FakeServer:
