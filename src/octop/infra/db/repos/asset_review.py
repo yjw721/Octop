@@ -1315,9 +1315,10 @@ class AssetReviewRepo:
                 "INSERT INTO asset_review_fact_proposals "
                 "(proposal_id, project_id, source_document_id, standard_binding_id, "
                 "proposal_fingerprint, field_code, candidate_value_json, subject_key, "
-                "period_key, unit, matched_alias, confidence, source_locator_json, "
+                "period_key, unit, currency, consolidation_scope, source_priority, "
+                "scope_metadata_json, matched_alias, confidence, source_locator_json, "
                 "source_text, status, created_by, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) "
                 "ON CONFLICT(project_id, proposal_fingerprint) DO NOTHING",
                 (
                     proposal_id, project_id, source_document_id, standard_binding_id,
@@ -1439,9 +1440,10 @@ class AssetReviewRepo:
                 conn.execute(
                     "INSERT INTO asset_review_fact_versions "
                     "(fact_version_id, project_id, fact_key, version, field_code, "
-                    "subject_key, period_key, value_json, unit, source_document_id, "
-                    "source_locator_json, created_by, created_at) "
-                    "VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "subject_key, period_key, value_json, unit, currency, "
+                    "consolidation_scope, source_priority, scope_metadata_json, "
+                    "source_document_id, source_locator_json, created_by, created_at) "
+                    "VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         fact_version_id, proposal["project_id"], fact_key,
                         proposal["field_code"], proposal["subject_key"],
