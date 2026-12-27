@@ -177,6 +177,110 @@ def validate_json_schema(
     return diagnostics
 
 
+def validate_schema_document(
+    schema: Any,
+    *,
+    path: str = "$schema",
+) -> list[dict[str, Any]]:
+    """Reject unsupported or malformed schema keywords before a schema is published."""
+    diagnostics: list[dict[str, Any]] = []
+    allowed = {
+        "type",
+        "properties",
+        "required",
+        "additionalProperties",
+        "items",
+        "enum",
+        "minLength",
+        "maxLength",
+        "pattern",
+        "minimum",
+        "maximum",
+        "minItems",
+        "maxItems",
+        "uniqueItems",
+        "title",
+        "description",
+    }
+    if not isinstance(schema, dict):
+        return [{"code": "invalid_schema", "severity": "error", "path": path}]
+    for keyword in schema:
+        if keyword not in allowed:
+            diagnostics.append(
+                {
+                    "code": "unsupported_schema_keyword",
+                    "severity": "error",
+                    "path": path,
+                    "keyword": keyword,
+                }
+            )
+    expected = schema.get("type")
+    supported_types = {"object", "array", "string", "number", "integer", "boolean", "null"}
+    if expected is not None:
+        types = expected if isinstance(expected, list) else [expected]
+        if not types or any(
+            not isinstance(item, str) or item not in supported_types for item in types
+        ):
+            diagnostics.append(
+                {"code": "invalid_schema_type", "severity": "error", "path": path}
+            )
+    if "properties" in schema:
+        properties = schema["properties"]
+        if not isinstance(properties, dict):
+            diagnostics.append(
+                {"code": "invalid_schema_properties", "severity": "error", "path": path}
+            )
+        else:
+            for name, child in properties.items():
+                diagnostics.extend(
+                    validate_schema_document(child, path=f"{path}.properties.{name}")
+                )
+    if "required" in schema and (
+        not isinstance(schema["required"], list)
+        or any(not isinstance(item, str) for item in schema["required"])
+    ):
+        diagnostics.append(
+            {"code": "invalid_schema_required", "severity": "error", "path": path}
+        )
+    if "items" in schema:
+        diagnostics.extend(validate_schema_document(schema["items"], path=f"{path}.items"))
+    if "additionalProperties" in schema and type(schema["additionalProperties"]) is not bool:
+        diagnostics.append(
+            {"code": "invalid_schema_additional_properties", "severity": "error", "path": path}
+        )
+    if "enum" in schema and not isinstance(schema["enum"], list):
+        diagnostics.append(
+            {"code": "invalid_schema_enum", "severity": "error", "path": path}
+        )
+    for keyword in ("minLength", "maxLength", "minItems", "maxItems"):
+        if keyword in schema and (type(schema[keyword]) is not int or schema[keyword] < 0):
+            diagnostics.append(
+                {"code": "invalid_schema_constraint", "severity": "error", "path": path}
+            )
+    for keyword in ("minimum", "maximum"):
+        if keyword in schema and type(schema[keyword]) not in {int, float}:
+            diagnostics.append(
+                {"code": "invalid_schema_constraint", "severity": "error", "path": path}
+            )
+    if "pattern" in schema:
+        if not isinstance(schema["pattern"], str):
+            diagnostics.append(
+                {"code": "invalid_schema_pattern", "severity": "error", "path": path}
+            )
+        else:
+            try:
+                re.compile(schema["pattern"])
+            except re.error:
+                diagnostics.append(
+                    {"code": "invalid_schema_pattern", "severity": "error", "path": path}
+                )
+    if "uniqueItems" in schema and type(schema["uniqueItems"]) is not bool:
+        diagnostics.append(
+            {"code": "invalid_schema_unique_items", "severity": "error", "path": path}
+        )
+    return diagnostics
+
+
 def validate_schema_definition(configuration: dict[str, Any]) -> list[dict[str, Any]]:
     """Validate the metadata envelope used to register a new business schema."""
     diagnostics: list[dict[str, Any]] = []
@@ -195,18 +299,8 @@ def validate_schema_definition(configuration: dict[str, Any]) -> list[dict[str, 
         diagnostics.append(
             {"code": "json_schema_must_define_object", "severity": "error"}
         )
-    elif not isinstance(schema.get("properties", {}), dict):
-        diagnostics.append(
-            {"code": "json_schema_properties_invalid", "severity": "error"}
-        )
     else:
-        properties = schema.get("properties", {})
-        for name, definition in properties.items():
-            if not isinstance(name, str) or not isinstance(definition, dict):
-                diagnostics.append(
-                    {"code": "json_schema_property_invalid", "severity": "error"}
-                )
-                break
+        diagnostics.extend(validate_schema_document(schema))
     return diagnostics
 
 
