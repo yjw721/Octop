@@ -377,6 +377,8 @@ class ConfigurationSchemaRegistry:
             raise ValueError("configuration schema version must be a positive integer")
         if not isinstance(validator_version, str) or not validator_version.strip():
             raise ValueError("validator version must be a non-empty string")
+        if validator_version.strip().startswith("json-schema/"):
+            raise ValueError("validator version prefix json-schema/ is reserved")
         if not callable(validator):
             raise ValueError("configuration validator must be callable")
         key = (config_type.strip(), schema_version)
