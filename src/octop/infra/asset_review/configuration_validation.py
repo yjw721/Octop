@@ -62,6 +62,7 @@ def validate_json_schema(
     schema: dict[str, Any],
     *,
     path: str = "$",
+    _depth: int = 0,
 ) -> list[dict[str, Any]]:
     """Validate a JSON value against the supported, data-driven schema subset."""
     diagnostics: list[dict[str, Any]] = []
@@ -76,6 +77,9 @@ def validate_json_schema(
             }
         )
 
+    if _depth > 64:
+        add("schema_depth_exceeded", path, "Schema or instance nesting exceeds 64 levels.")
+        return diagnostics
     if not isinstance(schema, dict):
         add("invalid_schema", path, "Schema definition must be an object.")
         return diagnostics
@@ -161,6 +165,7 @@ def validate_json_schema(
                         instance[name],
                         child_schema,
                         path=f"{path}.{name}",
+                        _depth=_depth + 1,
                     )
                 )
 
@@ -191,7 +196,12 @@ def validate_json_schema(
         if item_schema is not None:
             for index, item in enumerate(instance):
                 diagnostics.extend(
-                    validate_json_schema(item, item_schema, path=f"{path}[{index}]")
+                    validate_json_schema(
+                        item,
+                        item_schema,
+                        path=f"{path}[{index}]",
+                        _depth=_depth + 1,
+                    )
                 )
 
     if isinstance(instance, str):
@@ -251,9 +261,19 @@ def validate_schema_document(
     schema: Any,
     *,
     path: str = "$schema",
+    _depth: int = 0,
 ) -> list[dict[str, Any]]:
     """Reject unsupported or malformed schema keywords before a schema is published."""
     diagnostics: list[dict[str, Any]] = []
+    if _depth > 64:
+        return [
+            {
+                "code": "schema_depth_exceeded",
+                "severity": "error",
+                "path": path,
+                "message": "Schema nesting exceeds 64 levels.",
+            }
+        ]
     allowed = {
         "type",
         "properties",
@@ -303,7 +323,11 @@ def validate_schema_document(
         else:
             for name, child in properties.items():
                 diagnostics.extend(
-                    validate_schema_document(child, path=f"{path}.properties.{name}")
+                    validate_schema_document(
+                        child,
+                        path=f"{path}.properties.{name}",
+                        _depth=_depth + 1,
+                    )
                 )
     if "required" in schema and (
         not isinstance(schema["required"], list)
@@ -326,7 +350,13 @@ def validate_schema_document(
             }
         )
     if "items" in schema:
-        diagnostics.extend(validate_schema_document(schema["items"], path=f"{path}.items"))
+        diagnostics.extend(
+            validate_schema_document(
+                schema["items"],
+                path=f"{path}.items",
+                _depth=_depth + 1,
+            )
+        )
     if "additionalProperties" in schema and type(schema["additionalProperties"]) is not bool:
         diagnostics.append(
             {"code": "invalid_schema_additional_properties", "severity": "error", "path": path}
