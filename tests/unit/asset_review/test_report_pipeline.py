@@ -797,9 +797,12 @@ def test_document_scope_inference_returns_candidates_without_auto_confirmation(
         ]
     )
     assert suggestions["subject_name_candidates"][0]["value"] == "甲公司"
+    assert suggestions["subject_name_candidates"][0]["matched_label"] == "被评估单位名称"
+    assert "甲公司" in suggestions["subject_name_candidates"][0]["source_text"]
     assert suggestions["period_candidates"][0]["value"] == "2025年度"
     assert suggestions["valuation_date_candidates"][0]["value"] == "2025-12-31"
     assert suggestions["currency_candidates"][0]["value"] == "CNY"
+    assert suggestions["currency_candidates"][0]["matched_label"] == "币种"
     assert suggestions["consolidation_scope_candidates"][0]["value"] == "合并口径"
     assert suggestions["requires_professional_confirmation"] is True
 
