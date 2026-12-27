@@ -94,6 +94,7 @@ export default function FactProposalsPanel({
           source_priority: sourcePriority,
         },
       );
+      setScopeSuggestions(result.scope_suggestions);
       await load();
       message.success(`字段提案生成完成：新增/复用 ${result.proposal_count} 条候选`);
     } catch (error) {
