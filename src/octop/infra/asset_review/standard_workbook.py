@@ -679,7 +679,7 @@ def parse_standard_workbook(
                 headers, data_rows, import_profile, role=role
             )
             if len(rows) - first_data_index > import_profile.max_rows_per_sheet:
-                raise ValueError(f"工作表 {title} 数据行超过配置的限制")
+                raise ValueError(f"工作表 {title} 数据行超过限制")
 
             for row_index in range(first_data_index, len(rows)):
                 row = rows[row_index]
