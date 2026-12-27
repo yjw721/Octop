@@ -413,13 +413,25 @@ export default function FactProposalsPanel({
               description={
                 <Space direction="vertical" size={4}>
                   <Typography.Text>
-                    被评估单位/评估对象候选：{scopeSuggestions.subject_name_candidates.map((item) => item.value + "（" + (item.matched_label ?? "主体标签") + "；" + JSON.stringify(item.source_locator ?? {}) + "）").join("、") || "未识别"}
+                    被评估单位/评估对象候选：{scopeSuggestions.subject_name_candidates
+                      .map((item) =>
+                        item.value + "（" + (item.matched_label ?? "主体标签")
+                        + "；" + JSON.stringify(item.source_locator ?? {}) + "）",
+                      )
+                      .join("、") || "未识别"}
                   </Typography.Text>
                   <Typography.Text>
-                    委托人候选（不得自动作为评估对象）：{scopeSuggestions.client_name_candidates.map((item) => item.value + "（" + (item.matched_label ?? "委托人标签") + "；" + JSON.stringify(item.source_locator ?? {}) + "）").join("、") || "未识别"}
+                    委托人候选（不得自动作为评估对象）：{scopeSuggestions.client_name_candidates
+                      .map((item) =>
+                        item.value + "（" + (item.matched_label ?? "委托人标签")
+                        + "；" + JSON.stringify(item.source_locator ?? {}) + "）",
+                      )
+                      .join("、") || "未识别"}
                   </Typography.Text>
                   <Typography.Text>
-                    报告期间候选：{scopeSuggestions.period_candidates.map((item) => item.value + "（" + JSON.stringify(item.source_locator ?? {}) + "）").join("、") || "未识别"}
+                    报告期间候选：{scopeSuggestions.period_candidates
+                      .map((item) => item.value + "（" + JSON.stringify(item.source_locator ?? {}) + "）")
+                      .join("、") || "未识别"}
                   </Typography.Text>
                   <Typography.Text>
                     评估基准日候选：{scopeSuggestions.valuation_date_candidates.map((item) => item.value).join("、") || "未识别"}
@@ -428,7 +440,9 @@ export default function FactProposalsPanel({
                     币种候选：{scopeSuggestions.currency_candidates.map((item) => item.value).join("、") || "未识别"}
                   </Typography.Text>
                   <Typography.Text>
-                    合并口径候选：{scopeSuggestions.consolidation_scope_candidates.map((item) => item.value).join("、") || "未识别"}
+                    合并口径候选：{scopeSuggestions.consolidation_scope_candidates
+                      .map((item) => item.value)
+                      .join("、") || "未识别"}
                   </Typography.Text>
                   <Button size="small" onClick={applyUniqueScopeSuggestions}>
                     填入唯一范围建议
