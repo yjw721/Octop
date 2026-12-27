@@ -151,3 +151,73 @@ async def test_configuration_registry_api_rejects_non_admin_management(
         assert error.value.status_code == 403
     finally:
         pool.close()
+
+
+@pytest.mark.asyncio
+async def test_project_owner_cannot_bind_another_owners_configuration(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "configuration-api-cross-owner.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="configuration-project-owner",
+            password_hash="hash",
+            role="user",
+        )
+        other_owner_id = UserRepo(pool).create(
+            username="configuration-other-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        project = repo.create_project(
+            owner_user_id=owner_id,
+            name="Owner scoped project",
+            project_type="configurable",
+        )
+        revision = repo.create_configuration_revision(
+            owner_user_id=other_owner_id,
+            config_type="field_dictionary",
+            config_key="foreign-fields",
+            configuration={"fields": []},
+            schema_version=1,
+            created_by=other_owner_id,
+        )
+        repo.transition_configuration_revision(
+            revision["revision_id"],
+            target_status="testing",
+            actor_user_id=other_owner_id,
+        )
+        repo.record_configuration_validation(
+            revision["revision_id"],
+            validator_version="field-validator/1",
+            passed=True,
+            diagnostics=[],
+            executed_by=other_owner_id,
+        )
+        repo.transition_configuration_revision(
+            revision["revision_id"],
+            target_status="pending_approval",
+            actor_user_id=other_owner_id,
+        )
+        repo.transition_configuration_revision(
+            revision["revision_id"],
+            target_status="published",
+            actor_user_id=other_owner_id,
+        )
+        server = SimpleNamespace(
+            services=SimpleNamespace(db=pool),
+            asset_review_configuration_schemas=ConfigurationSchemaRegistry(),
+        )
+
+        with pytest.raises(HTTPException) as error:
+            await asset_review.bind_configuration_to_project(
+                project["project_id"],
+                revision["revision_id"],
+                server=server,
+                user=_user(owner_id),
+            )
+        assert error.value.status_code == 404
+    finally:
+        pool.close()
