@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   AutoComplete,
@@ -85,6 +85,8 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
   const [activeVariable, setActiveVariable] = useState<AssetReviewTemplateVariable | null>(null);
   const [registerForm] = Form.useForm<RegisterForm>();
   const [mappingForm] = Form.useForm<MappingForm>();
+  const templateRequestId = useRef(0);
+  const detailRequestId = useRef(0);
 
   const docxOptions = useMemo(
     () => documents
@@ -94,33 +96,52 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
   );
 
   const loadTemplates = useCallback(async () => {
+    const requestId = ++templateRequestId.current;
     setLoading(true);
     try {
       const result = await assetReviewApi.listReportTemplates(projectId);
-      setTemplates(result.items);
+      if (requestId === templateRequestId.current) {
+        setTemplates(result.items);
+      }
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "报告模板列表加载失败");
+      if (requestId === templateRequestId.current) {
+        message.error(error instanceof Error ? error.message : "报告模板列表加载失败");
+      }
     } finally {
-      setLoading(false);
+      if (requestId === templateRequestId.current) {
+        setLoading(false);
+      }
     }
   }, [projectId]);
 
   useEffect(() => {
-    void loadTemplates();
+    setTemplates([]);
     setDetail(null);
+    setEvents([]);
+    setSuggestions({});
+    void loadTemplates();
+    return () => {
+      templateRequestId.current += 1;
+      detailRequestId.current += 1;
+    };
   }, [loadTemplates]);
 
   const openDetail = async (template: AssetReviewReportTemplate) => {
+    const requestId = ++detailRequestId.current;
     try {
       const [result, eventResult] = await Promise.all([
         assetReviewApi.getReportTemplate(template.template_id),
         assetReviewApi.listReportTemplateEvents(template.template_id),
       ]);
+      if (requestId !== detailRequestId.current) return;
       setDetail(result.template);
       setSuggestions(result.mapping_suggestions);
       setEvents(eventResult.items);
+      setTestResult(null);
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "模板详情加载失败");
+      if (requestId === detailRequestId.current) {
+        message.error(error instanceof Error ? error.message : "模板详情加载失败");
+      }
     }
   };
 
