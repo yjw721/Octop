@@ -65,8 +65,9 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_configuration_revisions",
         "asset_review_configuration_events",
         "asset_review_project_config_bindings",
+        "asset_review_configuration_validation_runs",
     }.issubset(tables)
-    assert version == 50
+    assert version == 51
     with db.connect() as conn:
         workflow_node_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(asset_review_workflow_nodes)")
@@ -86,7 +87,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     # Re-running startup migrations must be idempotent.
     run_migrations(db)
     with db.connect() as conn:
-        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 50
+        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 51
 
     # Simulate a database restored at v39 and verify both later upgrades.
     with db.connect() as conn:
@@ -102,7 +103,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
             "SELECT 1 FROM sqlite_master WHERE type = 'table' "
             "AND name = 'asset_review_standard_package_events'"
         ).fetchone()
-    assert upgraded_version == 50
+    assert upgraded_version == 51
     assert upgraded_table is not None
 
 
@@ -123,7 +124,7 @@ def test_asset_review_migrations_replay_when_watermark_lags_physical_schema(
             row["name"]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert version == 50
+    assert version == 51
     assert {
         "workflow_status",
         "reviewer_user_id",
@@ -807,7 +808,7 @@ def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
         ).fetchone()
         version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
 
-    assert version == 50
+    assert version == 51
     assert row["sheet_role"] == "dictionary"
     assert row["canonical_field_code"] == "LEGACY_FIELD"
 
@@ -1676,6 +1677,26 @@ def test_configuration_revision_lifecycle_and_project_snapshot_are_immutable(
     first = repo.transition_configuration_revision(
         first["revision_id"], target_status="testing", actor_user_id=owner_id
     )
+    failed_run = repo.record_configuration_validation(
+        first["revision_id"],
+        validator_version="asset-review-config-validator/1",
+        passed=False,
+        diagnostics=[{"code": "missing_required_field", "severity": "error"}],
+        executed_by=owner_id,
+    )
+    assert failed_run["status"] == "failed"
+    with pytest.raises(ValueError, match="passing validation run"):
+        repo.transition_configuration_revision(
+            first["revision_id"], target_status="pending_approval", actor_user_id=owner_id
+        )
+    passed_run = repo.record_configuration_validation(
+        first["revision_id"],
+        validator_version="asset-review-config-validator/1",
+        passed=True,
+        diagnostics=[],
+        executed_by=owner_id,
+    )
+    assert passed_run["status"] == "passed"
     first = repo.transition_configuration_revision(
         first["revision_id"], target_status="pending_approval", actor_user_id=owner_id
     )
@@ -1704,6 +1725,13 @@ def test_configuration_revision_lifecycle_and_project_snapshot_are_immutable(
     second = repo.transition_configuration_revision(
         second["revision_id"], target_status="testing", actor_user_id=owner_id
     )
+    repo.record_configuration_validation(
+        second["revision_id"],
+        validator_version="asset-review-config-validator/1",
+        passed=True,
+        diagnostics=[],
+        executed_by=owner_id,
+    )
     second = repo.transition_configuration_revision(
         second["revision_id"], target_status="pending_approval", actor_user_id=owner_id
     )
@@ -1717,6 +1745,9 @@ def test_configuration_revision_lifecycle_and_project_snapshot_are_immutable(
     assert historical_binding["configuration_snapshot"]["field_codes"] == ["FIELD_A"]
     assert historical_binding["revision_id"] == first["revision_id"]
     assert len(repo.list_configuration_events(first["revision_id"])) >= 4
+    assert [run["status"] for run in repo.list_configuration_validation_runs(
+        first["revision_id"]
+    )] == ["passed", "failed"]
     assert [item["version"] for item in repo.list_configuration_revisions(
         owner_user_id=owner_id, config_type="report_template", config_key="goodwill_impairment"
     )] == [2, 1]
