@@ -508,8 +508,8 @@ def render_docx_with_chapter_sections(
                     yield from iter_paragraphs(cell)
 
     def normalize_heading(value: str) -> str:
-        normalized = re.sub(r"^\\s*[一二三四五六七八九十百0-9]+[、.．)）]\\s*", "", value)
-        return re.sub(r"\\s+", "", normalized).casefold()
+        normalized = re.sub(r"^\s*[一二三四五六七八九十百0-9]+[、.．)）]\s*", "", value)
+        return re.sub(r"\s+", "", normalized).casefold()
 
     headings: dict[str, list[Any]] = defaultdict(list)
     for paragraph in iter_paragraphs(document):
@@ -547,7 +547,7 @@ def render_docx_with_chapter_sections(
                 style_name, line = "Heading 2", line[2:].strip()
             elif line.startswith(("- ", "* ")):
                 style_name, line = "List Bullet", line[2:].strip()
-            elif re.match(r"^\\d+[.)、]\\s+", line):
+            elif re.match(r"^\d+[.)、]\s+", line):
                 style_name, line = "List Number", re.sub(r"^\\d+[.)、]\\s+", "", line)
             paragraph_xml = OxmlElement("w:p")
             cursor.addnext(paragraph_xml)
