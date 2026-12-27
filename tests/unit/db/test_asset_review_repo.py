@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from octop.infra.asset_review.configuration_snapshot import build_configuration_snapshot
+from octop.infra.asset_review.configuration_service import ConfigurationService
+from octop.infra.asset_review.configuration_validation import ConfigurationSchemaRegistry
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.asset_review import AssetReviewRepo
@@ -1804,4 +1806,79 @@ def test_configuration_revision_rejects_non_object_content_and_unknown_owner(
             configuration={},
             schema_version=1,
             created_by=owner_id,
+        )
+
+
+def test_configuration_service_validates_publishes_and_rolls_back_as_new_revision(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    registry = ConfigurationSchemaRegistry()
+    registry.register(
+        config_type="business_profile",
+        schema_version=1,
+        validator_version="business-profile-validator/1",
+        validator=lambda value: (
+            []
+            if isinstance(value.get("business_type"), str)
+            and value["business_type"].strip()
+            else [{"code": "business_type_required", "severity": "error"}]
+        ),
+    )
+    service = ConfigurationService(repo, registry)
+    revision = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="business_profile",
+        config_key="goodwill",
+        configuration={"business_type": "goodwill_impairment"},
+        schema_version=1,
+        created_by=owner_id,
+    )
+    service.start_testing(revision["revision_id"], actor_user_id=owner_id)
+    validation = service.validate_revision(
+        revision["revision_id"], executed_by=owner_id
+    )
+    assert validation["status"] == "passed"
+    pending = service.submit_for_approval(
+        revision["revision_id"],
+        actor_user_id=owner_id,
+        comment="automated validation passed",
+    )
+    assert pending["status"] == "pending_approval"
+    published = service.publish(
+        revision["revision_id"],
+        approver_user_id=owner_id,
+    )
+    assert published["status"] == "published"
+
+    rollback = service.rollback_to_revision(
+        revision["revision_id"],
+        created_by=owner_id,
+    )
+    assert rollback["version"] == 2
+    assert rollback["status"] == "draft"
+    assert rollback["configuration"] == revision["configuration"]
+
+
+def test_configuration_service_does_not_allow_unregistered_schema_to_pass(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    service = ConfigurationService(repo, ConfigurationSchemaRegistry())
+    revision = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="unregistered_configuration",
+        config_key="config",
+        configuration={},
+        schema_version=1,
+        created_by=owner_id,
+    )
+    service.start_testing(revision["revision_id"], actor_user_id=owner_id)
+    validation = service.validate_revision(
+        revision["revision_id"], executed_by=owner_id
+    )
+    assert validation["status"] == "failed"
+    with pytest.raises(ValueError, match="passing validation run"):
+        service.submit_for_approval(
+            revision["revision_id"], actor_user_id=owner_id
         )
