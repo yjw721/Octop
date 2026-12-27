@@ -1395,6 +1395,8 @@ async def revise_document_fact_proposal(
                 [context_locator] if isinstance(context_locator, dict) else []
             ),
         )
+        revision_scope_metadata = dict(proposal.get("scope_metadata") or {})
+        revision_scope_metadata.update(body.scope_metadata)
         revised = repo.revise_fact_proposal(
             proposal_id,
             candidate_value=body.candidate_value,
@@ -1404,7 +1406,7 @@ async def revise_document_fact_proposal(
             currency=body.currency,
             consolidation_scope=body.consolidation_scope,
             source_priority=body.source_priority,
-            scope_metadata=body.scope_metadata,
+            scope_metadata=revision_scope_metadata,
             rationale=body.rationale,
             actor_user_id=user.id,
         )
