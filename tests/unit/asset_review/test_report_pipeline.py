@@ -6,6 +6,7 @@ from docx import Document
 
 from octop.infra.asset_review.report_pipeline import (
     SourceBlock,
+    extract_source_blocks,
     assemble_report_context,
     build_render_values,
     detect_fact_conflicts,
@@ -168,3 +169,53 @@ def test_docx_preflight_and_render_reject_malformed_archives() -> None:
         unresolved_docx_variables(b"not-a-docx", {}, {})
     with pytest.raises(ValueError, match="不是有效的 OOXML"):
         render_docx_template(b"not-a-docx", {}, {})
+
+
+
+def test_source_extraction_preserves_text_and_csv_coordinates() -> None:
+    text_blocks = extract_source_blocks(
+        "source.txt",
+        "评估基准日：2026-06-30\\n\\n评估对象：商誉资产组".encode("utf-8"),
+    )
+    assert [item.locator for item in text_blocks] == [{"line": 1}, {"line": 3}]
+    csv_blocks = extract_source_blocks(
+        "financial.csv",
+        "科目,金额\\n营业收入,1200".encode("utf-8"),
+    )
+    assert csv_blocks[1].text == "营业收入 | 1200"
+    assert csv_blocks[1].locator == {"row": 2}
+
+
+def test_source_extraction_validates_docx_container_and_extracts_table_locations() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="不是有效的 OOXML"):
+        extract_source_blocks("malformed.docx", b"not a docx")
+    document = Document()
+    document.add_paragraph("评估基准日：2026-06-30")
+    table = document.add_table(rows=1, cols=2)
+    table.cell(0, 0).text = "营业收入"
+    table.cell(0, 1).text = "1200"
+    output = BytesIO()
+    document.save(output)
+
+    blocks = extract_source_blocks("source.docx", output.getvalue())
+    assert blocks[0].locator == {"paragraph": 1}
+    assert blocks[1].locator == {"table": 1, "row": 1}
+    assert blocks[1].text == "营业收入 | 1200"
+
+
+def test_source_extraction_rejects_non_xlsx_zip_and_unsupported_types() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="不是有效的 XLSX"):
+        extract_source_blocks("malformed.xlsx", b"not a workbook")
+    with pytest.raises(ValueError, match="unsupported document type"):
+        extract_source_blocks("archive.zip", b"content")
+
+
+def test_source_extraction_rejects_oversized_input_before_parsing() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="100 MiB parsing limit"):
+        extract_source_blocks("source.txt", b"x" * (100 * 1024 * 1024 + 1))
