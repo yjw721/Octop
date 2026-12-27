@@ -548,7 +548,7 @@ def render_docx_with_chapter_sections(
             elif line.startswith(("- ", "* ")):
                 style_name, line = "List Bullet", line[2:].strip()
             elif re.match(r"^\d+[.)、]\s+", line):
-                style_name, line = "List Number", re.sub(r"^\\d+[.)、]\\s+", "", line)
+                style_name, line = "List Number", re.sub(r"^\d+[.)、]\s+", "", line)
             paragraph_xml = OxmlElement("w:p")
             cursor.addnext(paragraph_xml)
             paragraph = Paragraph(paragraph_xml, heading._parent)
