@@ -59,3 +59,12 @@ BEGIN SELECT RAISE(ABORT, 'configuration audit records are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS trg_asset_review_project_config_bindings_no_delete
 BEFORE DELETE ON asset_review_project_config_bindings
 BEGIN SELECT RAISE(ABORT, 'configuration audit records are immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS trg_asset_review_configuration_revisions_no_content_update
+BEFORE UPDATE OF owner_user_id, config_type, config_key, version, schema_version,
+  configuration_json, configuration_sha256, created_by, created_at
+ON asset_review_configuration_revisions
+BEGIN SELECT RAISE(ABORT, 'configuration revision content is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS trg_asset_review_configuration_revisions_no_delete
+BEFORE DELETE ON asset_review_configuration_revisions
+BEGIN SELECT RAISE(ABORT, 'configuration revision content is immutable'); END;
