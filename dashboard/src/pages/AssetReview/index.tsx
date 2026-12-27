@@ -52,6 +52,9 @@ type FactForm = {
   period_key?: string;
   value: string;
   unit?: string;
+  currency?: string;
+  consolidation_scope?: string;
+  source_priority?: number;
   source_document_id?: string;
   source_locator_json?: string;
 };
@@ -289,6 +292,9 @@ export default function AssetReviewPage() {
         period_key: values.period_key?.trim() ?? "",
         value: values.value,
         unit: values.unit?.trim() ?? "",
+        currency: values.currency?.trim().toUpperCase() ?? "",
+        consolidation_scope: values.consolidation_scope?.trim() ?? "",
+        source_priority: values.source_priority ?? 0,
         source_document_id: values.source_document_id || undefined,
         source_locator: parseSourceLocator(values.source_locator_json),
       });
@@ -926,8 +932,17 @@ export default function AssetReviewPage() {
           <Form.Item name="value" label="事实值" rules={[{ required: true, whitespace: true }]}>
             <Input.TextArea rows={2} />
           </Form.Item>
-          <Form.Item name="unit" label="单位">
+          <Form.Item name="unit" label="计量单位">
             <Input maxLength={64} />
+          </Form.Item>
+          <Form.Item name="currency" label="币种">
+            <Input maxLength={8} placeholder="例如 CNY、USD" />
+          </Form.Item>
+          <Form.Item name="consolidation_scope" label="合并口径">
+            <Input maxLength={128} placeholder="例如 合并口径、母公司口径" />
+          </Form.Item>
+          <Form.Item name="source_priority" label="来源优先级">
+            <Input type="number" min={0} max={1000} />
           </Form.Item>
           <Form.Item name="source_document_id" label="来源资料">
             <Select
