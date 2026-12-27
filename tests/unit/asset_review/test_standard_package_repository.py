@@ -425,3 +425,109 @@ def test_activation_rejects_package_with_blocking_import_diagnostics(tmp_path: P
         assert repo.get_standard_package("pkg-invalid")["status"] == "draft"
     finally:
         pool.close()
+
+
+
+def test_import_fingerprint_returns_existing_package_without_duplicate_rows(
+    tmp_path: Path,
+) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        first = repo.create_standard_package(
+            package_id="pkg-fingerprint-1",
+            owner_user_id=7,
+            name="Fingerprint standards",
+            source_filename="standards.xlsx",
+            source_sha256="a" * 64,
+            source_storage_key="fingerprint/first.xlsx",
+            summary={"profile_sha256": "profile-a"},
+            items=[
+                {
+                    "sheet_name": "02_数据字典",
+                    "sheet_role": "dictionary",
+                    "canonical_field_code": "FIELD_A",
+                    "row_number": 2,
+                    "item_key": "字段编码=FIELD_A",
+                    "payload": {"标准字段编码（Field Code）": "FIELD_A"},
+                }
+            ],
+            created_by=7,
+            import_fingerprint="fingerprint-a",
+        )
+        second = repo.create_standard_package(
+            package_id="pkg-fingerprint-2",
+            owner_user_id=7,
+            name="Duplicate upload",
+            source_filename="renamed.xlsx",
+            source_sha256="a" * 64,
+            source_storage_key="fingerprint/second.xlsx",
+            summary={"profile_sha256": "profile-a"},
+            items=[],
+            created_by=7,
+            import_fingerprint="fingerprint-a",
+        )
+
+        assert second["package_id"] == first["package_id"]
+        assert second["source_storage_key"] == "fingerprint/first.xlsx"
+        assert repo.count_standard_package_items(first["package_id"]) == 1
+        assert repo.get_standard_package_by_fingerprint(
+            owner_user_id=7, import_fingerprint="fingerprint-a"
+        )["package_id"] == first["package_id"]
+    finally:
+        pool.close()
+
+
+def test_activation_rejects_pending_or_rejected_standard_items(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-pending")
+        _dictionary_item(pool, "pkg-pending", "item-confirmed", 1, "FIELD_A")
+        with pool.connect() as conn:
+            conn.execute(
+                "INSERT INTO asset_review_standard_items "
+                "(item_id, package_id, sheet_name, sheet_role, row_number, item_key, "
+                "payload_json, review_state, created_at) "
+                "VALUES ('item-pending', 'pkg-pending', '05_CEL审核规则', 'cel_rule', "
+                "2, 'RULE_1', '{}', 'pending', 1)"
+            )
+        with pytest.raises(ValueError, match="1 item\(s\) are still pending"):
+            repo.activate_standard_package("pkg-pending", activated_by=7)
+
+        repo.review_standard_item(
+            item_id="item-pending",
+            decision="rejected",
+            comment="补充规则依据",
+            reviewed_by=7,
+        )
+        with pytest.raises(ValueError, match="1 item\(s\) remain rejected"):
+            repo.activate_standard_package("pkg-pending", activated_by=7)
+        assert repo.get_standard_package("pkg-pending")["status"] == "draft"
+    finally:
+        pool.close()
+
+
+def test_standard_package_and_item_lists_are_server_paginated(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        for index in range(3):
+            _package(pool, f"pkg-page-{index}")
+        page_one = repo.list_standard_packages_page(user_id=7, limit=2, offset=0)
+        page_two = repo.list_standard_packages_page(user_id=7, limit=2, offset=2)
+        assert len(page_one["items"]) == 2
+        assert page_one["total"] == 3
+        assert page_one["has_more"] is True
+        assert len(page_two["items"]) == 1
+        assert page_two["has_more"] is False
+
+        _dictionary_item(pool, "pkg-page-0", "item-page-1", 1, "FIELD_A")
+        _dictionary_item(pool, "pkg-page-0", "item-page-2", 2, "FIELD_B")
+        first_items = repo.list_standard_package_items(
+            "pkg-page-0", sheet_role="dictionary", limit=1, offset=0
+        )
+        second_items = repo.list_standard_package_items(
+            "pkg-page-0", sheet_role="dictionary", limit=1, offset=1
+        )
+        assert first_items[0]["item_id"] != second_items[0]["item_id"]
+        assert repo.count_standard_package_items("pkg-page-0", sheet_role="dictionary") == 2
+    finally:
+        pool.close()
