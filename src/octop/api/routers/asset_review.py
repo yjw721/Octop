@@ -283,6 +283,17 @@ class WorkflowRecoveryApprovalDecision(BaseModel):
     comment: str = Field(default="", max_length=4000)
 
 
+class ConfigurationRevisionCreate(BaseModel):
+    config_type: str = Field(min_length=1, max_length=128)
+    config_key: str = Field(min_length=1, max_length=200)
+    schema_version: int = Field(ge=1)
+    configuration: dict[str, Any]
+
+
+class ConfigurationLifecycleComment(BaseModel):
+    comment: str = Field(default="", max_length=4000)
+
+
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     project_type: str = Field(min_length=1, max_length=100)
@@ -4466,3 +4477,224 @@ async def summarize_project_billing_analytics(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/configurations", status_code=201)
+async def create_configuration_revision(
+    body: ConfigurationRevisionCreate,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="administrator access required")
+    repo = _repo(server)
+    try:
+        revision = repo.create_configuration_revision(
+            owner_user_id=user.id,
+            config_type=body.config_type,
+            config_key=body.config_key,
+            configuration=body.configuration,
+            schema_version=body.schema_version,
+            created_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"revision": revision}
+
+
+@router.get("/configurations")
+async def list_configuration_revisions(
+    config_type: str | None = Query(default=None, min_length=1, max_length=128),
+    config_key: str | None = Query(default=None, min_length=1, max_length=200),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="administrator access required")
+    revisions = _repo(server).list_configuration_revisions(
+        owner_user_id=user.id,
+        config_type=config_type,
+        config_key=config_key,
+    )
+    return {"revisions": revisions}
+
+
+@router.get("/configurations/{revision_id}")
+async def get_configuration_revision(
+    revision_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="administrator access required")
+    revision = _repo(server).get_configuration_revision(revision_id)
+    if revision is None or int(revision["owner_user_id"]) != user.id:
+        raise HTTPException(status_code=404, detail="configuration revision not found")
+    return {
+        "revision": revision,
+        "events": _repo(server).list_configuration_events(revision_id),
+        "validation_runs": _repo(server).list_configuration_validation_runs(revision_id),
+    }
+
+
+@router.post("/configurations/{revision_id}/testing")
+async def start_configuration_testing(
+    revision_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="administrator access required")
+    repo = _repo(server)
+    revision = repo.get_configuration_revision(revision_id)
+    if revision is None or int(revision["owner_user_id"]) != user.id:
+        raise HTTPException(status_code=404, detail="configuration revision not found")
+    try:
+        result = repo.transition_configuration_revision(
+            revision_id, target_status="testing", actor_user_id=user.id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"revision": result}
+
+
+@router.post("/configurations/{revision_id}/validate")
+async def validate_configuration_revision(
+    revision_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="administrator access required")
+    repo = _repo(server)
+    revision = repo.get_configuration_revision(revision_id)
+    if revision is None or int(revision["owner_user_id"]) != user.id:
+        raise HTTPException(status_code=404, detail="configuration revision not found")
+    from octop.infra.asset_review.configuration_service import (  # noqa: PLC0415
+        ConfigurationService,
+    )
+    service = ConfigurationService(repo, server.asset_review_configuration_schemas)
+    try:
+        run = service.validate_revision(revision_id, executed_by=user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"validation_run": run}
+
+
+@router.post("/configurations/{revision_id}/submit")
+async def submit_configuration_for_approval(
+    revision_id: str,
+    body: ConfigurationLifecycleComment,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="administrator access required")
+    repo = _repo(server)
+    revision = repo.get_configuration_revision(revision_id)
+    if revision is None or int(revision["owner_user_id"]) != user.id:
+        raise HTTPException(status_code=404, detail="configuration revision not found")
+    from octop.infra.asset_review.configuration_service import (  # noqa: PLC0415
+        ConfigurationService,
+    )
+    service = ConfigurationService(repo, server.asset_review_configuration_schemas)
+    try:
+        result = service.submit_for_approval(
+            revision_id, actor_user_id=user.id, comment=body.comment
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"revision": result}
+
+
+@router.post("/configurations/{revision_id}/publish")
+async def publish_configuration_revision(
+    revision_id: str,
+    body: ConfigurationLifecycleComment,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="administrator access required")
+    repo = _repo(server)
+    revision = repo.get_configuration_revision(revision_id)
+    if revision is None or int(revision["owner_user_id"]) != user.id:
+        raise HTTPException(status_code=404, detail="configuration revision not found")
+    from octop.infra.asset_review.configuration_service import (  # noqa: PLC0415
+        ConfigurationService,
+    )
+    service = ConfigurationService(repo, server.asset_review_configuration_schemas)
+    try:
+        result = service.publish(
+            revision_id, approver_user_id=user.id, comment=body.comment
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"revision": result}
+
+
+@router.post("/configurations/{revision_id}/rollback", status_code=201)
+async def rollback_configuration_revision(
+    revision_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="administrator access required")
+    repo = _repo(server)
+    source = repo.get_configuration_revision(revision_id)
+    if source is None or int(source["owner_user_id"]) != user.id:
+        raise HTTPException(status_code=404, detail="configuration revision not found")
+    from octop.infra.asset_review.configuration_service import (  # noqa: PLC0415
+        ConfigurationService,
+    )
+    service = ConfigurationService(repo, server.asset_review_configuration_schemas)
+    try:
+        revision = service.rollback_to_revision(revision_id, created_by=user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"revision": revision}
+
+
+@router.post("/projects/{project_id}/configurations/{revision_id}/bind", status_code=201)
+async def bind_configuration_to_project(
+    project_id: str,
+    revision_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    revision = repo.get_configuration_revision(revision_id)
+    if revision is None:
+        raise HTTPException(status_code=404, detail="configuration revision not found")
+    if not user.is_admin and int(revision["owner_user_id"]) != int(
+        repo.get_project(project_id)["owner_user_id"]
+    ):
+        raise HTTPException(status_code=404, detail="configuration revision not found")
+    try:
+        binding = repo.bind_project_configuration(
+            project_id=project_id,
+            revision_id=revision_id,
+            bound_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"binding": binding}
+
+
+@router.get("/projects/{project_id}/configurations")
+async def list_project_configuration_bindings(
+    project_id: str,
+    config_type: str | None = Query(default=None, min_length=1, max_length=128),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {
+        "bindings": repo.list_project_configuration_bindings(
+            project_id,
+            config_type=config_type,
+        )
+    }
