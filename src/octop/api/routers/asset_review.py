@@ -61,6 +61,7 @@ from octop.infra.asset_review.report_generation import (
 )
 from octop.infra.asset_review.report_pipeline import (
     SourceBlock,
+    apply_confirmed_field_mapping,
     extract_source_blocks,
     propose_field_matches,
     render_docx_template,
@@ -1138,6 +1139,7 @@ async def propose_document_facts(
             "源字段", "原字段", "原始字段", "系统字段", "源名称", "原名称",
             "原始名称", "别名", "source field", "source name", "alias",
         )
+        mapping_configs_by_code: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for mapping in mapping_items:
             if mapping.get("review_state") != "confirmed":
                 continue
@@ -1155,15 +1157,56 @@ async def propose_document_facts(
             target = dictionary_by_code.get(target_code)
             if target is None:
                 continue
+            config: dict[str, Any] = {
+                "mapping_code": str(
+                    next(
+                        (
+                            value for key, value in payload.items()
+                            if "映射编码" in str(key) or "mapping code" in str(key).casefold()
+                        ),
+                        mapping.get("item_key") or mapping.get("item_id") or "",
+                    )
+                ),
+                "target_field_code": target_code,
+                "extraction_method": "",
+                "data_type_conversion": "",
+                "unit_currency_conversion": "",
+                "normalization_rule": "",
+                "source_priority_rule": "",
+                "required": "",
+                "applicable_conditions": "",
+                "sample_file_id": "",
+                "aliases": [],
+            }
             for key, value in payload.items():
-                if not any(token in str(key).casefold() for token in source_name_tokens):
-                    continue
-                if isinstance(value, str):
-                    target["aliases"].extend(
+                key_text = str(key).casefold()
+                if isinstance(value, str) and any(
+                    token in key_text for token in source_name_tokens
+                ):
+                    aliases = [
                         part.strip()
                         for part in value.replace("；", ";").replace("，", ";").split(";")
                         if part.strip()
-                    )
+                    ]
+                    config["aliases"].extend(aliases)
+                    target["aliases"].extend(aliases)
+                if "提取方式" in str(key) or "extraction method" in key_text:
+                    config["extraction_method"] = str(value or "")
+                elif "数据类型转换" in str(key) or "data type conversion" in key_text:
+                    config["data_type_conversion"] = str(value or "")
+                elif "单位/币种转换" in str(key) or "unit/currency conversion" in key_text:
+                    config["unit_currency_conversion"] = str(value or "")
+                elif "标准化" in str(key) or "清洗规则" in str(key):
+                    config["normalization_rule"] = str(value or "")
+                elif "多来源冲突处理" in str(key) or "来源优先级" in str(key):
+                    config["source_priority_rule"] = str(value or "")
+                elif "是否必需" in str(key) or "required" == key_text:
+                    config["required"] = str(value or "")
+                elif "适用条件" in str(key) or "applicable condition" in key_text:
+                    config["applicable_conditions"] = str(value or "")
+                elif "样本文件ID" in str(key) or "sample file id" in key_text:
+                    config["sample_file_id"] = str(value or "")
+            mapping_configs_by_code[target_code].append(config)
         proposals = propose_field_matches(
             [
                 SourceBlock(
@@ -1191,20 +1234,49 @@ async def propose_document_facts(
             "",
         )
         candidate_value, candidate_unit = split_candidate_value_and_unit(item.value)
+        mapping_config = next(
+            (
+                config
+                for config in mapping_configs_by_code.get(item.field_code, [])
+                if item.matched_alias in config.get("aliases", [])
+            ),
+            None,
+        )
+        candidate_value, candidate_unit, transformation = apply_confirmed_field_mapping(
+            candidate_value,
+            candidate_unit,
+            mapping_config,
+        )
+        proposal_scope_metadata = dict(body.scope_metadata)
+        if mapping_config:
+            proposal_scope_metadata["institution_mapping"] = mapping_config
+        proposal_scope_metadata["normalization"] = transformation
+        mapping_priority = 0
+        if mapping_config:
+            priority_match = re.search(
+                r"(?:优先级|priority)\\s*[:：=]?\\s*(\\d+)",
+                str(mapping_config.get("source_priority_rule") or ""),
+                re.IGNORECASE,
+            )
+            if priority_match:
+                mapping_priority = min(int(priority_match.group(1)), 1000)
+        effective_source_priority = body.source_priority or mapping_priority
         fingerprint_payload = {
             "document_sha256": document["sha256"],
             "binding_id": binding["binding_id"],
             "field_code": item.field_code,
+            "raw_value": item.value,
             "value": candidate_value,
             "unit": candidate_unit,
+            "mapping_code": (mapping_config or {}).get("mapping_code"),
             "locator": item.source_locator,
             "alias": item.matched_alias,
             "subject_key": body.subject_key,
             "period_key": body.period_key,
             "currency": body.currency,
             "consolidation_scope": body.consolidation_scope,
-            "source_priority": body.source_priority,
-            "scope_metadata": body.scope_metadata,
+            "source_priority": effective_source_priority,
+            "scope_metadata": proposal_scope_metadata,
         }
         fingerprint = hashlib.sha256(
             json.dumps(
@@ -1232,8 +1304,8 @@ async def propose_document_facts(
                 period_key=body.period_key,
                 currency=body.currency,
                 consolidation_scope=body.consolidation_scope,
-                source_priority=body.source_priority,
-                scope_metadata=body.scope_metadata,
+                source_priority=effective_source_priority,
+                scope_metadata=proposal_scope_metadata,
             )
         )
 
