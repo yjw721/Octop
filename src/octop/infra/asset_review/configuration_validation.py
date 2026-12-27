@@ -18,11 +18,213 @@ class ConfigurationValidationResult:
     validator_version: str
 
 
+
+
+
+def validate_json_schema(
+    instance: Any,
+    schema: dict[str, Any],
+    *,
+    path: str = "$",
+) -> list[dict[str, Any]]:
+    """Validate a JSON value against the supported, data-driven schema subset."""
+    diagnostics: list[dict[str, Any]] = []
+
+    def add(code: str, location: str, message: str) -> None:
+        diagnostics.append(
+            {
+                "code": code,
+                "path": location,
+                "severity": "error",
+                "message": message,
+            }
+        )
+
+    if not isinstance(schema, dict):
+        add("invalid_schema", path, "Schema definition must be an object.")
+        return diagnostics
+
+    expected = schema.get("type")
+    type_map: dict[str, type | tuple[type, ...]] = {
+        "object": dict,
+        "array": list,
+        "string": str,
+        "number": (int, float),
+        "integer": int,
+        "boolean": bool,
+        "null": type(None),
+    }
+    if expected is not None:
+        expected_types = expected if isinstance(expected, list) else [expected]
+        if not expected_types or any(
+            not isinstance(item, str) or item not in type_map for item in expected_types
+        ):
+            add("invalid_schema_type", path, "Schema contains an unsupported type.")
+            return diagnostics
+        matches = False
+        for item in expected_types:
+            python_type = type_map[item]
+            if item in {"number", "integer"} and isinstance(instance, bool):
+                continue
+            if isinstance(instance, python_type):
+                matches = True
+                break
+        if not matches:
+            add(
+                "type_mismatch",
+                path,
+                f"Expected {' or '.join(expected_types)}.",
+            )
+            return diagnostics
+
+    if "enum" in schema:
+        allowed = schema["enum"]
+        if not isinstance(allowed, list) or instance not in allowed:
+            add("enum_mismatch", path, "Value is not one of the configured enum values.")
+
+    if isinstance(instance, dict):
+        properties = schema.get("properties", {})
+        required = schema.get("required", [])
+        if not isinstance(properties, dict):
+            add("invalid_schema_properties", path, "Schema properties must be an object.")
+            properties = {}
+        if not isinstance(required, list) or any(
+            not isinstance(item, str) for item in required
+        ):
+            add("invalid_schema_required", path, "Schema required must be a string array.")
+            required = []
+        for name in required:
+            if name not in instance:
+                add("required_property_missing", f"{path}.{name}", "Required property is missing.")
+        if schema.get("additionalProperties") is False:
+            for name in instance:
+                if name not in properties:
+                    add(
+                        "additional_property_not_allowed",
+                        f"{path}.{name}",
+                        "Property is not declared in the schema.",
+                    )
+        for name, child_schema in properties.items():
+            if name in instance:
+                diagnostics.extend(
+                    validate_json_schema(
+                        instance[name],
+                        child_schema,
+                        path=f"{path}.{name}",
+                    )
+                )
+
+    if isinstance(instance, list):
+        for keyword, comparison in (
+            ("minItems", lambda actual, limit: actual >= limit),
+            ("maxItems", lambda actual, limit: actual <= limit),
+        ):
+            if keyword in schema:
+                limit = schema[keyword]
+                if type(limit) is not int or limit < 0:
+                    add("invalid_schema_constraint", path, f"{keyword} must be a non-negative integer.")
+                elif not comparison(len(instance), limit):
+                    add(f"{keyword}_violated", path, f"Array violates {keyword}.")
+        if schema.get("uniqueItems") is True:
+            serialized = [
+                json.dumps(item, ensure_ascii=False, sort_keys=True, allow_nan=False)
+                for item in instance
+            ]
+            if len(serialized) != len(set(serialized)):
+                add("unique_items_violated", path, "Array items must be unique.")
+        item_schema = schema.get("items")
+        if item_schema is not None:
+            for index, item in enumerate(instance):
+                diagnostics.extend(
+                    validate_json_schema(item, item_schema, path=f"{path}[{index}]")
+                )
+
+    if isinstance(instance, str):
+        for keyword, comparison in (
+            ("minLength", lambda actual, limit: actual >= limit),
+            ("maxLength", lambda actual, limit: actual <= limit),
+        ):
+            if keyword in schema:
+                limit = schema[keyword]
+                if type(limit) is not int or limit < 0:
+                    add("invalid_schema_constraint", path, f"{keyword} must be a non-negative integer.")
+                elif not comparison(len(instance), limit):
+                    add(f"{keyword}_violated", path, f"String violates {keyword}.")
+        if "pattern" in schema:
+            import re
+
+            pattern = schema["pattern"]
+            if not isinstance(pattern, str):
+                add("invalid_schema_pattern", path, "Schema pattern must be a string.")
+            else:
+                try:
+                    if re.search(pattern, instance) is None:
+                        add("pattern_violated", path, "String does not match the configured pattern.")
+                except re.error:
+                    add("invalid_schema_pattern", path, "Schema pattern is not a valid regular expression.")
+
+    if isinstance(instance, (int, float)) and not isinstance(instance, bool):
+        for keyword, comparison in (
+            ("minimum", lambda actual, limit: actual >= limit),
+            ("maximum", lambda actual, limit: actual <= limit),
+        ):
+            if keyword in schema:
+                limit = schema[keyword]
+                if type(limit) not in {int, float}:
+                    add("invalid_schema_constraint", path, f"{keyword} must be numeric.")
+                elif not comparison(instance, limit):
+                    add(f"{keyword}_violated", path, f"Number violates {keyword}.")
+
+    return diagnostics
+
+
+def validate_schema_definition(configuration: dict[str, Any]) -> list[dict[str, Any]]:
+    """Validate the metadata envelope used to register a new business schema."""
+    diagnostics: list[dict[str, Any]] = []
+    target_type = configuration.get("target_config_type")
+    target_version = configuration.get("target_schema_version")
+    schema = configuration.get("json_schema")
+    if not isinstance(target_type, str) or not target_type.strip():
+        diagnostics.append(
+            {"code": "target_config_type_required", "severity": "error"}
+        )
+    if type(target_version) is not int or target_version < 1:
+        diagnostics.append(
+            {"code": "target_schema_version_invalid", "severity": "error"}
+        )
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        diagnostics.append(
+            {"code": "json_schema_must_define_object", "severity": "error"}
+        )
+    elif not isinstance(schema.get("properties", {}), dict):
+        diagnostics.append(
+            {"code": "json_schema_properties_invalid", "severity": "error"}
+        )
+    else:
+        properties = schema.get("properties", {})
+        for name, definition in properties.items():
+            if not isinstance(name, str) or not isinstance(definition, dict):
+                diagnostics.append(
+                    {"code": "json_schema_property_invalid", "severity": "error"}
+                )
+                break
+    return diagnostics
+
+
 class ConfigurationSchemaRegistry:
     """Resolve validators by metadata type and schema version, without fixed business enums."""
 
     def __init__(self) -> None:
         self._validators: dict[tuple[str, int], tuple[str, ConfigurationValidator]] = {}
+        self.register(
+            config_type="configuration_schema",
+            schema_version=1,
+            validator_version="configuration-schema-validator/1",
+            validator=validate_schema_definition,
+        )
+
+    def has_validator(self, *, config_type: str, schema_version: int) -> bool:
+        return (config_type, schema_version) in self._validators
 
     def register(
         self,
