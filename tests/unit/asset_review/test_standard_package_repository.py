@@ -24,6 +24,7 @@ def _repo(tmp_path: Path) -> tuple[SqlitePool, AssetReviewRepo]:
                 source_filename TEXT NOT NULL,
                 source_sha256 TEXT NOT NULL,
                 source_storage_key TEXT NOT NULL,
+                import_fingerprint TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL,
                 summary_json TEXT NOT NULL DEFAULT '{}',
                 created_by INTEGER NOT NULL,
@@ -51,6 +52,9 @@ def _repo(tmp_path: Path) -> tuple[SqlitePool, AssetReviewRepo]:
                 actor_user_id INTEGER NOT NULL,
                 created_at INTEGER NOT NULL
             );
+            CREATE UNIQUE INDEX idx_standard_package_import_fingerprint
+                ON asset_review_standard_packages(owner_user_id, import_fingerprint)
+                WHERE import_fingerprint <> '';
             CREATE TABLE asset_review_standard_items (
                 item_id TEXT PRIMARY KEY,
                 package_id TEXT NOT NULL,
