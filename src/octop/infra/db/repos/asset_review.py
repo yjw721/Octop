@@ -820,7 +820,7 @@ class AssetReviewRepo:
             rows = conn.execute(sql, params).fetchall()
         items = [dict(row) for row in rows]
         for item in items:
-            item["metadata"] = json.loads(item.pop("metadata_json") or "{}")
+            item["metadata"] = _decode_json_value(item.pop("metadata_json"), {})
         return items
 
     def get_project(self, project_id: str) -> dict[str, Any] | None:
@@ -831,7 +831,7 @@ class AssetReviewRepo:
             ).fetchone()
         result = self._dict(row)
         if result is not None:
-            result["metadata"] = json.loads(result.pop("metadata_json") or "{}")
+            result["metadata"] = _decode_json_value(result.pop("metadata_json"), {})
         return result
 
     _PROJECT_MEMBER_ROLES = {
