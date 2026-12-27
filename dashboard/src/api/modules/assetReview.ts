@@ -1924,13 +1924,22 @@ export const assetReviewApi = {
     configType?: string;
     configKey?: string;
     ownerUserId?: number;
+    limit?: number;
+    offset?: number;
   } = {}) => {
     const params = new URLSearchParams();
     if (filters.configType) params.set("config_type", filters.configType);
     if (filters.configKey) params.set("config_key", filters.configKey);
     if (filters.ownerUserId !== undefined) params.set("owner_user_id", String(filters.ownerUserId));
+    if (filters.limit !== undefined) params.set("limit", String(filters.limit));
+    if (filters.offset !== undefined) params.set("offset", String(filters.offset));
     const query = params.toString();
-    return request<{ revisions: AssetReviewConfigurationRevision[] }>(
+    return request<{
+      revisions: AssetReviewConfigurationRevision[];
+      has_more: boolean;
+      limit: number;
+      offset: number;
+    }>(
       `/asset-review/configurations${query ? `?${query}` : ""}`,
     );
   },
