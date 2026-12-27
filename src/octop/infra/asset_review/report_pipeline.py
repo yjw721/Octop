@@ -80,6 +80,7 @@ def apply_confirmed_field_mapping(
         "unit_currency_rule": conversion_rule,
         "normalization_rule": normalization_rule,
         "applied_operations": [],
+        "warnings": [],
     }
 
     if "千分位" in normalization_rule and "," in result_value:
@@ -87,7 +88,7 @@ def apply_confirmed_field_mapping(
         try:
             Decimal(candidate)
         except InvalidOperation:
-            audit["warning"] = "数值无法解析，未执行千分位清理"
+            audit["warnings"].append("数值无法解析，未执行千分位清理")
         else:
             result_value = candidate
             audit["applied_operations"].append("remove_thousands_separator")
@@ -96,7 +97,7 @@ def apply_confirmed_field_mapping(
         try:
             decimal_value = Decimal(result_value)
         except InvalidOperation:
-            audit["warning"] = "来源值无法按Decimal解析，未执行数值类型转换"
+            audit["warnings"].append("来源值无法按Decimal解析，未执行数值类型转换")
         else:
             result_value = format(decimal_value.normalize(), "f")
             audit["applied_operations"].append("decimal_normalization")
@@ -118,9 +119,21 @@ def apply_confirmed_field_mapping(
             result_value = normalized_date
             audit["applied_operations"].append("date_to_iso8601")
         elif result_value:
-            audit["warning"] = "来源日期无法识别为明确日期，保留原值"
+            audit["warnings"].append("来源日期无法识别为明确日期，保留原值")
 
     normalized_conversion = re.sub(r"\s+", "", conversion_rule).casefold()
+    supported_unit_conversion = (
+        "元转换为万元" in conversion_rule
+        and (
+            "原值/10000" in normalized_conversion
+            or "原值÷10000" in normalized_conversion
+            or "除以10000" in normalized_conversion
+        )
+    )
+    if conversion_rule and not supported_unit_conversion:
+        audit["warnings"].append(
+            "单位/币种转换规则未自动执行，需专业人员按机构规则核验"
+        )
     if (
         "元转换为万元" in conversion_rule
         and (
@@ -130,12 +143,12 @@ def apply_confirmed_field_mapping(
         )
     ):
         if result_unit not in {"元", "人民币元"}:
-            audit["warning"] = "来源单位不是元，未执行元转万元规则"
+            audit["warnings"].append("来源单位不是元，未执行元转万元规则")
         else:
             try:
                 converted = Decimal(result_value) / Decimal("10000")
             except InvalidOperation:
-                audit["warning"] = "来源数值无法按Decimal解析，未执行元转万元规则"
+                audit["warnings"].append("来源数值无法按Decimal解析，未执行元转万元规则")
             else:
                 result_value = format(converted.normalize(), "f")
                 result_unit = "万元"
