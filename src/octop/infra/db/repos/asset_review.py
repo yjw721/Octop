@@ -18,6 +18,8 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import now_ts
 from octop.infra.utils.ulid import new_ulid
 
+_DOCUMENT_PARSE_CLAIM_LEASE_SECONDS = 3600
+
 
 def _decode_json_value(value: Any, default: Any) -> Any:
     if value is None or value == "":
@@ -1829,7 +1831,7 @@ class AssetReviewRepo:
         document_id: str,
         *,
         retry_parsed: bool = False,
-        lease_seconds: int = 3600,
+        lease_seconds: int = _DOCUMENT_PARSE_CLAIM_LEASE_SECONDS,
     ) -> dict[str, str] | None:
         """Claim a document parse with a lease and fencing token."""
         if (
@@ -1923,6 +1925,15 @@ class AssetReviewRepo:
             if row is None:
                 return None
             payload = dict(row)
+            claim_token = payload.get("parse_claim_token")
+            claimed_at = payload.get("parse_claimed_at")
+            if (
+                claim_token
+                and claimed_at is not None
+                and now_ts() - int(claimed_at)
+                < _DOCUMENT_PARSE_CLAIM_LEASE_SECONDS
+            ):
+                raise ValueError("document parsing is currently in progress")
             referenced = conn.execute(
                 "SELECT 1 FROM asset_review_fact_versions WHERE source_document_id = ? LIMIT 1",
                 (document_id,),
