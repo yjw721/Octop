@@ -453,3 +453,60 @@ def test_draft_and_final_report_artifacts_are_stored_separately(
     assert read_report(project_id, report_id, stage="final") == final
     delete_report(project_id, report_id, stage="final")
     assert read_report(project_id, report_id) == draft
+
+
+def test_final_docx_renderer_preserves_markdown_tables() -> None:
+    from io import BytesIO
+
+    from docx import Document
+
+    template = Document()
+    heading = template.add_paragraph("财务分析")
+    heading.style = "Heading 1"
+    output = BytesIO()
+    template.save(output)
+    rendered = render_docx_with_chapter_sections(
+        output.getvalue(),
+        {},
+        {},
+        [
+            {
+                "section_code": "C2",
+                "section_name": "财务分析",
+                "ordinal": 2,
+                "content_markdown": (
+                    "核心数据：\\n| 指标 | 金额 |\\n| --- | --- |\\n| 营业收入 | 100万元 |"
+                ),
+            }
+        ],
+    )
+    result = Document(BytesIO(rendered))
+    assert len(result.tables) == 1
+    assert result.tables[0].rows[0].cells[0].text == "指标"
+    assert result.tables[0].rows[1].cells[1].text == "100万元"
+
+
+def test_final_docx_renderer_rejects_unresolved_chapter_placeholders() -> None:
+    from io import BytesIO
+
+    from docx import Document
+
+    template = Document()
+    heading = template.add_paragraph("基本事项")
+    heading.style = "Heading 1"
+    output = BytesIO()
+    template.save(output)
+    with pytest.raises(ValueError, match="unresolved template variables"):
+        render_docx_with_chapter_sections(
+            output.getvalue(),
+            {},
+            {},
+            [
+                {
+                    "section_code": "C1",
+                    "section_name": "基本事项",
+                    "ordinal": 1,
+                    "content_markdown": "估值结论：{{VALUATION_RESULT}}",
+                }
+            ],
+        )
