@@ -11,7 +11,7 @@ import pytest
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
 
 
-def test_asset_review_postgres_migrations_033_through_069() -> None:
+def test_asset_review_postgres_migrations_033_through_070() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -27,9 +27,9 @@ def test_asset_review_postgres_migrations_033_through_069() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 69
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 70
             ]
-            assert [version for version, _ in migrations] == list(range(33, 70))
+            assert [version for version, _ in migrations] == list(range(33, 71))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -62,7 +62,7 @@ def test_asset_review_postgres_migrations_033_through_069() -> None:
                     )
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 69
+            assert version == 70
 
 
             policy_revision_columns = {
@@ -236,9 +236,9 @@ def test_asset_review_postgres_migrations_033_through_069() -> None:
             replay_migrations = {
                 version_number: path
                 for version_number, path in migrations
-                if version_number in {41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 66, 67, 68, 69}
+                if version_number in {41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 66, 67, 68, 69, 70}
             }
-            for version_number in (41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 66, 67, 68, 69):
+            for version_number in (41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 66, 67, 68, 69, 70):
                 with conn.transaction():
                     _apply_postgresql_migration(
                         conn, replay_migrations[version_number].read_text(encoding="utf-8")
@@ -309,6 +309,21 @@ def test_asset_review_postgres_migrations_033_through_069() -> None:
             assert "asset_review_configuration_events" in workflow_tables
             assert "asset_review_project_config_bindings" in workflow_tables
             assert "asset_review_configuration_validation_runs" in workflow_tables
+            binding_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s "
+                    "AND table_name = 'asset_review_project_config_bindings'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {
+                "schema_revision_id",
+                "schema_snapshot_json",
+                "schema_sha256",
+                "validation_run_id",
+            }.issubset(binding_columns)
             configuration_triggers = {
                 row[0]
                 for row in conn.execute(
