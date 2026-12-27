@@ -179,6 +179,7 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
 
   const saveMapping = async (values: MappingForm) => {
     if (!detail || !activeVariable) return;
+    const requestId = detailRequestId.current;
     setSaving(true);
     try {
       await assetReviewApi.mapReportTemplateVariable(
@@ -190,18 +191,22 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
           comment: values.comment?.trim() ?? "",
         },
       );
+      if (requestId !== detailRequestId.current) return;
       setMappingOpen(false);
       const [refreshed, eventResult] = await Promise.all([
         assetReviewApi.getReportTemplate(detail.template_id),
         assetReviewApi.listReportTemplateEvents(detail.template_id),
       ]);
+      if (requestId !== detailRequestId.current) return;
       setDetail(refreshed.template);
       setSuggestions(refreshed.mapping_suggestions);
       setEvents(eventResult.items);
       await loadTemplates();
       message.success("变量处理结果已保存");
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "变量映射保存失败");
+      if (requestId === detailRequestId.current) {
+        message.error(error instanceof Error ? error.message : "变量映射保存失败");
+      }
     } finally {
       setSaving(false);
     }
@@ -209,6 +214,7 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
 
   const runTemplateTest = async () => {
     if (!detail) return;
+    const requestId = detailRequestId.current;
     let values: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(testValuesText);
@@ -223,6 +229,7 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
     setSaving(true);
     try {
       const result = await assetReviewApi.testReportTemplate(detail.template_id, values);
+      if (requestId !== detailRequestId.current) return;
       setTestResult(result);
       if (result.test_passed) {
         message.success("模板试渲染检查通过");
@@ -230,7 +237,9 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
         message.warning("模板试渲染存在未解析变量");
       }
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "模板试渲染失败");
+      if (requestId === detailRequestId.current) {
+        message.error(error instanceof Error ? error.message : "模板试渲染失败");
+      }
     } finally {
       setSaving(false);
     }
@@ -238,6 +247,7 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
 
   const publishTemplate = () => {
     if (!detail) return;
+    const requestId = detailRequestId.current;
     Modal.confirm({
       title: "发布报告模板",
       content: "发布后该版本将作为正式模板。所有变量必须已映射到当前有效字段字典，或由专业人员明确标记为忽略。",
@@ -250,6 +260,7 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
             assetReviewApi.getReportTemplate(detail.template_id),
             assetReviewApi.listReportTemplateEvents(detail.template_id),
           ]);
+          if (requestId !== detailRequestId.current) return;
           setDetail(refreshed.template);
           setEvents(eventResult.items);
           await loadTemplates();
