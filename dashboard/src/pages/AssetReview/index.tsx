@@ -96,6 +96,7 @@ export default function AssetReviewPage() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [parsingDocument, setParsingDocument] = useState<string>();
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [factModalOpen, setFactModalOpen] = useState(false);
   const [projectForm] = Form.useForm<ProjectForm>();
@@ -326,12 +327,37 @@ export default function AssetReviewPage() {
   };
 
   const parseDocument = async (document: AssetReviewDocument) => {
+    setParsingDocument(document.document_id);
     try {
-      await assetReviewApi.parseDocument(document.document_id);
+      const queued = await assetReviewApi.enqueueDocumentParse(
+        document.document_id,
+      );
+      let run = queued.run;
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        if (run.status === "succeeded") {
+          if (selected) await loadDocuments(selected.project_id);
+          message.success("资料后台解析完成");
+          return;
+        }
+        if (run.status === "failed" || run.status === "cancelled") {
+          const detail = run.nodes
+            .map((node) => node.error_text)
+            .filter(Boolean)
+            .join("；");
+          throw new Error(detail || "资料解析工作流失败");
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        run = (await assetReviewApi.getWorkflowRun(run.run_id)).run;
+      }
       if (selected) await loadDocuments(selected.project_id);
-      message.success("资料解析完成");
+      message.info(
+        `资料解析任务已持久化排队，任务编号：${run.run_id}；可在工作流任务中查看进度`,
+      );
     } catch (error) {
+      if (selected) await loadDocuments(selected.project_id);
       message.error(error instanceof Error ? error.message : "资料解析失败");
+    } finally {
+      setParsingDocument(undefined);
     }
   };
 
@@ -553,8 +579,12 @@ export default function AssetReviewPage() {
       width: 250,
       render: (_, document) => (
         <Space>
-          <Button size="small" onClick={() => void parseDocument(document)}>
-            解析
+          <Button
+            size="small"
+            loading={parsingDocument === document.document_id}
+            onClick={() => void parseDocument(document)}
+          >
+            后台解析
           </Button>
           <Button
             size="small"
