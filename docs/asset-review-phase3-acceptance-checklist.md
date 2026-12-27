@@ -15,6 +15,7 @@
 - 发布模板记录其标准包版本 ID；报告草稿可保存模板版本和标准包版本，历史模板不会随机构标准包变化而被静默改写。
 - 试渲染仅使用用户提供的测试值，返回未解析变量、渲染大小和 SHA-256，不创建正式报告，也不写入项目事实。
 - 模板源文件下载前再次校验 SHA-256。
+- Dashboard 模板列表、详情、变量映射保存、试渲染和发布请求均加入请求序号保护；项目切换或快速切换模板时，过期响应不得覆盖当前视图。
 
 ## DOCX 文件安全边界
 
@@ -48,6 +49,7 @@
 - `pytest tests/unit/asset_review/test_template_registry.py tests/unit/asset_review/test_report_pipeline.py tests/unit/db/test_asset_review_repo.py`
 - 完整后端单元测试和 API 测试。
 - SQLite 与 PostgreSQL 迁移、模板版本并发发布集成测试。
+- Dashboard TypeScript 检查、单元测试及生产构建。
 - Dashboard TypeScript 检查、单元测试及生产构建。
 - 用机构实际 DOCX 样本验证页眉页脚、表格、分页、字体、段落样式和页码布局。
 
