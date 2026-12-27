@@ -19,8 +19,12 @@ function formatPayload(payload: Record<string, unknown>): string {
 export default function StandardPackagesPanel() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [packages, setPackages] = useState<AssetReviewStandardPackage[]>([]);
+  const [packageHasMore, setPackageHasMore] = useState(false);
+  const [loadingMorePackages, setLoadingMorePackages] = useState(false);
   const [selected, setSelected] = useState<AssetReviewStandardPackage | null>(null);
   const [items, setItems] = useState<AssetReviewStandardItem[]>([]);
+  const [itemHasMore, setItemHasMore] = useState(false);
+  const [loadingMoreItems, setLoadingMoreItems] = useState(false);
   const [events, setEvents] = useState<AssetReviewStandardPackageEvent[]>([]);
   const [itemEvents, setItemEvents] = useState<Record<string, AssetReviewStandardItemEvent[]>>({});
   const [open, setOpen] = useState(false);
@@ -31,8 +35,9 @@ export default function StandardPackagesPanel() {
   const loadPackages = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await assetReviewApi.listStandardPackages();
+      const result = await assetReviewApi.listStandardPackages(100, 0);
       setPackages(result.items);
+      setPackageHasMore(result.has_more);
       setSelected((current) =>
         current
           ? result.items.find((item) => item.package_id === current.package_id) ?? null
@@ -48,16 +53,55 @@ export default function StandardPackagesPanel() {
   const loadPackage = useCallback(async (packageId: string) => {
     try {
       const [result, history] = await Promise.all([
-        assetReviewApi.getStandardPackage(packageId),
+        assetReviewApi.getStandardPackage(packageId, 100, 0),
         assetReviewApi.listStandardPackageEvents(packageId),
       ]);
       setSelected(result.package);
       setItems(result.items);
+      setItemHasMore(result.has_more);
       setEvents(history.items);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "机构标准详情加载失败");
     }
   }, []);
+
+  const loadMorePackages = async () => {
+    if (loadingMorePackages || !packageHasMore) return;
+    setLoadingMorePackages(true);
+    try {
+      const result = await assetReviewApi.listStandardPackages(100, packages.length);
+      setPackages((current) => {
+        const known = new Set(current.map((item) => item.package_id));
+        return [...current, ...result.items.filter((item) => !known.has(item.package_id))];
+      });
+      setPackageHasMore(result.has_more);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "更多标准批次加载失败");
+    } finally {
+      setLoadingMorePackages(false);
+    }
+  };
+
+  const loadMoreItems = async () => {
+    if (!selected || loadingMoreItems || !itemHasMore) return;
+    setLoadingMoreItems(true);
+    try {
+      const result = await assetReviewApi.getStandardPackage(
+        selected.package_id,
+        100,
+        items.length,
+      );
+      setItems((current) => {
+        const known = new Set(current.map((item) => item.item_id));
+        return [...current, ...result.items.filter((item) => !known.has(item.item_id))];
+      });
+      setItemHasMore(result.has_more);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "更多标准数据行加载失败");
+    } finally {
+      setLoadingMoreItems(false);
+    }
+  };
 
   useEffect(() => {
     if (open) void loadPackages();
@@ -76,7 +120,9 @@ export default function StandardPackagesPanel() {
       await loadPackage(result.package.package_id);
       setOpen(true);
       message.success(
-        `导入完成：${result.package.item_count} 条数据已保存为待审核草稿，未自动启用。`,
+        result.duplicate
+          ? "检测到相同文件和解析配置，已返回原导入批次，未重复创建数据。"
+          : `导入完成：${result.package.item_count} 条数据已保存为待审核草稿，未自动启用。`,
       );
     } catch (error) {
       message.error(error instanceof Error ? error.message : "机构标准导入失败");
@@ -126,7 +172,7 @@ export default function StandardPackagesPanel() {
       await assetReviewApi.activateStandardPackage(selected.package_id);
       await loadPackages();
       await loadPackage(selected.package_id);
-      message.success("标准版本已启用；只有逐项确认的数据进入可用配置");
+      message.success("标准版本已启用；该批次全部记录均已完成专业确认");
     } catch (error) {
       message.error(error instanceof Error ? error.message : "标准版本启用失败");
     } finally {
@@ -249,7 +295,14 @@ export default function StandardPackagesPanel() {
         extra={
           <Button
             type="primary"
-            disabled={!selected || selected.status !== "draft" || selected.confirmed_dictionary_count < 1}
+            disabled={
+              !selected ||
+              selected.status !== "draft" ||
+              selected.confirmed_dictionary_count < 1 ||
+              selected.pending_count > 0 ||
+              selected.rejected_count > 0 ||
+              Number(selected.summary.blocking_error_count ?? 0) > 0
+            }
             loading={activating}
             onClick={() => void activatePackage()}
           >
@@ -262,7 +315,7 @@ export default function StandardPackagesPanel() {
           showIcon
           style={{ marginBottom: 16 }}
           message="安全规则"
-          description="工作簿中的示例行不会导入；原表中的确认状态只作为来源信息保存。所有导入记录均需在系统内再次审核，只有已确认的记录可供后续配置使用。"
+          description="工作簿中的示例行不会导入；原表中的确认状态只作为来源信息保存。所有导入记录均需在系统内再次审核，只有全部记录均已确认、且不存在阻断性导入错误时，批次才允许启用。相同文件和解析配置重复导入将返回原批次。"
         />
         <div
           style={{
@@ -298,6 +351,16 @@ export default function StandardPackagesPanel() {
                 ))}
               </Space>
             )}
+            {packageHasMore ? (
+              <Button
+                block
+                style={{ marginTop: 8 }}
+                loading={loadingMorePackages}
+                onClick={() => void loadMorePackages()}
+              >
+                加载更多批次（已加载 {packages.length}）
+              </Button>
+            ) : null}
           </Card>
           <Card
             size="small"
@@ -322,6 +385,12 @@ export default function StandardPackagesPanel() {
                   <Tag>数据行 {selected.item_count}</Tag>
                   <Tag color="success">已确认 {selected.confirmed_count}</Tag>
                   <Tag color="warning">待确认 {selected.pending_count}</Tag>
+                  <Tag color={selected.rejected_count > 0 ? "error" : "default"}>
+                    已退回 {selected.rejected_count}
+                  </Tag>
+                  <Tag color={Number(selected.summary.blocking_error_count ?? 0) > 0 ? "error" : "default"}>
+                    阻断错误 {Number(selected.summary.blocking_error_count ?? 0)}
+                  </Tag>
                   <Tag>SHA-256 {selected.source_sha256.slice(0, 12)}…</Tag>
                 </Space>
                 <Table
@@ -359,6 +428,16 @@ export default function StandardPackagesPanel() {
                     },
                   }}
                 />
+                {itemHasMore ? (
+                  <Button
+                    block
+                    style={{ marginTop: 8 }}
+                    loading={loadingMoreItems}
+                    onClick={() => void loadMoreItems()}
+                  >
+                    加载更多数据行（已加载 {items.length}/{selected.item_count}）
+                  </Button>
+                ) : null}
                 <Card
                   size="small"
                   title="批次生命周期操作记录"
