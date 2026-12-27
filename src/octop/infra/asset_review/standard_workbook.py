@@ -695,7 +695,9 @@ def parse_standard_workbook(
                             "sheet_name": title,
                             "row_number": row_index + 1,
                             "code": "missing_item_key",
-                            "message": "该行缺少标识，已使用工作表行号作为临时标识",
+                            "severity": "error",
+                            "blocking": True,
+                            "message": "该行缺少稳定业务标识，已使用工作表行号作为临时标识",
                         }
                     )
                 if key in seen_keys[title]:
@@ -704,6 +706,8 @@ def parse_standard_workbook(
                             "sheet_name": title,
                             "row_number": row_index + 1,
                             "code": "duplicate_item_key",
+                            "severity": "error",
+                            "blocking": True,
                             "message": f"标识 {key} 在本工作表重复出现",
                         }
                     )
@@ -772,6 +776,8 @@ def parse_standard_workbook(
                         "sheet_name": item["sheet_name"],
                         "row_number": item["row_number"],
                         "code": "unknown_dictionary_reference",
+                        "severity": "error",
+                        "blocking": True,
                         "message": f"目标字段编码 {target} 未在字典角色工作表中找到",
                     }
                 )
@@ -799,6 +805,8 @@ def parse_standard_workbook(
                             "sheet_name": item["sheet_name"],
                             "row_number": item["row_number"],
                             "code": "unknown_dictionary_reference",
+                            "severity": "error",
+                            "blocking": True,
                             "message": f"报告章节引用字段编码 {field_code} 未在字典角色工作表中找到",
                         }
                     )
