@@ -560,6 +560,7 @@ export default function StandardPackagesPanel() {
               <Tag color="warning">
                 技术待验证规则 {Number(preview.summary.technical_rule_pending_count ?? 0)}
               </Tag>
+              <Tag>跨表引用关系 {Number(preview.summary.reference_edge_count ?? 0)}</Tag>
               <Tag>工作表 {Object.keys(
                 (preview.summary.sheet_roles ?? {}) as Record<string, string>,
               ).length}</Tag>
