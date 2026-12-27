@@ -1025,6 +1025,27 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/documents/${encodeURIComponent(documentId)}/fact-proposals`,
       { method: "POST", body: JSON.stringify(scope) },
     ),
+  reviseFactProposal: (
+    proposalId: string,
+    body: {
+      candidate_value: unknown;
+      subject_key: string;
+      period_key: string;
+      unit: string;
+      currency: string;
+      consolidation_scope: string;
+      source_priority: number;
+      scope_metadata?: Record<string, unknown>;
+      rationale: string;
+    },
+  ) =>
+    request<{
+      proposal: AssetReviewFactProposal;
+      revisions: Array<Record<string, unknown>>;
+    }>(
+      `/asset-review/fact-proposals/${encodeURIComponent(proposalId)}/revise`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
   reviewFactProposal: (
     proposalId: string,
     decision: "confirmed" | "rejected",
