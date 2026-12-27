@@ -2187,3 +2187,90 @@ def test_dynamic_schema_contract_requires_target_schema_version_increment(
         config_type="custom_business_type",
         schema_version=2,
     ) is not None
+
+
+def test_project_binding_pins_exact_schema_revision_and_validation_run(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    service = ConfigurationService(repo, ConfigurationSchemaRegistry())
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Pinned schema project",
+        project_type="configurable",
+    )
+    schema = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="configuration_schema",
+        config_key="dynamic_asset",
+        configuration={
+            "target_config_type": "dynamic_asset",
+            "target_schema_version": 1,
+            "json_schema": {
+                "type": "object",
+                "required": ["asset_name"],
+                "properties": {"asset_name": {"type": "string"}},
+            },
+        },
+        schema_version=1,
+        created_by=owner_id,
+    )
+    service.start_testing(schema["revision_id"], actor_user_id=owner_id)
+    service.validate_revision(schema["revision_id"], executed_by=owner_id)
+    service.submit_for_approval(schema["revision_id"], actor_user_id=owner_id)
+    service.publish(schema["revision_id"], approver_user_id=owner_id)
+
+    configuration = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="dynamic_asset",
+        config_key="asset_record",
+        configuration={"asset_name": "Warehouse"},
+        schema_version=1,
+        created_by=owner_id,
+    )
+    service.start_testing(configuration["revision_id"], actor_user_id=owner_id)
+    validation = service.validate_revision(
+        configuration["revision_id"], executed_by=owner_id
+    )
+    service.submit_for_approval(
+        configuration["revision_id"], actor_user_id=owner_id
+    )
+    service.publish(configuration["revision_id"], approver_user_id=owner_id)
+
+    binding = repo.bind_project_configuration(
+        project_id=project["project_id"],
+        revision_id=configuration["revision_id"],
+        bound_by=owner_id,
+    )
+    assert binding["schema_revision_id"] == schema["revision_id"]
+    assert binding["schema_snapshot"]["required"] == ["asset_name"]
+    assert binding["schema_sha256"]
+    assert binding["validation_run_id"] == validation["validation_id"]
+
+    schema_v2 = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="configuration_schema",
+        config_key="dynamic_asset",
+        configuration={
+            "target_config_type": "dynamic_asset",
+            "target_schema_version": 2,
+            "json_schema": {
+                "type": "object",
+                "required": ["asset_name", "valuation_date"],
+                "properties": {
+                    "asset_name": {"type": "string"},
+                    "valuation_date": {"type": "string"},
+                },
+            },
+        },
+        schema_version=1,
+        created_by=owner_id,
+    )
+    service.start_testing(schema_v2["revision_id"], actor_user_id=owner_id)
+    service.validate_revision(schema_v2["revision_id"], executed_by=owner_id)
+    service.submit_for_approval(schema_v2["revision_id"], actor_user_id=owner_id)
+    service.publish(schema_v2["revision_id"], approver_user_id=owner_id)
+
+    historical_binding = repo.get_project_configuration_binding(binding["binding_id"])
+    assert historical_binding["schema_revision_id"] == schema["revision_id"]
+    assert historical_binding["schema_snapshot"]["required"] == ["asset_name"]
