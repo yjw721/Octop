@@ -1145,6 +1145,7 @@ async def propose_document_facts(
             "原始名称", "别名", "source field", "source name", "alias",
         )
         mapping_configs_by_code: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        required_mappings: list[dict[str, Any]] = []
         for mapping in mapping_items:
             if mapping.get("review_state") != "confirmed":
                 continue
@@ -1239,6 +1240,10 @@ async def propose_document_facts(
                 config["source_type_match"] = extension == ".pdf"
             else:
                 config["source_type_match"] = True
+            if str(config.get("required") or "").strip().casefold() in {
+                "是", "yes", "true", "1"
+            }:
+                required_mappings.append(config)
             if not config["source_type_match"]:
                 continue
             mapping_configs_by_code[target_code].append(config)
@@ -1419,12 +1424,28 @@ async def propose_document_facts(
             )
         )
 
+    matched_field_codes = {item.field_code for item in proposals}
+    unmatched_required_mappings = [
+        {
+            "mapping_code": item.get("mapping_code"),
+            "field_code": item.get("target_field_code"),
+            "source_file_type": item.get("source_file_type"),
+            "source_sheet_or_section": item.get("source_sheet_or_section"),
+            "source_location": item.get("source_location"),
+            "sample_file_id": item.get("sample_file_id"),
+            "applicable_conditions": item.get("applicable_conditions"),
+            "source_type_match": item.get("source_type_match"),
+        }
+        for item in required_mappings
+        if str(item.get("target_field_code") or "") not in matched_field_codes
+    ]
     return {
         "document_id": document_id,
         "standard_binding_id": binding["binding_id"],
         "dictionary_count": len(dictionary),
         "proposal_count": len(persisted),
         "scope_suggestions": scope_suggestions,
+        "unmatched_required_mappings": unmatched_required_mappings,
         "items": persisted,
         "confirmation_policy": (
             "proposals are persisted as pending; only professional confirmation "
