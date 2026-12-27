@@ -181,3 +181,38 @@ def test_report_values_are_partitioned_by_currency_and_consolidation_scope() -> 
         consolidation_scope="合并",
     )
     assert sections[0]["available_field_codes"] == ["REV"]
+
+
+def test_chapter_context_does_not_mark_multiple_scoped_facts_as_available() -> None:
+    sections = build_chapter_context(
+        template={"template_code": "T1", "business_type": "EV", "structure": {}},
+        standard_items=[
+            {
+                "review_state": "confirmed",
+                "payload": {
+                    "模板ID": "T1",
+                    "业务类型": "EV",
+                    "章节编码": "C1",
+                    "章节名称": "财务分析",
+                    "所需统一字段编码": "REV",
+                },
+            }
+        ],
+        facts=[
+            {
+                "field_code": "REV",
+                "status": "confirmed",
+                "currency": "CNY",
+                "consolidation_scope": "合并",
+            },
+            {
+                "field_code": "REV",
+                "status": "confirmed",
+                "currency": "USD",
+                "consolidation_scope": "合并",
+            },
+        ],
+    )
+    assert sections[0]["available_field_codes"] == []
+    assert sections[0]["ambiguous_field_codes"] == ["REV"]
+    assert sections[0]["missing_field_codes"] == []
