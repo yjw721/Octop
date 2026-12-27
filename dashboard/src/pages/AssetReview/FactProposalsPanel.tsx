@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, Space, Table, Tag, Typography, message } from "antd";
+import {
+  Alert,
+  Button,
+  Card,
+  Input,
+  InputNumber,
+  Space,
+  Table,
+  Tag,
+  Typography,
+  message,
+} from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Check, RefreshCw, ScanSearch, X } from "lucide-react";
 import {
@@ -22,6 +33,11 @@ export default function FactProposalsPanel({
   const [items, setItems] = useState<AssetReviewFactProposal[]>([]);
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState<string>();
+  const [subjectKey, setSubjectKey] = useState("");
+  const [periodKey, setPeriodKey] = useState("");
+  const [currency, setCurrency] = useState("");
+  const [consolidationScope, setConsolidationScope] = useState("");
+  const [sourcePriority, setSourcePriority] = useState(0);
 
   const canGenerate = ["project_owner", "preparer", "admin"].includes(memberRole ?? "");
   const canReview = [
@@ -52,6 +68,13 @@ export default function FactProposalsPanel({
       const result = await assetReviewApi.generateFactProposals(
         projectId,
         document.document_id,
+        {
+          subject_key: subjectKey.trim(),
+          period_key: periodKey.trim(),
+          currency: currency.trim().toUpperCase(),
+          consolidation_scope: consolidationScope.trim(),
+          source_priority: sourcePriority,
+        },
       );
       await load();
       message.success(`字段提案生成完成：新增/复用 ${result.proposal_count} 条候选`);
@@ -85,6 +108,10 @@ export default function FactProposalsPanel({
   const columns: ColumnsType<AssetReviewFactProposal> = [
     { title: "字段编码", dataIndex: "field_code", width: 170 },
     { title: "匹配别名", dataIndex: "matched_alias", width: 130 },
+    { title: "对象", dataIndex: "subject_key", width: 120 },
+    { title: "期间", dataIndex: "period_key", width: 100 },
+    { title: "币种", dataIndex: "currency", width: 80 },
+    { title: "合并口径", dataIndex: "consolidation_scope", width: 110 },
     {
       title: "候选值",
       dataIndex: "candidate_value",
@@ -185,7 +212,50 @@ export default function FactProposalsPanel({
         style={{ marginBottom: 12 }}
       />
       {canGenerate ? (
-        <Space wrap style={{ marginBottom: 12 }}>
+        <>
+          <Space wrap style={{ marginBottom: 10 }}>
+            <Input
+              allowClear
+              value={subjectKey}
+              onChange={(event) => setSubjectKey(event.target.value)}
+              placeholder="对象标识（可选）"
+              maxLength={256}
+              style={{ width: 190 }}
+            />
+            <Input
+              allowClear
+              value={periodKey}
+              onChange={(event) => setPeriodKey(event.target.value)}
+              placeholder="期间（如 FY2025）"
+              maxLength={128}
+              style={{ width: 160 }}
+            />
+            <Input
+              allowClear
+              value={currency}
+              onChange={(event) => setCurrency(event.target.value)}
+              placeholder="币种（如 CNY）"
+              maxLength={8}
+              style={{ width: 120 }}
+            />
+            <Input
+              allowClear
+              value={consolidationScope}
+              onChange={(event) => setConsolidationScope(event.target.value)}
+              placeholder="合并口径（可选）"
+              maxLength={128}
+              style={{ width: 170 }}
+            />
+            <InputNumber
+              min={0}
+              max={1000}
+              value={sourcePriority}
+              onChange={(value) => setSourcePriority(value ?? 0)}
+              addonBefore="来源优先级"
+              style={{ width: 160 }}
+            />
+          </Space>
+          <Space wrap style={{ marginBottom: 12 }}>
           {documents
             .filter((item) => item.parse_status === "parsed")
             .map((document) => (
@@ -199,7 +269,8 @@ export default function FactProposalsPanel({
               从“{document.filename}”抽取字段
             </Button>
           ))}
-        </Space>
+          </Space>
+        </>
       ) : null}
       <Table
         rowKey="proposal_id"
