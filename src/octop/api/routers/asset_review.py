@@ -1269,7 +1269,11 @@ async def propose_document_facts(
             "",
         )
         candidate_value, candidate_unit = split_candidate_value_and_unit(item.value)
-        source_sheet = str(item.source_locator.get("sheet") or "")
+        source_sheet = str(
+            item.source_locator.get("sheet")
+            or item.source_locator.get("section")
+            or ""
+        )
         mapping_config = next(
             (
                 config
