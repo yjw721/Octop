@@ -19,6 +19,23 @@ class ConfigurationValidationResult:
     validator_version: str
 
 
+def _json_values_equal(left: Any, right: Any) -> bool:
+    """Compare JSON values using JSON Schema equality (bool is not a number)."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return type(left) is bool and type(right) is bool and left is right
+    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+        return left == right
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            _json_values_equal(left[key], right[key]) for key in left
+        )
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            _json_values_equal(a, b) for a, b in zip(left, right)
+        )
+    return type(left) is type(right) and left == right
+
+
 def validate_json_schema(
     instance: Any,
     schema: dict[str, Any],
@@ -79,21 +96,8 @@ def validate_json_schema(
         allowed = schema["enum"]
         if not isinstance(allowed, list) or not allowed:
             add("invalid_schema_enum", path, "Schema enum must be a non-empty array.")
-        else:
-            try:
-                # JSON Schema distinguishes booleans from numbers even though
-                # Python considers True == 1 and False == 0.
-                instance_value = json.dumps(
-                    instance, ensure_ascii=False, sort_keys=True, allow_nan=False
-                )
-                allowed_values = {
-                    json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
-                    for value in allowed
-                }
-                if instance_value not in allowed_values:
-                    add("enum_mismatch", path, "Value is not one of the configured enum values.")
-            except (TypeError, ValueError):
-                add("invalid_schema_enum", path, "Schema enum values must be valid JSON values.")
+        elif not any(_json_values_equal(instance, value) for value in allowed):
+            add("enum_mismatch", path, "Value is not one of the configured enum values.")
 
     if isinstance(instance, dict):
         properties = schema.get("properties", {})
