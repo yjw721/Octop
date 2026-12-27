@@ -76,6 +76,7 @@ def _repo(tmp_path: Path) -> tuple[SqlitePool, AssetReviewRepo]:
                 review_comment TEXT NOT NULL DEFAULT '',
                 reviewed_by INTEGER,
                 reviewed_at INTEGER,
+                technical_state TEXT NOT NULL DEFAULT 'not_applicable',
                 created_at INTEGER NOT NULL
             );
             """
