@@ -220,6 +220,24 @@ class WorkbookImportProfile:
             limits[name] = value
         if any(value < 1 for value in limits.values()):
             raise ValueError("asset_review_workbook limits must be positive")
+        absolute_limits = {
+            "header_scan_rows": 64,
+            "minimum_header_columns": 256,
+            "minimum_data_columns": 256,
+            "fallback_key_column_count": 256,
+            "max_workbook_bytes": 100 * 1024 * 1024,
+            "max_sheets": 80,
+            "max_rows_per_sheet": 20_000,
+            "max_total_items": 50_000,
+        }
+        exceeded = [
+            name for name, maximum in absolute_limits.items() if limits[name] > maximum
+        ]
+        if exceeded:
+            raise ValueError(
+                "asset_review_workbook limits exceed hard safety ceilings: "
+                + ", ".join(sorted(exceeded))
+            )
         required = strings("required_sheet_roles", defaults.required_sheet_roles)
         unknown = set(required).difference(roles)
         if unknown:
