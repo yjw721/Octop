@@ -4724,6 +4724,27 @@ async def bind_configuration_to_project(
     return {"binding": binding}
 
 
+@router.get("/projects/{project_id}/configurations/available")
+async def list_project_available_configuration_revisions(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    project = _project_or_404(repo, project_id, user)
+    revisions = repo.list_configuration_revisions(
+        owner_user_id=int(project["owner_user_id"]),
+    )
+    return {
+        "revisions": [
+            revision
+            for revision in revisions
+            if revision["status"] == "published"
+            and revision["config_type"] != "configuration_schema"
+        ]
+    }
+
+
 @router.get("/projects/{project_id}/configurations/{config_type}/{config_key}")
 async def get_project_configuration_binding(
     project_id: str,
