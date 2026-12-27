@@ -44,7 +44,14 @@ def _active_package(
                 "row_number": 2,
                 "item_key": f"字段编码=FIELD_{package_id}",
                 "payload": {"标准字段编码（Field Code）": f"FIELD_{package_id}"},
-            }
+            },
+            {
+                "sheet_name": "05_CEL审核规则",
+                "sheet_role": "cel_rule",
+                "row_number": 2,
+                "item_key": f"规则ID=RULE-{package_id}",
+                "payload": {"规则ID": f"RULE-{package_id}"},
+            },
         ],
         created_by=owner_id,
     )
@@ -122,6 +129,18 @@ def test_project_standard_package_binding_freezes_versions_and_supports_rollback
         assert rollback["rollback_target_binding_id"] == first_binding["binding_id"]
         assert rollback["package_id"] == first_package["package_id"]
         assert rollback["package_status"] == "archived"
+        with pool.connect() as conn:
+            conn.execute(
+                "UPDATE asset_review_standard_items SET technical_state = 'passed' "
+                "WHERE package_id = ? AND sheet_role = 'cel_rule'",
+                (first_package["package_id"],),
+            )
+        project_rules = repo.list_project_executable_standard_rules(project["project_id"])
+        assert len(project_rules) == 1
+        assert project_rules[0]["package_id"] == first_package["package_id"]
+        assert project_rules[0]["package_version_number"] == 1
+        assert project_rules[0]["sheet_role"] == "cel_rule"
+        assert repo.list_executable_standard_rules(first_package["package_id"]) == []
         assert len(history) == 3
         assert [item["binding_sequence"] for item in history] == [3, 2, 1]
         assert repo.count_project_standard_package_bindings(project["project_id"]) == 3
