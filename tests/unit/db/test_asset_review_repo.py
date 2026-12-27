@@ -2062,7 +2062,10 @@ def test_published_schema_enables_new_business_type_without_code_changes(
                 "additionalProperties": False,
                 "properties": {
                     "asset_name": {"type": "string", "minLength": 1},
-                    "valuation_date": {"type": "string", "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$"},
+                    "valuation_date": {
+                        "type": "string",
+                        "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$",
+                    },
                 },
             },
         },
