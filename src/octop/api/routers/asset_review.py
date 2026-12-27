@@ -5013,7 +5013,9 @@ async def rollback_project_standard_package_binding(
         )
     except ValueError as exc:
         if "history was not found" in str(exc) or str(exc) == "project not found":
-            raise HTTPException(status_code=404, detail="project standard binding not found") from exc
+            raise HTTPException(
+                status_code=404, detail="project standard binding not found"
+            ) from exc
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"binding": binding}
 
