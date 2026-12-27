@@ -73,7 +73,7 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
         blocks: list[SourceBlock] = []
         total_chars = 0
         for index, line in enumerate(io.StringIO(_decode(content)), 1):
-            line = line.rstrip("\\r\\n")
+            line = line.rstrip("\r\n")
             if not line.strip():
                 continue
             blocks.append(SourceBlock(line, {"line": index}, "text"))
