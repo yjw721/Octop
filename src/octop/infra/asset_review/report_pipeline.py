@@ -514,7 +514,16 @@ def render_docx_with_chapter_sections(
                     yield from iter_paragraphs(cell)
 
     def normalize_heading(value: str) -> str:
-        normalized = re.sub(r"^\s*[一二三四五六七八九十百0-9]+[、.．)）]\s*", "", value)
+        normalized = re.sub(
+            r"^\s*(?:第[一二三四五六七八九十百0-9]+部分|说明[一二三四五六七八九十百0-9]+)\s*",
+            "",
+            value,
+        )
+        normalized = re.sub(
+            r"^\s*[一二三四五六七八九十百0-9]+[、.．)）]\s*",
+            "",
+            normalized,
+        )
         return re.sub(r"\s+", "", normalized).casefold()
 
     headings: dict[str, list[Any]] = defaultdict(list)
