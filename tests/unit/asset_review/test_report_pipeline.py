@@ -711,12 +711,12 @@ def test_confirmed_docx_table_header_mapping_extracts_column_value() -> None:
     blocks = [
         SourceBlock(
             "项目名称 | 评估基准日",
-            {"table": 1, "row": 1},
+            {"table": 1, "row": 1, "section": "第三部分 资产评估说明"},
             "table_row",
         ),
         SourceBlock(
             "测试企业 | 2025-12-31",
-            {"table": 1, "row": 2},
+            {"table": 1, "row": 2, "section": "第三部分 资产评估说明"},
             "table_row",
         ),
     ]
