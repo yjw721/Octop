@@ -845,7 +845,7 @@ class AssetReviewRepo:
         with self._db.connect() as conn:
             row = conn.execute(
                 "SELECT binding_id FROM asset_review_project_standard_bindings "
-                "WHERE project_id = ? ORDER BY bound_at DESC, binding_id DESC LIMIT 1",
+                "WHERE project_id = ? ORDER BY binding_sequence DESC LIMIT 1",
                 (project_id,),
             ).fetchone()
         if row is None:
@@ -862,7 +862,7 @@ class AssetReviewRepo:
         with self._db.connect() as conn:
             rows = conn.execute(
                 "SELECT binding_id FROM asset_review_project_standard_bindings "
-                "WHERE project_id = ? ORDER BY bound_at DESC, binding_id DESC "
+                "WHERE project_id = ? ORDER BY binding_sequence DESC "
                 "LIMIT ? OFFSET ?",
                 (project_id, limit, offset),
             ).fetchall()
@@ -927,6 +927,12 @@ class AssetReviewRepo:
             if current is not None and current["package_id"] == package_id:
                 existing_binding_id = str(current["binding_id"])
             else:
+                sequence_row = conn.execute(
+                    "SELECT COALESCE(MAX(binding_sequence), 0) + 1 AS next_sequence "
+                    "FROM asset_review_project_standard_bindings WHERE project_id = ?",
+                    (project_id,),
+                ).fetchone()
+                binding_sequence = int(sequence_row["next_sequence"])
                 if not allow_archived and package["status"] != "active":
                     raise ValueError("only an active standard package can be bound to a project")
                 summary = _decode_json_value(package["summary_json"], {})
@@ -964,13 +970,14 @@ class AssetReviewRepo:
                 snapshot = build_configuration_snapshot(configuration, schema_version=1)
                 conn.execute(
                     "INSERT INTO asset_review_project_standard_bindings "
-                    "(binding_id, project_id, package_id, package_version_number, "
+                    "(binding_id, project_id, binding_sequence, package_id, package_version_number, "
                     "source_sha256, profile_sha256, snapshot_json, snapshot_sha256, "
                     "binding_action, rollback_target_binding_id, bound_by, bound_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         binding_id,
                         project_id,
+                        binding_sequence,
                         package_id,
                         int(package["version_number"]),
                         str(package["source_sha256"]),
