@@ -996,12 +996,17 @@ def _render_container(
     field_values: Mapping[str, Any],
     variable_mapping: Mapping[str, str],
 ) -> None:
-    for paragraph in container.paragraphs:
+    """Render every paragraph in a Word part, including nested tables/text boxes."""
+    from docx.text.paragraph import Paragraph
+
+    element = getattr(container, "_element", None)
+    if element is None:
+        element = getattr(container, "element", None)
+    if element is None:
+        return
+    for paragraph_element in element.xpath(".//w:p"):
+        paragraph = Paragraph(paragraph_element, container)
         _replace_paragraph(paragraph, field_values, variable_mapping)
-    for table in container.tables:
-        for row in table.rows:
-            for cell in row.cells:
-                _render_container(cell, field_values, variable_mapping)
 
 
 def render_docx_template(
