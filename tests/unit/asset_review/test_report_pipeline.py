@@ -738,7 +738,8 @@ def test_confirmed_docx_table_header_mapping_extracts_column_value() -> None:
     assert proposals[0].context_locator == {"table": 1, "row": 1}
 
 
-def test_document_scope_separates_client_from_appraisal_subject_and_requires_labels() -> None:
+def test_document_scope_separates_client_from_appraisal_subject_and_requires_labels(
+) -> None:
     suggestions = infer_document_scope(
         [
             SourceBlock(
