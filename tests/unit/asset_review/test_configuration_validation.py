@@ -350,3 +350,67 @@ def test_json_schema_integer_accepts_integral_numbers_but_not_booleans(
 ) -> None:
     diagnostics = validate_json_schema(instance, {"type": "integer"})
     assert ("type_mismatch" not in {item["code"] for item in diagnostics}) is expected
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r"(a+)+$",
+        r"(a|aa)+$",
+        r"\\1",
+        r"(?=a)a",
+        "a" * 257,
+        r"a*a*b",
+        r"a{1,101}",
+    ],
+)
+def test_schema_definition_rejects_unsafe_regular_expression_patterns(
+    pattern: str,
+) -> None:
+    result = ConfigurationSchemaRegistry().validate(
+        config_type="configuration_schema",
+        schema_version=1,
+        configuration={
+            "target_config_type": "unsafe_pattern_test",
+            "target_schema_version": 1,
+            "json_schema": {
+                "type": "object",
+                "properties": {"field": {"type": "string", "pattern": pattern}},
+            },
+        },
+    )
+
+    assert not result.passed
+    assert "unsafe_schema_pattern" in {
+        item["code"] for item in result.diagnostics
+    }
+
+
+def test_json_schema_runtime_rejects_unsafe_pattern_without_matching() -> None:
+    diagnostics = validate_json_schema(
+        "a" * 1000 + "!",
+        {"type": "string", "pattern": r"(a+)+$"},
+    )
+
+    assert "invalid_schema_pattern" in {item["code"] for item in diagnostics}
+
+
+def test_schema_definition_accepts_bounded_date_pattern() -> None:
+    result = ConfigurationSchemaRegistry().validate(
+        config_type="configuration_schema",
+        schema_version=1,
+        configuration={
+            "target_config_type": "date_pattern_test",
+            "target_schema_version": 1,
+            "json_schema": {
+                "type": "object",
+                "properties": {
+                    "valuation_date": {
+                        "type": "string",
+                        "pattern": r"^20[0-9]{2}-[0-9]{2}-[0-9]{2}$",
+                    }
+                },
+            },
+        },
+    )
+
+    assert result.passed
