@@ -1002,7 +1002,7 @@ export const assetReviewApi = {
       profile_sha256: string;
       summary: Record<string, unknown>;
       item_count: number;
-      preview_items: AssetReviewStandardItem[];
+      preview_items: AssetReviewStandardWorkbookPreviewItem[];
     }>("/asset-review/standards/packages/preview", {
       method: "POST",
       body: file,
@@ -2169,6 +2169,16 @@ export interface AssetReviewStandardPackageEvent {
   payload: Record<string, unknown>;
   actor_user_id: number;
   created_at: number;
+}
+
+export interface AssetReviewStandardWorkbookPreviewItem {
+  sheet_name: string;
+  sheet_role?: string;
+  row_number: number;
+  item_key: string;
+  payload: Record<string, unknown>;
+  responsibility?: string[];
+  source_status?: string;
 }
 
 export interface AssetReviewStandardItemEvent {
