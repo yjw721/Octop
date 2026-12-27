@@ -428,7 +428,7 @@ def source_location_matches(
     raw = str(source_location or "").strip()
     if not raw or raw.casefold() in {"不限", "全表", "全文", "any"}:
         return True
-    value = re.sub(r"\\s+", "", raw).upper()
+    value = re.sub(r"\s+", "", raw).upper()
     matched = False
 
     def column_number(column: str) -> int:
@@ -443,14 +443,14 @@ def source_location_matches(
         if isinstance(cell, str)
     ]
     cell_range = re.search(
-        r"([A-Z]{1,3})(\\d+):([A-Z]{1,3})(\\d+)", value
+        r"([A-Z]{1,3})(\d+):([A-Z]{1,3})(\d+)", value
     )
     if cell_range:
         start_col, start_row, end_col, end_row = cell_range.groups()
         start = (column_number(start_col), int(start_row))
         end = (column_number(end_col), int(end_row))
         if not any(
-            (match := re.fullmatch(r"([A-Z]{1,3})(\\d+)", cell))
+            (match := re.fullmatch(r"([A-Z]{1,3})(\d+)", cell))
             and start[0] <= column_number(match.group(1)) <= end[0]
             and start[1] <= int(match.group(2)) <= end[1]
             for cell in cells
@@ -459,7 +459,7 @@ def source_location_matches(
         matched = True
     else:
         cell_refs = re.findall(
-            r"(?<![A-Z0-9])\\$?([A-Z]{1,3})\\$?(\\d+)(?![A-Z0-9])",
+            r"(?<![A-Z0-9])\$?([A-Z]{1,3})\$?(\d+)(?![A-Z0-9])",
             value,
         )
         if cell_refs:
@@ -475,25 +475,25 @@ def source_location_matches(
         actual_columns = {
             match.group(1)
             for cell in cells
-            if (match := re.fullmatch(r"([A-Z]{1,3})\\d+", cell))
+            if (match := re.fullmatch(r"([A-Z]{1,3})\d+", cell))
         }
         if not set(column_labels).intersection(actual_columns):
             return False
         matched = True
 
-    numeric_columns = re.findall(r"第(\\d+)列", value)
+    numeric_columns = re.findall(r"第(\d+)列", value)
     if numeric_columns:
         actual_numbers = {
             column_number(match.group(1))
             for cell in cells
-            if (match := re.fullmatch(r"([A-Z]{1,3})\\d+", cell))
+            if (match := re.fullmatch(r"([A-Z]{1,3})\d+", cell))
         }
         if not set(map(int, numeric_columns)).intersection(actual_numbers):
             return False
         matched = True
 
     table_match = re.search(
-        r"(?:表格?|TABLE)(?:序号)?(\\d+)|第(\\d+)张表", value
+        r"(?:表格?|TABLE)(?:序号)?(\d+)|第(\d+)张表", value
     )
     if table_match:
         expected_table = int(next(group for group in table_match.groups() if group))
@@ -501,14 +501,14 @@ def source_location_matches(
             return False
         matched = True
 
-    row_match = re.search(r"(?:第)?(\\d+)(?:行|ROW)", value)
+    row_match = re.search(r"(?:第)?(\d+)(?:行|ROW)", value)
     if row_match:
         if int(locator.get("row") or 0) != int(row_match.group(1)):
             return False
         matched = True
 
     paragraph_match = re.search(
-        r"(?:第)?(\\d+)(?:段落|段|PARAGRAPH)", value
+        r"(?:第)?(\d+)(?:段落|段|PARAGRAPH)", value
     )
     if paragraph_match:
         paragraph_number = int(
@@ -520,7 +520,7 @@ def source_location_matches(
             return False
         matched = True
 
-    page_match = re.search(r"(?:第)?(\\d+)(?:页|PAGE)", value)
+    page_match = re.search(r"(?:第)?(\d+)(?:页|PAGE)", value)
     if page_match:
         if int(locator.get("page") or 0) != int(page_match.group(1)):
             return False
