@@ -84,4 +84,5 @@ class ConfigurationService:
             configuration=source["configuration"],
             schema_version=int(source["schema_version"]),
             created_by=created_by,
+            derived_from_revision_id=source_revision_id,
         )
