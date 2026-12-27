@@ -96,7 +96,8 @@ class AssetReviewRepo:
             conn.execute(
                 "INSERT INTO asset_review_configuration_revisions "
                 "(revision_id, owner_user_id, config_type, config_key, version, status, "
-                "schema_version, configuration_json, configuration_sha256, created_by, created_at) "
+                "schema_version, configuration_json, configuration_sha256, "
+                "created_by, created_at) "
                 "VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)",
                 (
                     revision_id,
@@ -219,7 +220,9 @@ class AssetReviewRepo:
                 allow_nan=False,
             )
         except (TypeError, ValueError) as exc:
-            raise ValueError("configuration validation diagnostics must be finite JSON data") from exc
+            raise ValueError(
+                "configuration validation diagnostics must be finite JSON data"
+            ) from exc
         validation_id = new_ulid()
         ts = now_ts()
         with self._db.transaction() as conn:
