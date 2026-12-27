@@ -324,9 +324,22 @@ class FactCreate(BaseModel):
     period_key: str = Field(default="", max_length=128)
     value: Any
     unit: str = Field(default="", max_length=64)
+    currency: str = Field(default="", max_length=8)
+    consolidation_scope: str = Field(default="", max_length=128)
+    source_priority: int = Field(default=0, ge=0, le=1000, strict=True)
+    scope_metadata: dict[str, Any] = Field(default_factory=dict)
     source_document_id: str | None = Field(default=None, max_length=64)
     fact_key: str | None = Field(default=None, max_length=64)
     source_locator: dict[str, Any] = Field(default_factory=dict)
+
+
+class FactProposalGenerate(BaseModel):
+    subject_key: str = Field(default="", max_length=256)
+    period_key: str = Field(default="", max_length=128)
+    currency: str = Field(default="", max_length=8)
+    consolidation_scope: str = Field(default="", max_length=128)
+    source_priority: int = Field(default=0, ge=0, le=1000, strict=True)
+    scope_metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class FactReview(BaseModel):
@@ -1017,6 +1030,10 @@ async def create_project_fact(
             source_locator=body.source_locator,
             created_by=user.id,
             fact_key=body.fact_key,
+            currency=body.currency,
+            consolidation_scope=body.consolidation_scope,
+            source_priority=body.source_priority,
+            scope_metadata=body.scope_metadata,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1027,6 +1044,7 @@ async def create_project_fact(
 async def propose_document_facts(
     project_id: str,
     document_id: str,
+    body: FactProposalGenerate = FactProposalGenerate(),
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
@@ -1190,6 +1208,12 @@ async def propose_document_facts(
                 source_locator=item.source_locator,
                 source_text=source_text,
                 created_by=user.id,
+                subject_key=body.subject_key,
+                period_key=body.period_key,
+                currency=body.currency,
+                consolidation_scope=body.consolidation_scope,
+                source_priority=body.source_priority,
+                scope_metadata=body.scope_metadata,
             )
         )
 
