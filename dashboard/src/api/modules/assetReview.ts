@@ -2483,6 +2483,9 @@ export interface AssetReviewReport {
   period_key?: string | null;
   currency?: string;
   consolidation_scope?: string;
+  is_stale?: boolean;
+  stale_reason?: string;
+  stale_at?: number | null;
   file_sha256: string;
   byte_size: number;
   generation_summary: {
