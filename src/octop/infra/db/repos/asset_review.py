@@ -855,8 +855,8 @@ class AssetReviewRepo:
     def list_project_standard_package_bindings(
         self, project_id: str, *, limit: int = 100, offset: int = 0
     ) -> list[dict[str, Any]]:
-        if type(limit) is not int or not 1 <= limit <= 500:
-            raise ValueError("project standard binding limit must be between 1 and 500")
+        if type(limit) is not int or not 1 <= limit <= 501:
+            raise ValueError("project standard binding limit must be between 1 and 501")
         if type(offset) is not int or offset < 0:
             raise ValueError("project standard binding offset cannot be negative")
         with self._db.connect() as conn:
