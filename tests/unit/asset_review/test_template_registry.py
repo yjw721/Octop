@@ -14,7 +14,7 @@ from octop.infra.asset_review.template_registry import (
 )
 
 
-def test_inspect_docx_collects_variables_from_body_tables_headers_footers_and_textboxes() -> None:
+def test_inspect_docx_collects_variables_from_textboxes_and_document_parts() -> None:
     document = Document()
     document.add_heading("评估基本事项", level=1)
     textbox_paragraph = document.add_paragraph()
