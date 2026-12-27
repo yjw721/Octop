@@ -150,7 +150,7 @@ def test_parser_reports_all_v22_role_coverage_and_cross_sheet_aliases() -> None:
 
     relation = workbook.create_sheet("04_字段关系")
     relation.append(["关系ID", "源字段编码", "目标字段编码"])
-    relation.append(["REL_001", "FIELD_MISSING", "FIELD_A"])
+    relation.append(["REL_001", "FIELD_MISSING", "FIELD_MISSING_TARGET"])
 
     output = BytesIO()
     workbook.save(output)
@@ -165,9 +165,10 @@ def test_parser_reports_all_v22_role_coverage_and_cross_sheet_aliases() -> None:
         item for item in result["summary"]["warnings"]
         if item["code"] == "unknown_cross_sheet_reference"
     ]
-    assert [(item["target_role"], item["reference"]) for item in errors] == [
-        ("dictionary", "FIELD_MISSING")
-    ]
+    assert {(item["target_role"], item["reference"]) for item in errors} == {
+        ("dictionary", "FIELD_MISSING"),
+        ("dictionary", "FIELD_MISSING_TARGET"),
+    }
 
 
 def test_parser_validates_v22_cross_sheet_references() -> None:
