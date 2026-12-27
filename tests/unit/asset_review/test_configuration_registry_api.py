@@ -73,6 +73,14 @@ async def test_configuration_registry_api_lifecycle_and_project_binding(
         )
         revision_id = created["revision"]["revision_id"]
         assert created["revision"]["status"] == "draft"
+        all_revisions = await asset_review.list_configuration_revisions(
+            server=server,
+            user=admin,
+        )
+        assert any(
+            item["revision_id"] == revision_id
+            for item in all_revisions["revisions"]
+        )
 
         testing = await asset_review.start_configuration_testing(
             revision_id, server=server, user=admin
