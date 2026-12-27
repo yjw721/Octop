@@ -1200,7 +1200,6 @@ async def propose_document_facts(
                         if part.strip()
                     ]
                     config["aliases"].extend(aliases)
-                    target["aliases"].extend(aliases)
                 if "源文件类型" in str(key) or "source file type" in key_text:
                     config["source_file_type"] = str(value or "")
                 elif "源文件模板/版本" in str(key) or "source template" in key_text:
@@ -1246,6 +1245,7 @@ async def propose_document_facts(
                 required_mappings.append(config)
             if not config["source_type_match"]:
                 continue
+            target["aliases"].extend(config["aliases"])
             mapping_configs_by_code[target_code].append(config)
             target.setdefault("mapping_configs", []).append(config)
         source_blocks = [
