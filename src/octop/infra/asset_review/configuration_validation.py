@@ -36,6 +36,27 @@ def _json_values_equal(left: Any, right: Any) -> bool:
     return type(left) is type(right) and left == right
 
 
+def _pattern_safety_error(pattern: str) -> str | None:
+    """Apply a conservative regex subset to prevent pathological backtracking."""
+    if len(pattern) > 256:
+        return "Schema patterns must not exceed 256 characters."
+    if re.search(r"\\[1-9]|\\k<|\(\?", pattern):
+        return "Schema patterns cannot use backreferences or regex extensions."
+    if re.search(r"\([^)]*(?:[*+]|\{|\|)[^)]*\)(?:[*+?]|\{)", pattern):
+        return "Quantified groups with repetition or alternation are not supported."
+    quantifiers = re.findall(r"(?<!\\)[*+?]|(?<!\\)\{\d+(?:,\d*)?\}", pattern)
+    if len(quantifiers) > 8:
+        return "Schema patterns may contain at most eight quantifiers."
+    unbounded = len(re.findall(r"(?<!\\)[*+]|(?<!\\)\{\d+,\}", pattern))
+    if unbounded > 1:
+        return "Schema patterns may contain at most one unbounded quantifier."
+    for match in re.finditer(r"\{(\d+)(?:,(\d*))?\}", pattern):
+        upper = match.group(2) if match.group(2) is not None else match.group(1)
+        if upper and int(upper) > 100:
+            return "Bounded schema pattern repetitions cannot exceed 100."
+    return None
+
+
 def validate_json_schema(
     instance: Any,
     schema: dict[str, Any],
@@ -193,19 +214,23 @@ def validate_json_schema(
             if not isinstance(pattern, str):
                 add("invalid_schema_pattern", path, "Schema pattern must be a string.")
             else:
-                try:
-                    if re.search(pattern, instance) is None:
+                safety_error = _pattern_safety_error(pattern)
+                if safety_error is not None:
+                    add("invalid_schema_pattern", path, safety_error)
+                else:
+                    try:
+                        if re.search(pattern, instance) is None:
+                            add(
+                                "pattern_violated",
+                                path,
+                                "String does not match the configured pattern.",
+                            )
+                    except re.error:
                         add(
-                            "pattern_violated",
+                            "invalid_schema_pattern",
                             path,
-                            "String does not match the configured pattern.",
+                            "Schema pattern is not a valid regular expression.",
                         )
-                except re.error:
-                    add(
-                        "invalid_schema_pattern",
-                        path,
-                        "Schema pattern is not a valid regular expression.",
-                    )
 
     if isinstance(instance, (int, float)) and not isinstance(instance, bool):
         for keyword, comparison in (
@@ -343,12 +368,23 @@ def validate_schema_document(
                 {"code": "invalid_schema_pattern", "severity": "error", "path": path}
             )
         else:
-            try:
-                re.compile(schema["pattern"])
-            except re.error:
+            safety_error = _pattern_safety_error(schema["pattern"])
+            if safety_error is not None:
                 diagnostics.append(
-                    {"code": "invalid_schema_pattern", "severity": "error", "path": path}
+                    {
+                        "code": "unsafe_schema_pattern",
+                        "severity": "error",
+                        "path": path,
+                        "message": safety_error,
+                    }
                 )
+            else:
+                try:
+                    re.compile(schema["pattern"])
+                except re.error:
+                    diagnostics.append(
+                        {"code": "invalid_schema_pattern", "severity": "error", "path": path}
+                    )
     if "uniqueItems" in schema and type(schema["uniqueItems"]) is not bool:
         diagnostics.append(
             {"code": "invalid_schema_unique_items", "severity": "error", "path": path}
