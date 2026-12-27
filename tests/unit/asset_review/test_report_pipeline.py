@@ -16,6 +16,7 @@ from octop.infra.asset_review.report_pipeline import (
     propose_field_matches,
     render_docx_template,
     render_docx_with_chapter_sections,
+    source_location_matches,
     split_candidate_value_and_unit,
     unresolved_docx_variables,
 )
@@ -1001,3 +1002,72 @@ def test_document_scope_inference_recognizes_labeled_period_formats() -> None:
         for index, item in enumerate(suggestions["period_candidates"], 1)
     )
     assert suggestions["requires_professional_confirmation"] is True
+
+
+def test_source_location_matcher_handles_excel_word_and_pdf_locators() -> None:
+    assert source_location_matches(
+        {"sheet": "基础信息", "row": 2, "cells": ["A2", "B2"]},
+        "B2",
+    )
+    assert source_location_matches(
+        {"sheet": "基础信息", "row": 2, "cells": ["A2", "B2"]},
+        "B2:B5",
+    )
+    assert source_location_matches(
+        {"sheet": "基础信息", "row": 2, "cells": ["A2", "B2"]},
+        "第2列",
+    )
+    assert not source_location_matches(
+        {"sheet": "基础信息", "row": 2, "cells": ["A2", "B2"]},
+        "C列",
+    )
+    assert source_location_matches({"table": 1, "row": 2}, "表1第2行")
+    assert not source_location_matches({"table": 1, "row": 2}, "表1第3行")
+    assert source_location_matches({"paragraph": 4}, "第4段")
+    assert source_location_matches({"page": 3}, "第3页")
+    assert not source_location_matches({"page": 3}, "第4页")
+
+
+def test_confirmed_mapping_source_location_restricts_target_cell() -> None:
+    blocks = [
+        SourceBlock(
+            "项目 | 评估基准日",
+            {"sheet": "基本信息", "row": 1, "cells": ["A1", "B1"]},
+            "row",
+        ),
+        SourceBlock(
+            "基准日 | 2025-12-31",
+            {"sheet": "基本信息", "row": 2, "cells": ["A2", "B2"]},
+            "row",
+        ),
+        SourceBlock(
+            "其他日期 | 2024-12-31",
+            {"sheet": "基本信息", "row": 3, "cells": ["A3", "B3"]},
+            "row",
+        ),
+    ]
+    proposals = propose_field_matches(
+        blocks,
+        [
+            {
+                "field_code": "VALUATION_DATE",
+                "field_name": "评估基准日",
+                "dictionary_aliases": ["评估基准日"],
+                "mapping_configs": [
+                    {
+                        "aliases": ["评估基准日"],
+                        "extraction_method": "表头匹配",
+                        "source_sheet_or_section": "基本信息",
+                        "source_location": "B2",
+                    }
+                ],
+            }
+        ],
+    )
+    assert len(proposals) == 1
+    assert proposals[0].value == "2025-12-31"
+    assert proposals[0].source_locator == {
+        "sheet": "基本信息",
+        "row": 2,
+        "cells": ["A2", "B2"],
+    }
