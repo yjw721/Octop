@@ -30,6 +30,7 @@ import type {
 import PageShell from "../../layouts/PageShell";
 import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
 import StandardPackagesPanel from "./StandardPackagesPanel";
+import ConfigurationRegistryPanel from "./ConfigurationRegistryPanel";
 import ReportTemplatesPanel from "./ReportTemplatesPanel";
 import ReportsPanel from "./ReportsPanel";
 import ProjectMembersPanel from "./ProjectMembersPanel";
@@ -600,6 +601,7 @@ export default function AssetReviewPage() {
           locale={{ emptyText: "当前没有分配给你的待审核报告" }}
         />
       </Card>
+      <ConfigurationRegistryPanel />
       <StandardPackagesPanel />
       {selected ? (
         <>
