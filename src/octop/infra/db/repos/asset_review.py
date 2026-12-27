@@ -452,8 +452,9 @@ class AssetReviewRepo:
                         "SELECT id FROM users WHERE id = ? FOR UPDATE",
                         (revision["owner_user_id"],),
                     ).fetchone()
-                previous = conn.execute(
-                    "SELECT revision_id FROM asset_review_configuration_revisions "
+                previous_rows = conn.execute(
+                    "SELECT revision_id, configuration_json "
+                    "FROM asset_review_configuration_revisions "
                     "WHERE owner_user_id = ? AND config_type = ? AND config_key = ? "
                     "AND status = 'published' AND revision_id <> ?",
                     (
@@ -463,19 +464,24 @@ class AssetReviewRepo:
                         revision_id,
                     ),
                 ).fetchall()
-                conn.execute(
-                    "UPDATE asset_review_configuration_revisions "
-                    "SET status = 'retired', retired_at = ? "
-                    "WHERE owner_user_id = ? AND config_type = ? AND config_key = ? "
-                    "AND status = 'published' AND revision_id <> ?",
-                    (
-                        ts,
-                        revision["owner_user_id"],
-                        revision["config_type"],
-                        revision["config_key"],
-                        revision_id,
-                    ),
-                )
+                previous = []
+                for old_row in previous_rows:
+                    if revision["config_type"] == "configuration_schema":
+                        old_configuration = _decode_json_value(
+                            old_row["configuration_json"], {}
+                        )
+                        if (
+                            old_configuration.get("target_schema_version")
+                            != configuration.get("target_schema_version")
+                        ):
+                            continue
+                    previous.append(old_row)
+                    conn.execute(
+                        "UPDATE asset_review_configuration_revisions "
+                        "SET status = 'retired', retired_at = ? "
+                        "WHERE revision_id = ? AND status = 'published'",
+                        (ts, old_row["revision_id"]),
+                    )
                 for old in previous:
                     self._insert_configuration_event(
                         conn,
