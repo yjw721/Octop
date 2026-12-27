@@ -236,9 +236,9 @@ def test_asset_review_postgres_migrations_033_through_069() -> None:
             replay_migrations = {
                 version_number: path
                 for version_number, path in migrations
-                if version_number in {41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 68, 69}
+                if version_number in {41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 66, 67, 68, 69}
             }
-            for version_number in (41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 68, 69):
+            for version_number in (41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 66, 67, 68, 69):
                 with conn.transaction():
                     _apply_postgresql_migration(
                         conn, replay_migrations[version_number].read_text(encoding="utf-8")
