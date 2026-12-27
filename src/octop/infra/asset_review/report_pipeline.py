@@ -669,106 +669,102 @@ def propose_field_matches(
 def infer_document_scope(
     blocks: Sequence[SourceBlock],
 ) -> dict[str, Any]:
-    """Suggest report scope dimensions with explicit labels and traceable evidence.
-
-    Client/entrusting-party names are intentionally kept separate from the
-    appraisal subject. Every suggestion remains unconfirmed and carries the
-    source text, matched label and exact source locator.
-    """
-    keys = (
-        "subject_name_candidates",
-        "client_name_candidates",
-        "period_candidates",
-        "valuation_date_candidates",
-        "currency_candidates",
-        "consolidation_scope_candidates",
-    )
-    suggestions: dict[str, list[dict[str, Any]]] = {key: [] for key in keys}
+    """Suggest evidence-backed scope dimensions without applying them automatically."""
+    suggestions: dict[str, list[dict[str, Any]]] = {
+        "client_name_candidates": [],
+        "subject_name_candidates": [],
+        "period_candidates": [],
+        "valuation_date_candidates": [],
+        "currency_candidates": [],
+        "consolidation_scope_candidates": [],
+    }
     patterns = {
-        "subject_name_candidates": re.compile(
-            r"(被评估单位名称|被评估单位|评估对象|产权持有人)"
+        "client_name_candidates": re.compile(
+            r"(?:委托人名称|委托方名称|委托人)"
             r"\s*[:：=]\s*([^\n|；;，,]{2,100})"
         ),
-        "client_name_candidates": re.compile(
-            r"(委托人名称|委托人)\s*[:：=]\s*([^\n|；;，,]{2,100})"
+        "subject_name_candidates": re.compile(
+            r"(?:被评估单位名称|被评估单位|评估对象名称|评估对象|产权持有人名称|产权持有人)"
+            r"\s*[:：=]\s*([^\n|；;，,]{2,100})"
         ),
         "period_candidates": re.compile(
-            r"(报告期|评估期间|财务报表期间|会计期间)"
+            r"(?:报告期|评估期间|财务报表期间|会计期间)"
             r"\s*[:：=]\s*(FY?20\d{2}(?:[-/]20\d{2})?|20\d{2}年度)"
         ),
         "valuation_date_candidates": re.compile(
-            r"(评估基准日|评估基准日期|基准日)"
+            r"(?:评估基准日|评估基准日期|基准日)"
             r"\s*[:：=]\s*((?:19|20)\d{2}[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?)"
         ),
     }
-    currency_aliases = {
-        "CNY": ("人民币", "RMB", "CNY"),
-        "USD": ("美元", "USD", "US$"),
-        "HKD": ("港币", "港元", "HKD"),
-        "EUR": ("欧元", "EUR"),
-    }
-    currency_pattern = re.compile(
-        r"(?:币种|货币单位|金额单位)"
-        r"\s*[:：=]\s*(人民币|RMB|CNY|美元|USD|US\$|港币|港元|HKD|欧元|EUR)",
+    currency_label = re.compile(
+        r"(?:币种|货币|计价币种|currency)\s*[:：=]\s*"
+        r"(人民币|RMB|CNY|美元|USD|US\$|港币|港元|HKD|欧元|EUR)",
         re.IGNORECASE,
     )
-    consolidation_pattern = re.compile(
-        r"(合并口径|母公司口径|单体口径|个别报表口径)"
+    currency_amount = re.compile(
+        r"(?<![A-Za-z0-9])\d[\d,]*(?:\.\d+)?\s*"
+        r"(人民币万元|人民币元|人民币亿元|万元人民币|美元|港币|港元|欧元)"
     )
-
-    def add_candidate(
-        key: str,
-        value: str,
-        block: SourceBlock,
-        matched_label: str,
-    ) -> None:
-        normalized = value.strip().strip("。；;，,")
-        if not normalized:
-            return
-        candidate = {
-            "value": normalized,
-            "matched_label": matched_label,
-            "source_text": block.text[:2000],
-            "source_locator": dict(block.locator),
-        }
-        if not any(
-            item["value"] == normalized
-            and item["source_locator"] == candidate["source_locator"]
-            for item in suggestions[key]
-        ):
-            suggestions[key].append(candidate)
-
+    currency_codes = {
+        "人民币": "CNY",
+        "RMB": "CNY",
+        "CNY": "CNY",
+        "美元": "USD",
+        "USD": "USD",
+        "US$": "USD",
+        "港币": "HKD",
+        "港元": "HKD",
+        "HKD": "HKD",
+        "欧元": "EUR",
+        "EUR": "EUR",
+    }
+    consolidation_tokens = (
+        "合并口径",
+        "母公司口径",
+        "单体口径",
+        "个别报表口径",
+    )
     for block in blocks:
         for key, pattern in patterns.items():
             for match in pattern.finditer(block.text):
-                add_candidate(key, match.group(2), block, match.group(1))
-
-        for match in currency_pattern.finditer(block.text):
-            token = match.group(1).upper()
-            currency = next(
-                (
-                    code
-                    for code, aliases in currency_aliases.items()
-                    if any(token == alias.upper() for alias in aliases)
-                ),
-                "",
-            )
-            if currency:
-                label = re.split(r"[:：]", match.group(0), maxsplit=1)[0]
-                add_candidate("currency_candidates", currency, block, label)
-
-        for match in consolidation_pattern.finditer(block.text):
-            add_candidate(
-                "consolidation_scope_candidates",
-                match.group(1),
-                block,
-                "合并口径",
-            )
-
+                value = match.group(1).strip().strip("。；;，,")
+                if value and not any(
+                    item["value"] == value for item in suggestions[key]
+                ):
+                    suggestions[key].append(
+                        {"value": value, "source_locator": dict(block.locator)}
+                    )
+        currency_values = [
+            currency_codes[match.group(1).upper()]
+            if match.group(1).upper() in currency_codes
+            else currency_codes[match.group(1)]
+            for match in currency_label.finditer(block.text)
+        ]
+        currency_values.extend(
+            currency_codes[match.group(1)]
+            for match in currency_amount.finditer(block.text)
+        )
+        for currency in dict.fromkeys(currency_values):
+            if not any(
+                item["value"] == currency
+                for item in suggestions["currency_candidates"]
+            ):
+                suggestions["currency_candidates"].append(
+                    {"value": currency, "source_locator": dict(block.locator)}
+                )
+        for scope in consolidation_tokens:
+            if scope in block.text and not any(
+                item["value"] == scope
+                for item in suggestions["consolidation_scope_candidates"]
+            ):
+                suggestions["consolidation_scope_candidates"].append(
+                    {"value": scope, "source_locator": dict(block.locator)}
+                )
     return {
         **suggestions,
         "requires_professional_confirmation": True,
     }
+
 
 def _canonical(value: Any) -> str:
     if value is None:
