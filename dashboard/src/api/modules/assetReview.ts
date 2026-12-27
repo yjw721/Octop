@@ -1618,7 +1618,13 @@ export const assetReviewApi = {
     ),
   generateReportDraft: (
     projectId: string,
-    body: { template_id: string; subject_key?: string; period_key?: string },
+    body: {
+      template_id: string;
+      subject_key?: string;
+      period_key?: string;
+      currency?: string;
+      consolidation_scope?: string;
+    },
   ) =>
     request<{ report: AssetReviewReport }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/reports/generate`,
@@ -2451,6 +2457,8 @@ export interface AssetReviewReport {
   finalized_at?: number | null;
   subject_key?: string | null;
   period_key?: string | null;
+  currency?: string;
+  consolidation_scope?: string;
   file_sha256: string;
   byte_size: number;
   generation_summary: {
