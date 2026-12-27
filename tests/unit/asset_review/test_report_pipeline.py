@@ -754,3 +754,35 @@ def test_document_scope_inference_returns_candidates_without_auto_confirmation()
     assert suggestions["currency_candidates"][0]["value"] == "CNY"
     assert suggestions["consolidation_scope_candidates"][0]["value"] == "合并口径"
     assert suggestions["requires_professional_confirmation"] is True
+
+
+def test_confirmed_mapping_is_restricted_to_its_source_worksheet() -> None:
+    blocks = [
+        SourceBlock(
+            "项目名称 | 评估基准日",
+            {"sheet": "利润表", "row": 1, "cells": ["A1", "B1"]},
+            "row",
+        ),
+        SourceBlock(
+            "测试企业 | 2025-12-31",
+            {"sheet": "利润表", "row": 2, "cells": ["A2", "B2"]},
+            "row",
+        ),
+    ]
+    proposals = propose_field_matches(
+        blocks,
+        [
+            {
+                "field_code": "VALUATION_DATE",
+                "field_name": "评估基准日",
+                "mapping_configs": [
+                    {
+                        "aliases": ["评估基准日"],
+                        "extraction_method": "表格定位+表头匹配",
+                        "source_sheet_or_section": "基本信息",
+                    }
+                ],
+            }
+        ],
+    )
+    assert proposals == []
