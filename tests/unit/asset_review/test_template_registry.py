@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from io import BytesIO
+import zipfile
 
 from docx import Document
+
+import octop.infra.asset_review.template_registry as template_registry
 
 from octop.infra.asset_review.template_registry import (
     inspect_docx_template,
@@ -88,3 +91,47 @@ def test_variable_suggestions_use_canonical_codes_and_configured_name_columns() 
         "impairment_rate": ["FIELD_IMPAIRMENT_RATE"],
         "FIELD_IMPAIRMENT_RATE": ["FIELD_IMPAIRMENT_RATE"],
     }
+
+
+
+def test_inspect_docx_rejects_non_zip_payload() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="不是有效的 OOXML"):
+        inspect_docx_template(b"not-a-docx")
+
+
+def test_inspect_docx_rejects_archive_without_required_parts() -> None:
+    import pytest
+
+    output = BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("readme.txt", "not an OOXML document")
+
+    with pytest.raises(ValueError, match="缺少必要的 OOXML"):
+        inspect_docx_template(output.getvalue())
+
+
+def test_inspect_docx_rejects_unsafe_archive_paths() -> None:
+    import pytest
+
+    output = BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<document/>")
+        archive.writestr("../outside.xml", "unsafe")
+
+    with pytest.raises(ValueError, match="不安全的 ZIP 路径"):
+        inspect_docx_template(output.getvalue())
+
+
+def test_inspect_docx_enforces_compressed_size_limit(monkeypatch) -> None:
+    import pytest
+
+    document = Document()
+    output = BytesIO()
+    document.save(output)
+    monkeypatch.setattr(template_registry, "_MAX_DOCX_BYTES", 1)
+
+    with pytest.raises(ValueError, match="50 MiB 安全上限"):
+        inspect_docx_template(output.getvalue())
