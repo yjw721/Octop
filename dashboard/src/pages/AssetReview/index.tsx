@@ -379,6 +379,9 @@ export default function AssetReviewPage() {
     { title: "字段编码", dataIndex: "field_code", width: 180 },
     { title: "评估对象", dataIndex: "subject_key", width: 150 },
     { title: "期间", dataIndex: "period_key", width: 130 },
+    { title: "币种", dataIndex: "currency", width: 80 },
+    { title: "合并口径", dataIndex: "consolidation_scope", width: 110 },
+    { title: "来源优先级", dataIndex: "source_priority", width: 100 },
     {
       title: "事实值",
       dataIndex: "value",
