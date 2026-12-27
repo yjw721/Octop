@@ -11,6 +11,9 @@ from typing import Any
 _VARIABLE_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 _MAX_VARIABLES = 5000
 _MAX_PARAGRAPHS = 100_000
+_MAX_TABLES = 10_000
+_MAX_TABLE_CELLS = 250_000
+_MAX_VARIABLE_OCCURRENCES = 100_000
 _MAX_DOCX_BYTES = 50 * 1024 * 1024
 _MAX_DOCX_MEMBERS = 4096
 _MAX_DOCX_MEMBER_BYTES = 64 * 1024 * 1024
@@ -78,9 +81,11 @@ def inspect_docx_template(content: bytes) -> dict[str, Any]:
     headings: list[dict[str, Any]] = []
     paragraph_count = 0
     table_count = 0
+    table_cell_count = 0
+    variable_occurrence_count = 0
 
     def scan_container(container: Any, location: dict[str, Any]) -> None:
-        nonlocal paragraph_count, table_count
+        nonlocal paragraph_count, table_count, table_cell_count, variable_occurrence_count
         for index, paragraph in enumerate(container.paragraphs, 1):
             paragraph_count += 1
             if paragraph_count > _MAX_PARAGRAPHS:
@@ -99,6 +104,9 @@ def inspect_docx_template(content: bytes) -> dict[str, Any]:
                 name = match.group(1).strip()
                 if not name:
                     continue
+                variable_occurrence_count += 1
+                if variable_occurrence_count > _MAX_VARIABLE_OCCURRENCES:
+                    raise ValueError("DOCX 模板变量出现次数超过安全限制")
                 occurrences.setdefault(name, []).append(
                     {
                         **location,
@@ -108,8 +116,13 @@ def inspect_docx_template(content: bytes) -> dict[str, Any]:
                 )
         for table_index, table in enumerate(container.tables, 1):
             table_count += 1
+            if table_count > _MAX_TABLES:
+                raise ValueError("DOCX 模板表格数量超过安全限制")
             for row_index, row in enumerate(table.rows, 1):
                 for cell_index, cell in enumerate(row.cells, 1):
+                    table_cell_count += 1
+                    if table_cell_count > _MAX_TABLE_CELLS:
+                        raise ValueError("DOCX 模板表格单元格数量超过安全限制")
                     # Recurse into cells so placeholders inside nested tables are
                     # discovered with the same locator and safety accounting.
                     scan_container(
