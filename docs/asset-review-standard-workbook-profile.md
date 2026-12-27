@@ -17,8 +17,8 @@
 | `mapping_target_columns` | 映射目标字段编码列别名 |
 | `field_name_columns` | 字段名称列别名 |
 | `chapter_field_code_columns` | 报告章节引用字段列别名 |
-| `role_key_columns` | 各业务角色的记录身份列，按角色分别配置 |
-| `status_column_priority` | 源文件状态列的识别优先级 |
+| `role_key_columns` | 各业务角色的单列记录身份及别名 |\n| `role_composite_key_columns` | 多列联合身份，如模板 ID + 章节编码、词表类型 + 取值 |\n| `reference_columns` | 来源角色、目标角色与引用列的配置 |\n| `reference_prefixes` | 混合引用列中各目标角色的 ID 前缀过滤 |
+| `status_column_priority` | 源文件状态列的识别优先级（含验收指标“是否通过”） |
 | `key_column_tokens` | 未配置角色身份列时使用的通用候选标识 |
 | `max_workbook_bytes` | 工作簿原始字节数上限 |
 | `max_sheets` | 工作表数量上限 |
