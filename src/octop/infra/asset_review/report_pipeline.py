@@ -103,8 +103,8 @@ def apply_confirmed_field_mapping(
 
     if "日期" in data_type_rule and "iso8601" in data_type_rule.casefold():
         date_patterns = (
-            (r"^(\\d{4})年(\\d{1,2})月(\\d{1,2})日?$",),
-            (r"^(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})$",),
+            (r"^(\d{4})年(\d{1,2})月(\d{1,2})日?$",),
+            (r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$",),
         )
         normalized_date = None
         for (pattern,) in date_patterns:
@@ -120,7 +120,7 @@ def apply_confirmed_field_mapping(
         elif result_value:
             audit["warning"] = "来源日期无法识别为明确日期，保留原值"
 
-    normalized_conversion = re.sub(r"\\s+", "", conversion_rule).casefold()
+    normalized_conversion = re.sub(r"\s+", "", conversion_rule).casefold()
     if (
         "元转换为万元" in conversion_rule
         and (
