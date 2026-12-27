@@ -147,11 +147,12 @@ def validate_json_schema(
                 elif not comparison(len(instance), limit):
                     add(f"{keyword}_violated", path, f"Array violates {keyword}.")
         if schema.get("uniqueItems") is True:
-            serialized = [
-                json.dumps(item, ensure_ascii=False, sort_keys=True, allow_nan=False)
-                for item in instance
-            ]
-            if len(serialized) != len(set(serialized)):
+            has_duplicates = any(
+                _json_values_equal(instance[index], instance[previous])
+                for index in range(len(instance))
+                for previous in range(index)
+            )
+            if has_duplicates:
                 add("unique_items_violated", path, "Array items must be unique.")
         item_schema = schema.get("items")
         if item_schema is not None:
