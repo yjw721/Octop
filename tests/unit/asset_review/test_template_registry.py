@@ -55,7 +55,7 @@ def test_inspect_docx_collects_variables_from_body_tables_headers_footers_and_te
     }
     assert names["client_name"]["occurrence_count"] == 1
     assert names["text_box_field"]["occurrence_count"] == 1
-    assert names["text_box_field"]["occurrences"][0]["textbox_paragraph"] == 1
+    assert names["text_box_field"]["locations"][0]["textbox_paragraph"] == 1
     assert result["structure"]["table_count"] == 1
     assert any(item["text"] == "评估基本事项" for item in result["structure"]["headings"])
 
