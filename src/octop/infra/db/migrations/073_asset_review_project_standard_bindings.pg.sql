@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS asset_review_project_standard_bindings (
     binding_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES asset_review_projects(project_id) ON DELETE RESTRICT,
+    binding_sequence BIGINT NOT NULL CHECK (binding_sequence > 0),
     package_id TEXT NOT NULL REFERENCES asset_review_standard_packages(package_id) ON DELETE RESTRICT,
     package_version_number INTEGER NOT NULL CHECK (package_version_number > 0),
     source_sha256 TEXT NOT NULL,
@@ -19,8 +20,11 @@ CREATE TABLE IF NOT EXISTS asset_review_project_standard_bindings (
     )
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_review_project_standard_bindings_sequence
+    ON asset_review_project_standard_bindings(project_id, binding_sequence);
+
 CREATE INDEX IF NOT EXISTS idx_asset_review_project_standard_bindings_history
-    ON asset_review_project_standard_bindings(project_id, bound_at DESC, binding_id DESC);
+    ON asset_review_project_standard_bindings(project_id, binding_sequence DESC);
 
 CREATE INDEX IF NOT EXISTS idx_asset_review_project_standard_bindings_package
     ON asset_review_project_standard_bindings(package_id, project_id);
