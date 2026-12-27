@@ -30,6 +30,7 @@ import type {
 import PageShell from "../../layouts/PageShell";
 import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
 import ConfigurationRegistryPanel from "./ConfigurationRegistryPanel";
+import ProjectConfigurationsPanel from "./ProjectConfigurationsPanel";
 import StandardPackagesPanel from "./StandardPackagesPanel";
 import ReportTemplatesPanel from "./ReportTemplatesPanel";
 import ReportsPanel from "./ReportsPanel";
@@ -605,6 +606,11 @@ export default function AssetReviewPage() {
       <StandardPackagesPanel />
       {selected ? (
         <>
+          <ProjectConfigurationsPanel
+            projectId={selected.project_id}
+            ownerUserId={selected.owner_user_id}
+            canManage={selected.member_role === "project_owner" || selected.member_role === "admin"}
+          />
           <ProjectMembersPanel
             projectId={selected.project_id}
             canManage={selected.member_role === "project_owner" || selected.member_role === "admin"}
