@@ -356,7 +356,7 @@ def test_json_schema_integer_accepts_integral_numbers_but_not_booleans(
     [
         r"(a+)+$",
         r"(a|aa)+$",
-        r"\\1",
+        r"\1",
         r"(?=a)a",
         "a" * 257,
         r"a*a*b",
@@ -414,3 +414,36 @@ def test_schema_definition_accepts_bounded_date_pattern() -> None:
     )
 
     assert result.passed
+
+def test_schema_definition_rejects_excessive_nesting() -> None:
+    nested: dict[str, object] = {"type": "string"}
+    for index in range(66):
+        nested = {
+            "type": "object",
+            "properties": {f"level_{index}": nested},
+        }
+    result = ConfigurationSchemaRegistry().validate(
+        config_type="configuration_schema",
+        schema_version=1,
+        configuration={
+            "target_config_type": "deep_schema",
+            "target_schema_version": 1,
+            "json_schema": nested,
+        },
+    )
+
+    assert not result.passed
+    assert "schema_depth_exceeded" in {item["code"] for item in result.diagnostics}
+
+
+def test_json_schema_runtime_rejects_excessive_instance_nesting() -> None:
+    schema: dict[str, object] = {"type": "string"}
+    instance: object = "leaf"
+    for index in range(66):
+        key = f"level_{index}"
+        schema = {"type": "object", "properties": {key: schema}}
+        instance = {key: instance}
+
+    diagnostics = validate_json_schema(instance, schema)
+
+    assert "schema_depth_exceeded" in {item["code"] for item in diagnostics}
