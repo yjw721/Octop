@@ -99,3 +99,10 @@
 - 01–17 与 20 主题以责任行定位表头并跳过第 6 行虚拟示例。
 - 报告章节按模板 ID + 章节编码去重；受控词表按词表类型 + 取值去重。
 - 混合规则引用按 RULE-/STD- 前缀精确落到 CEL 与准则规则；CEL 运行时数据路径不误报为 Field Code。
+
+
+### 专业规则技术状态隔离验收
+
+- CEL/计算规则导入后必须为 `technical_state=pending`，不得因系统专业复核通过而自动变成技术通过。
+- 非规则标准数据为 `not_applicable`。
+- 后续规则执行引擎只允许消费 `technical_state=passed` 的规则；pending/failed 必须跳过并记录原因。
