@@ -35,6 +35,8 @@ class ExtractionProposal:
     matched_alias: str
     confidence: float = 0.65
     status: str = "pending"
+    context_locator: dict[str, Any] | None = None
+    context_text: str = ""
 
 
 def _decode(data: bytes) -> str:
@@ -346,8 +348,31 @@ def propose_field_matches(
     blocks: Sequence[SourceBlock],
     dictionary: Sequence[Mapping[str, Any]],
 ) -> list[ExtractionProposal]:
-    """Suggest field matches from configured aliases; never confirm automatically."""
+    """Suggest pending facts from configured text labels and confirmed table mappings."""
     proposals: list[ExtractionProposal] = []
+    table_rows: dict[str, list[tuple[SourceBlock, list[str], list[str]]]] = defaultdict(list)
+    for block in blocks:
+        locator = block.locator
+        sheet = str(locator.get("sheet") or "")
+        cells = locator.get("cells")
+        if not sheet or not isinstance(cells, list) or not cells:
+            continue
+        values = [part.strip() for part in block.text.split(" | ")]
+        if len(values) == len(cells):
+            table_rows[sheet].append((block, values, [str(cell) for cell in cells]))
+    for rows in table_rows.values():
+        rows.sort(key=lambda item: int(item[0].locator.get("row") or 0))
+
+    def excel_column_number(coordinate: str) -> int | None:
+        match = re.match(r"^([A-Z]+)", coordinate.upper())
+        if match is None:
+            return None
+        number = 0
+        for character in match.group(1):
+            number = number * 26 + ord(character) - 64
+        return number
+
+    seen: set[tuple[str, str, str]] = set()
     for field in dictionary:
         code = str(field.get("field_code") or field.get("字段编码") or "").strip()
         if not code:
@@ -364,25 +389,117 @@ def propose_field_matches(
             key=len,
             reverse=True,
         )
+        mapping_configs = field.get("mapping_configs") or []
+        extraction_methods = [
+            str(config.get("extraction_method") or "")
+            for config in mapping_configs
+            if isinstance(config, Mapping)
+        ]
+        header_mode = any("表头匹配" in method or "header match" in method.casefold()
+                          for method in extraction_methods)
+        row_label_mode = any(
+            "行标签匹配" in method or "row label" in method.casefold()
+            for method in extraction_methods
+        )
+
         for block in blocks:
             for alias in normalized_aliases:
-                match = re.search(
+                inline_match = re.search(
                     re.escape(alias) + r"\s*[:：=]\s*([^\n|；;]{1,240})",
                     block.text,
                     re.IGNORECASE,
                 )
-                if match:
-                    primary_name = str(field.get("field_name") or "").strip()
-                    confidence = 0.85 if alias == primary_name else 0.72
-                    proposals.append(
-                        ExtractionProposal(
-                            code,
-                            match.group(1).strip(),
-                            dict(block.locator),
-                            alias,
-                            confidence=confidence,
+                if inline_match:
+                    key = (code, str(block.locator), alias)
+                    if key not in seen:
+                        primary_name = str(field.get("field_name") or "").strip()
+                        confidence = 0.85 if alias == primary_name else 0.72
+                        proposals.append(
+                            ExtractionProposal(
+                                code,
+                                inline_match.group(1).strip(),
+                                dict(block.locator),
+                                alias,
+                                confidence=confidence,
+                            )
                         )
-                    )
+                        seen.add(key)
+                    break
+
+                sheet = str(block.locator.get("sheet") or "")
+                cells = block.locator.get("cells")
+                rows = table_rows.get(sheet, [])
+                if not sheet or not isinstance(cells, list) or not rows:
+                    continue
+                current_values = block.text.split(" | ")
+                if len(current_values) != len(cells):
+                    continue
+                alias_indexes = [
+                    index
+                    for index, value in enumerate(current_values)
+                    if alias.casefold() in value.strip().casefold()
+                ]
+                if not alias_indexes:
+                    continue
+
+                if header_mode:
+                    row_number = int(block.locator.get("row") or 0)
+                    for alias_index in alias_indexes:
+                        column_number = excel_column_number(str(cells[alias_index]))
+                        if column_number is None:
+                            continue
+                        for value_block, value_cells, value_coordinates in rows:
+                            value_row = int(value_block.locator.get("row") or 0)
+                            if value_row <= row_number:
+                                continue
+                            candidate = ""
+                            for cell_value, coordinate in zip(
+                                value_cells, value_coordinates, strict=False
+                            ):
+                                if excel_column_number(coordinate) == column_number:
+                                    candidate = cell_value.strip()
+                                    break
+                            if not candidate:
+                                continue
+                            key = (code, str(value_block.locator), alias)
+                            if key in seen:
+                                continue
+                            proposals.append(
+                                ExtractionProposal(
+                                    code,
+                                    candidate,
+                                    dict(value_block.locator),
+                                    alias,
+                                    confidence=0.82,
+                                    context_locator=dict(block.locator),
+                                    context_text=block.text,
+                                )
+                            )
+                            seen.add(key)
+                    break
+
+                if row_label_mode:
+                    for alias_index in alias_indexes:
+                        if alias_index + 1 >= len(current_values):
+                            continue
+                        candidate = current_values[alias_index + 1].strip()
+                        if not candidate:
+                            continue
+                        key = (code, str(block.locator), alias)
+                        if key in seen:
+                            continue
+                        proposals.append(
+                            ExtractionProposal(
+                                code,
+                                candidate,
+                                dict(block.locator),
+                                alias,
+                                confidence=0.84,
+                                context_locator=dict(block.locator),
+                                context_text=block.text,
+                            )
+                        )
+                        seen.add(key)
                     break
     return proposals
 
