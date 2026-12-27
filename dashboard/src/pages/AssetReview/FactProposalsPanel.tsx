@@ -272,6 +272,16 @@ export default function FactProposalsPanel({
       },
     },
     {
+      title: "源位置",
+      width: 240,
+      render: (_, row) => {
+        const mapping = row.scope_metadata?.institution_mapping as
+          | Record<string, unknown>
+          | undefined;
+        return String(mapping?.source_location ?? "未限定");
+      },
+    },
+    {
       title: "机构源字段",
       width: 180,
       render: (_, row) => {
