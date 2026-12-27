@@ -445,6 +445,8 @@ export interface AssetReviewFactProposal {
   source_locator: Record<string, unknown>;
   source_text: string;
   status: "pending" | "confirmed" | "rejected";
+  revision_number?: number;
+  revision_rationale?: string;
   fact_version_id?: string | null;
   review_comment: string;
   created_at: number;
