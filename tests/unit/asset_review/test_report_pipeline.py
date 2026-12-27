@@ -207,8 +207,8 @@ def test_source_extraction_validates_docx_container_and_extracts_table_locations
     document.save(output)
 
     blocks = extract_source_blocks("source.docx", output.getvalue())
-    assert blocks[0].locator == {"paragraph": 1}
-    assert blocks[1].locator == {"table": 1, "row": 1}
+    assert blocks[0].locator == {"paragraph": 1, "section": ""}
+    assert blocks[1].locator == {"table": 1, "row": 1, "section": ""}
     assert blocks[1].text == "营业收入 | 1200"
 
 
