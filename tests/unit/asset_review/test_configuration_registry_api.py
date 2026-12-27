@@ -117,6 +117,23 @@ async def test_configuration_registry_api_lifecycle_and_project_binding(
         assert detail["revision"]["status"] == "published"
         assert len(detail["validation_runs"]) == 1
 
+        rollback = await asset_review.rollback_configuration_revision(
+            revision_id, server=server, user=admin
+        )
+        assert rollback["revision"]["version"] == 2
+        assert rollback["revision"]["status"] == "draft"
+        retired = await asset_review.retire_configuration_revision(
+            revision_id,
+            asset_review.ConfigurationLifecycleComment(comment="retired after rollback"),
+            server=server,
+            user=admin,
+        )
+        assert retired["revision"]["status"] == "retired"
+        historical = await asset_review.get_configuration_revision(
+            revision_id, server=server, user=admin
+        )
+        assert historical["revision"]["status"] == "retired"
+
         schema_body = asset_review.ConfigurationRevisionCreate(
             owner_user_id=owner_id,
             config_type="configuration_schema",
