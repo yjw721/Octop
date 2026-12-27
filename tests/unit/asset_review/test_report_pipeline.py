@@ -427,3 +427,29 @@ def test_final_docx_renderer_rejects_unmapped_chapter_heading() -> None:
                 }
             ],
         )
+
+
+def test_draft_and_final_report_artifacts_are_stored_separately(
+    tmp_path, monkeypatch
+) -> None:
+    from octop.infra.asset_review.storage import (
+        delete_report,
+        read_report,
+        write_report,
+    )
+
+    monkeypatch.setenv("OCTOP_ASSET_REVIEW_STORAGE_DIR", str(tmp_path / "private"))
+    project_id = "01ARZ3NDEKTSV4RRFFQ69G5FAZ"
+    report_id = "01ARZ3NDEKTSV4RRFFQ69G5FB"
+    draft = b"draft report"
+    final = b"final report"
+    assert write_report(project_id, report_id, draft) == (
+        f"reports/{project_id}/{report_id}.docx"
+    )
+    assert write_report(project_id, report_id, final, stage="final") == (
+        f"reports/{project_id}/{report_id}-final.docx"
+    )
+    assert read_report(project_id, report_id) == draft
+    assert read_report(project_id, report_id, stage="final") == final
+    delete_report(project_id, report_id, stage="final")
+    assert read_report(project_id, report_id) == draft
