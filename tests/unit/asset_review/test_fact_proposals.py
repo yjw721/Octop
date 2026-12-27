@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from hashlib import sha256
 from types import SimpleNamespace
 
@@ -385,6 +386,13 @@ def test_document_parse_claim_is_atomic_and_failed_parses_are_retryable(
     _, repo, _, _, document_id, _ = _proposal_context(tmp_path, monkeypatch)
 
     assert repo.claim_document_parse(document_id) == {"state": "parsed"}
+    with pytest.raises(sqlite3.IntegrityError):
+        with repo._db.transaction() as conn:
+            conn.execute(
+                "UPDATE asset_review_documents SET parse_status = 'parsing' "
+                "WHERE document_id = ?",
+                (document_id,),
+            )
     first_claim = repo.claim_document_parse(document_id, retry_parsed=True)
     assert first_claim is not None
     assert first_claim["state"] == "claimed"
