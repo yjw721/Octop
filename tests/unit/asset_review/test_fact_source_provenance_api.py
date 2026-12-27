@@ -323,11 +323,16 @@ def test_document_parser_retries_transient_io_errors(
     monkeypatch.setattr(asset_review_api, "read_source", transient_read)
     expected_hash = sha256(b"项目名称：甲公司").hexdigest()
     serialized, extracted_key = _parse_document_artifact(
-        document_id, "source.txt", expected_hash
+        document_id,
+        "source.txt",
+        expected_hash,
+        "01ARZ3NDEKTSV4RRFFQ69G5FA0",
     )
     assert attempts["count"] == 2
     assert serialized[0]["text"] == "项目名称：甲公司"
-    assert extracted_key == f"{document_id}/extracted.json"
+    assert extracted_key == (
+        f"{document_id}/extracted-01ARZ3NDEKTSV4RRFFQ69G5FA0.json"
+    )
 
 
 @pytest.mark.asyncio
@@ -353,7 +358,8 @@ async def test_document_parse_repairs_incomplete_persisted_extraction(
         )
         assert result["parse_status"] == "parsed"
         assert result["reused"] is False
-        blocks = read_extracted(document_id)
+        document = repo.get_document(document_id)
+        blocks = read_extracted(document_id, document["extracted_key"])
         assert blocks == [
             {
                 "text": "项目名称：甲公司",
