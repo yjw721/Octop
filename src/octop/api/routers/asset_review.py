@@ -1424,21 +1424,47 @@ async def propose_document_facts(
             )
         )
 
-    matched_field_codes = {item.field_code for item in proposals}
-    unmatched_required_mappings = [
-        {
-            "mapping_code": item.get("mapping_code"),
-            "field_code": item.get("target_field_code"),
-            "source_file_type": item.get("source_file_type"),
-            "source_sheet_or_section": item.get("source_sheet_or_section"),
-            "source_location": item.get("source_location"),
-            "sample_file_id": item.get("sample_file_id"),
-            "applicable_conditions": item.get("applicable_conditions"),
-            "source_type_match": item.get("source_type_match"),
-        }
-        for item in required_mappings
-        if str(item.get("target_field_code") or "") not in matched_field_codes
-    ]
+    unmatched_required_mappings = []
+    for mapping in required_mappings:
+        target_code = str(mapping.get("target_field_code") or "")
+        source_scope = str(mapping.get("source_sheet_or_section") or "")
+        matched = any(
+            proposal.field_code == target_code
+            and proposal.matched_alias in (mapping.get("aliases") or [])
+            and bool(mapping.get("source_type_match"))
+            and (
+                not source_scope
+                or not (
+                    proposal.source_locator.get("sheet")
+                    or proposal.source_locator.get("section")
+                )
+                or source_scope.casefold()
+                in str(
+                    proposal.source_locator.get("sheet")
+                    or proposal.source_locator.get("section")
+                    or ""
+                ).casefold()
+                or str(
+                    proposal.source_locator.get("sheet")
+                    or proposal.source_locator.get("section")
+                    or ""
+                ).casefold() in source_scope.casefold()
+            )
+            for proposal in proposals
+        )
+        if not matched:
+            unmatched_required_mappings.append(
+                {
+                    "mapping_code": mapping.get("mapping_code"),
+                    "field_code": target_code,
+                    "source_file_type": mapping.get("source_file_type"),
+                    "source_sheet_or_section": source_scope,
+                    "source_location": mapping.get("source_location"),
+                    "sample_file_id": mapping.get("sample_file_id"),
+                    "applicable_conditions": mapping.get("applicable_conditions"),
+                    "source_type_match": mapping.get("source_type_match"),
+                }
+            )
     return {
         "document_id": document_id,
         "standard_binding_id": binding["binding_id"],
