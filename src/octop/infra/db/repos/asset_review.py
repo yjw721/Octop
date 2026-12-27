@@ -2146,6 +2146,13 @@ class AssetReviewRepo:
                 ),
             )
             conn.execute(
+                "UPDATE asset_review_reports SET is_stale = TRUE, "
+                "stale_reason = '报告模板字段映射发生变化，报告快照需重新核验', "
+                "stale_at = ? WHERE template_id = ? AND workflow_status IN "
+                "('drafting', 'rectification', 'submitted', 'in_review', 'approved')",
+                (ts, template_id),
+            )
+            conn.execute(
                 "INSERT INTO asset_review_template_events "
                 "(event_id, template_id, variable_id, event_type, payload_json, actor_user_id, created_at) "
                 "VALUES (?, ?, ?, 'variable_mapping_reviewed', ?, ?, ?)",
