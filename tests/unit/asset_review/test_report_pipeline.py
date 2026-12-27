@@ -866,8 +866,17 @@ def test_docx_template_render_fills_body_tables_headers_footers_and_textboxes() 
     document.sections[0].header.paragraphs[0].text = "报告：{{report_no}}"
     document.sections[0].footer.paragraphs[0].text = "基准日：{{valuation_date}}"
 
+    template_bytes = _document_bytes(document)
+    unresolved = unresolved_docx_variables(template_bytes, {}, {})
+    assert {
+        "client_name",
+        "subject_name",
+        "report_no",
+        "valuation_date",
+    }.issubset(unresolved)
+
     output = render_docx_template(
-        _document_bytes(document),
+        template_bytes,
         {
             "CLIENT": "甲方公司",
             "SUBJECT": "乙方公司",
