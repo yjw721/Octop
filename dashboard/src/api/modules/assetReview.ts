@@ -1022,6 +1022,10 @@ export const assetReviewApi = {
       dictionary_count: number;
       proposal_count: number;
       scope_suggestions: {
+        client_name_candidates: Array<{
+          value: string;
+          source_locator: Record<string, unknown>;
+        }>;
         subject_name_candidates: Array<{
           value: string;
           matched_label: string;
