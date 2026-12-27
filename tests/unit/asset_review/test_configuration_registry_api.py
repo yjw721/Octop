@@ -104,6 +104,14 @@ async def test_configuration_registry_api_lifecycle_and_project_binding(
             user=admin,
         )
         assert binding["binding"]["configuration_snapshot"] == {"sections": ["overview"]}
+        current_binding = await asset_review.get_project_configuration_binding(
+            project["project_id"],
+            "report_template",
+            "goodwill_report",
+            server=server,
+            user=admin,
+        )
+        assert current_binding["binding"]["binding_id"] == binding["binding"]["binding_id"]
         listed = await asset_review.list_project_configuration_bindings(
             project["project_id"],
             server=server,
