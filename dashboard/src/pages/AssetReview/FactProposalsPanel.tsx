@@ -167,6 +167,12 @@ export default function FactProposalsPanel({
     { title: "合并口径", dataIndex: "consolidation_scope", width: 110 },
     { title: "来源优先级", dataIndex: "source_priority", width: 100 },
     {
+      title: "修订版本",
+      dataIndex: "revision_number",
+      width: 90,
+      render: (value: number | undefined) => `v${(value ?? 0) + 1}`,
+    },
+    {
       title: "候选值",
       dataIndex: "candidate_value",
       width: 180,
@@ -218,7 +224,7 @@ export default function FactProposalsPanel({
     {
       title: "操作",
       key: "actions",
-      width: 150,
+      width: 240,
       render: (_, row) => row.status === "pending" && canReview ? (
         <Space>
           <Button
