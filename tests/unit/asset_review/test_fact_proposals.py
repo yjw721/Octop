@@ -100,7 +100,18 @@ def _proposal_context(tmp_path, monkeypatch):
     return pool, repo, user_id, str(project["project_id"]), document_id, binding
 
 
-def _create_proposal(repo, user_id, project_id, document_id, binding):
+def _create_proposal(
+    repo,
+    user_id,
+    project_id,
+    document_id,
+    binding,
+    *,
+    currency="",
+    consolidation_scope="",
+    source_priority=0,
+    scope_metadata=None,
+):
     return repo.create_fact_proposal(
         project_id=project_id,
         source_document_id=document_id,
@@ -116,6 +127,10 @@ def _create_proposal(repo, user_id, project_id, document_id, binding):
         source_locator={"line": 1},
         source_text="评估基准日：2026-06-30",
         created_by=user_id,
+        currency=currency,
+        consolidation_scope=consolidation_scope,
+        source_priority=source_priority,
+        scope_metadata=scope_metadata or {},
     )
 
 
@@ -126,8 +141,28 @@ def test_fact_proposal_is_idempotent_and_confirmation_creates_confirmed_fact(
         tmp_path, monkeypatch
     )
     try:
-        first = _create_proposal(repo, user_id, project_id, document_id, binding)
-        repeated = _create_proposal(repo, user_id, project_id, document_id, binding)
+        first = _create_proposal(
+            repo,
+            user_id,
+            project_id,
+            document_id,
+            binding,
+            currency="CNY",
+            consolidation_scope="合并口径",
+            source_priority=80,
+            scope_metadata={"reporting_entity": "母公司及子公司"},
+        )
+        repeated = _create_proposal(
+            repo,
+            user_id,
+            project_id,
+            document_id,
+            binding,
+            currency="CNY",
+            consolidation_scope="合并口径",
+            source_priority=80,
+            scope_metadata={"reporting_entity": "母公司及子公司"},
+        )
         assert first["proposal_id"] == repeated["proposal_id"]
         assert first["status"] == "pending"
 
@@ -143,6 +178,10 @@ def test_fact_proposal_is_idempotent_and_confirmation_creates_confirmed_fact(
         assert fact is not None
         assert fact["status"] == "confirmed"
         assert fact["value"] == "2026-06-30"
+        assert fact["currency"] == "CNY"
+        assert fact["consolidation_scope"] == "合并口径"
+        assert fact["source_priority"] == 80
+        assert fact["scope_metadata"] == {"reporting_entity": "母公司及子公司"}
         events = repo.list_fact_proposal_events(first["proposal_id"])
         assert [event["event_type"] for event in reversed(events)] == [
             "created",
