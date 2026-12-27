@@ -32,6 +32,8 @@ def build_chapter_context(
     facts: Sequence[Mapping[str, Any]],
     subject_key: str | None = None,
     period_key: str | None = None,
+    currency: str = "",
+    consolidation_scope: str = "",
 ) -> list[dict[str, Any]]:
     """Use only confirmed chapter rows matching both template code and business type."""
     configured: list[dict[str, Any]] = []
@@ -96,6 +98,11 @@ def build_chapter_context(
         if fact.get("status") == "confirmed"
         and (subject_key is None or str(fact.get("subject_key") or "") == subject_key)
         and (period_key is None or str(fact.get("period_key") or "") == period_key)
+        and (not currency or str(fact.get("currency") or "").upper() == currency.upper())
+        and (
+            not consolidation_scope
+            or str(fact.get("consolidation_scope") or "") == consolidation_scope
+        )
     ]
     available = {str(fact.get("field_code")) for fact in usable if fact.get("field_code")}
     return [
@@ -122,6 +129,8 @@ def resolve_template_values(
     *,
     subject_key: str | None = None,
     period_key: str | None = None,
+    currency: str = "",
+    consolidation_scope: str = "",
 ) -> tuple[dict[str, str], dict[str, Any], list[dict[str, Any]]]:
     """Resolve a mapped variable only when exactly one confirmed fact matches."""
     grouped: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
@@ -131,6 +140,10 @@ def resolve_template_values(
         if subject_key is not None and str(fact.get("subject_key") or "") != subject_key:
             continue
         if period_key is not None and str(fact.get("period_key") or "") != period_key:
+            continue
+        if currency and str(fact.get("currency") or "").upper() != currency.upper():
+            continue
+        if consolidation_scope and str(fact.get("consolidation_scope") or "") != consolidation_scope:
             continue
         code = str(fact.get("field_code") or "")
         if code:
