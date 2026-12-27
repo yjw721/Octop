@@ -1024,22 +1024,38 @@ export const assetReviewApi = {
       scope_suggestions: {
         subject_name_candidates: Array<{
           value: string;
+          matched_label: string;
+          source_text: string;
+          source_locator: Record<string, unknown>;
+        }>;
+        client_name_candidates: Array<{
+          value: string;
+          matched_label: string;
+          source_text: string;
           source_locator: Record<string, unknown>;
         }>;
         period_candidates: Array<{
           value: string;
+          matched_label: string;
+          source_text: string;
           source_locator: Record<string, unknown>;
         }>;
         valuation_date_candidates: Array<{
           value: string;
+          matched_label: string;
+          source_text: string;
           source_locator: Record<string, unknown>;
         }>;
         currency_candidates: Array<{
           value: string;
+          matched_label: string;
+          source_text: string;
           source_locator: Record<string, unknown>;
         }>;
         consolidation_scope_candidates: Array<{
           value: string;
+          matched_label: string;
+          source_text: string;
           source_locator: Record<string, unknown>;
         }>;
         requires_professional_confirmation: boolean;
