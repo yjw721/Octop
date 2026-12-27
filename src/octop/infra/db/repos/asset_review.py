@@ -715,6 +715,25 @@ class AssetReviewRepo:
         result["schema_snapshot"] = schema_snapshot_value
         return result
 
+    def get_project_configuration_binding_by_key(
+        self,
+        project_id: str,
+        *,
+        config_type: str,
+        config_key: str,
+    ) -> dict[str, Any] | None:
+        """Resolve the most recently bound immutable revision for a project key."""
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT binding_id FROM asset_review_project_config_bindings "
+                "WHERE project_id = ? AND config_type = ? AND config_key = ? "
+                "ORDER BY bound_at DESC, binding_id DESC LIMIT 1",
+                (project_id, config_type, config_key),
+            ).fetchone()
+        if row is None:
+            return None
+        return self.get_project_configuration_binding(str(row["binding_id"]))
+
     def list_project_configuration_bindings(
         self,
         project_id: str,
