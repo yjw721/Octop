@@ -534,9 +534,10 @@ def render_docx_with_chapter_sections(
         if not section_name or not content:
             raise ValueError("every finalized report section must have a title and accepted content")
         key = normalize_heading(section_name)
-        candidates = styled_headings.get(key) or headings.get(key, [])
-        index = used[key]
-        if index >= len(candidates):
+        preferred = styled_headings.get(key, [])
+        candidates = preferred or headings.get(key, [])
+        index = used[key] if preferred else len(candidates) - 1 - used[key]
+        if index < 0 or index >= len(candidates):
             raise ValueError(
                 f"report template heading not found for section {section.get('section_code')}: "
                 f"{section_name}"
