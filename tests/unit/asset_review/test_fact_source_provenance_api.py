@@ -283,13 +283,16 @@ async def test_document_parse_endpoint_rejects_an_active_parse_claim(
         tmp_path, monkeypatch
     )
     try:
-        assert repo.claim_document_parse(document_id) == "claimed"
+        claim = repo.claim_document_parse(document_id)
+        assert claim is not None and claim["state"] == "claimed"
         with pytest.raises(HTTPException) as active:
             await parse_project_document(
                 document_id, server=server, user=_user(user_id)
             )
         assert active.value.status_code == 409
-        assert repo.get_document(document_id)["parse_status"] == "parsing"
+        document = repo.get_document(document_id)
+        assert document["parse_status"] == "pending"
+        assert document["parse_claim_token"] == claim["token"]
     finally:
         pool.close()
 
