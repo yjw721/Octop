@@ -1015,7 +1015,7 @@ export const assetReviewApi = {
     requestBlob(
       `/asset-review/standards/packages/${encodeURIComponent(packageId)}/source`,
     ),
-  importStandardWorkbook: (file: File) =>
+  importStandardWorkbook: (file: File, expectedProfileSha256?: string) =>
     request<{ package: AssetReviewStandardPackage; duplicate: boolean }>(
       "/asset-review/standards/packages/import",
       {
@@ -1024,6 +1024,9 @@ export const assetReviewApi = {
         headers: {
           "Content-Type": "application/octet-stream",
           "X-Asset-Review-Filename": encodeURIComponent(file.name),
+          ...(expectedProfileSha256
+            ? { "X-Asset-Review-Profile-SHA256": expectedProfileSha256 }
+            : {}),
         },
       },
     ),
