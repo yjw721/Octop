@@ -1021,6 +1021,16 @@ export const assetReviewApi = {
       standard_binding_id: string;
       dictionary_count: number;
       proposal_count: number;
+      unmatched_required_mappings: Array<{
+        mapping_code?: string;
+        field_code: string;
+        source_file_type?: string;
+        source_sheet_or_section?: string;
+        source_location?: string;
+        sample_file_id?: string;
+        applicable_conditions?: string;
+        source_type_match?: boolean;
+      }>;
       scope_suggestions: {
         client_name_candidates: Array<{
           value: string;
