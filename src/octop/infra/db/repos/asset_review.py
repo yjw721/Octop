@@ -238,22 +238,22 @@ class AssetReviewRepo:
     def list_configuration_revisions(
         self,
         *,
-        owner_user_id: int,
+        owner_user_id: int | None = None,
         config_type: str | None = None,
         config_key: str | None = None,
     ) -> list[dict[str, Any]]:
-        sql = (
-            "SELECT revision_id FROM asset_review_configuration_revisions "
-            "WHERE owner_user_id = ?"
-        )
-        params: list[Any] = [owner_user_id]
+        sql = "SELECT revision_id FROM asset_review_configuration_revisions WHERE 1 = 1"
+        params: list[Any] = []
+        if owner_user_id is not None:
+            sql += " AND owner_user_id = ?"
+            params.append(owner_user_id)
         if config_type is not None:
             sql += " AND config_type = ?"
             params.append(config_type)
         if config_key is not None:
             sql += " AND config_key = ?"
             params.append(config_key)
-        sql += " ORDER BY config_type, config_key, version DESC"
+        sql += " ORDER BY owner_user_id, config_type, config_key, version DESC"
         with self._db.connect() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()
         revisions = []
