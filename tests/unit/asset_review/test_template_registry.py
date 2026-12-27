@@ -228,9 +228,9 @@ def test_inspect_docx_recognizes_goodwill_report_and_explanation_placeholders() 
         "{{goodwill_book_balance}}"
     )
     table = document.add_table(rows=1, cols=3)
-    table.cell(0, 0).text = "{{pre2_revenue}}"
-    table.cell(0, 1).text = "{{pre1_revenue}}"
-    table.cell(0, 2).text = "{{base_revenue}}"
+    table.cell(0, 0).text = "{{pre2_revenue}} {{pre2_total_asset}} {{pre2_net_asset}}"
+    table.cell(0, 1).text = "{{pre1_revenue}} {{pre1_total_asset}} {{pre1_net_asset}} {{pre1_total_profit}}"
+    table.cell(0, 2).text = "{{base_revenue}} {{pre2_net_profit}} {{pre1_net_profit}}"
     document.sections[0].header.paragraphs[0].text = "{{pre2_year}} {{pre1_year}} {{base_year}}"
     output = BytesIO()
     document.save(output)
