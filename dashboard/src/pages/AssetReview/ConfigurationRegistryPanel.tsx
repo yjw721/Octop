@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Button,
@@ -202,8 +202,7 @@ export default function ConfigurationRegistryPanel() {
     }
   };
 
-  const columns: ColumnsType<AssetReviewConfigurationRevision> = useMemo(
-    () => [
+  const columns: ColumnsType<AssetReviewConfigurationRevision> = [
       { title: "配置类型", dataIndex: "config_type", width: 180 },
       { title: "配置编码", dataIndex: "config_key", width: 190 },
       { title: "版本", dataIndex: "version", width: 70 },
@@ -306,9 +305,7 @@ export default function ConfigurationRegistryPanel() {
           </Space>
         ),
       },
-    ],
-    [saving],
-  );
+  ];
 
   if (allowed === false) return null;
 
