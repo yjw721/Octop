@@ -1022,11 +1022,26 @@ export const assetReviewApi = {
       dictionary_count: number;
       proposal_count: number;
       scope_suggestions: {
-        subject_name_candidates: Array<{ value: string; source_locator: Record<string, unknown> }>;
-        period_candidates: Array<{ value: string; source_locator: Record<string, unknown> }>;
-        valuation_date_candidates: Array<{ value: string; source_locator: Record<string, unknown> }>;
-        currency_candidates: Array<{ value: string; source_locator: Record<string, unknown> }>;
-        consolidation_scope_candidates: Array<{ value: string; source_locator: Record<string, unknown> }>;
+        subject_name_candidates: Array<{
+          value: string;
+          source_locator: Record<string, unknown>;
+        }>;
+        period_candidates: Array<{
+          value: string;
+          source_locator: Record<string, unknown>;
+        }>;
+        valuation_date_candidates: Array<{
+          value: string;
+          source_locator: Record<string, unknown>;
+        }>;
+        currency_candidates: Array<{
+          value: string;
+          source_locator: Record<string, unknown>;
+        }>;
+        consolidation_scope_candidates: Array<{
+          value: string;
+          source_locator: Record<string, unknown>;
+        }>;
         requires_professional_confirmation: boolean;
       };
       items: AssetReviewFactProposal[];
