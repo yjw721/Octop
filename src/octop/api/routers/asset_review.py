@@ -768,70 +768,103 @@ async def parse_project_document(
     _require_project_roles(
         repo, str(document["project_id"]), user, {"project_owner", "preparer"}
     )
-    if document.get("parse_status") == "parsed" and document.get("extracted_key"):
-        try:
-            existing_blocks = await asyncio.to_thread(read_extracted, document_id)
-            if (
-                isinstance(existing_blocks, list)
-                and len(existing_blocks) == int(document.get("block_count") or 0)
-            ):
-                return {
-                    "document_id": document_id,
-                    "parse_status": "parsed",
-                    "block_count": len(existing_blocks),
-                    "reused_existing_result": True,
-                    "parse_attempts": 0,
-                }
-        except (FileNotFoundError, OSError, ValueError):
-            pass
 
-    try:
-        for attempt in range(1, 4):
-            try:
-                content = await asyncio.to_thread(read_source, document_id)
-                actual_hash = hashlib.sha256(content).hexdigest()
-                if actual_hash != str(document.get("sha256") or ""):
-                    raise ValueError("document source integrity check failed")
-                blocks = await asyncio.to_thread(
-                    extract_source_blocks, document["filename"], content
-                )
-                serialized = [
-                    {
-                        "text": block.text,
-                        "locator": block.locator,
-                        "block_type": block.block_type,
-                    }
-                    for block in blocks
-                ]
-                extracted_key = await asyncio.to_thread(
-                    write_extracted, document_id, serialized
-                )
+    if document["parse_status"] == "parsed":
+        try:
+            content = read_source(document_id)
+            actual_hash = hashlib.sha256(content).hexdigest()
+            if actual_hash != document["sha256"]:
                 repo.update_document_parse(
                     document_id=document_id,
-                    status="parsed",
-                    block_count=len(serialized),
-                    extracted_key=extracted_key,
+                    status="failed",
+                    error="source SHA-256 integrity check failed",
                 )
-                return {
-                    "document_id": document_id,
-                    "parse_status": "parsed",
-                    "block_count": len(serialized),
-                    "reused_existing_result": False,
-                    "parse_attempts": attempt,
-                }
-            except OSError:
-                if attempt >= 3:
-                    raise
-                await asyncio.sleep(0.2 * attempt)
-        raise RuntimeError("document parsing retry limit exceeded")
+                raise HTTPException(
+                    status_code=422,
+                    detail="source document integrity check failed",
+                )
+            extracted = read_extracted(document_id)
+            return {
+                "document_id": document_id,
+                "parse_status": "parsed",
+                "block_count": len(extracted),
+                "reused": True,
+            }
+        except FileNotFoundError:
+            claim_state = repo.claim_document_parse(
+                document_id, retry_parsed=True
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="stored extraction could not be verified",
+            ) from exc
+    else:
+        claim_state = repo.claim_document_parse(document_id)
+
+    if claim_state is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    if claim_state == "parsing":
+        raise HTTPException(
+            status_code=409,
+            detail="document parsing is already in progress",
+        )
+    if claim_state == "parsed":
+        # Another request completed parsing after the initial document read.
+        try:
+            extracted = read_extracted(document_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="document extraction is being repaired",
+            ) from exc
+        return {
+            "document_id": document_id,
+            "parse_status": "parsed",
+            "block_count": len(extracted),
+            "reused": True,
+        }
+
+    try:
+        content = read_source(document_id)
+        actual_hash = hashlib.sha256(content).hexdigest()
+        if actual_hash != document["sha256"]:
+            raise ValueError("source SHA-256 integrity check failed")
+        blocks = extract_source_blocks(document["filename"], content)
+        serialized = [
+            {
+                "text": block.text,
+                "locator": block.locator,
+                "block_type": block.block_type,
+            }
+            for block in blocks
+        ]
+        extracted_key = write_extracted(document_id, serialized)
+        repo.update_document_parse(
+            document_id=document_id,
+            status="parsed",
+            block_count=len(serialized),
+            extracted_key=extracted_key,
+        )
+        return {
+            "document_id": document_id,
+            "parse_status": "parsed",
+            "block_count": len(serialized),
+            "reused": False,
+        }
     except Exception as exc:
         repo.update_document_parse(
             document_id=document_id,
             status="failed",
             error=str(exc)[:1000],
         )
-        raise HTTPException(status_code=422, detail="document parsing failed") from exc
-
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(
+            status_code=422, detail="document parsing failed"
+        ) from exc
 
 @router.get("/documents/{document_id}/text")
 async def get_project_document_text(
