@@ -27,6 +27,8 @@ export default function StandardPackagesPanel() {
   const [loadingMoreItems, setLoadingMoreItems] = useState(false);
   const [events, setEvents] = useState<AssetReviewStandardPackageEvent[]>([]);
   const [itemEvents, setItemEvents] = useState<Record<string, AssetReviewStandardItemEvent[]>>({});
+  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
+  const [bulkReviewing, setBulkReviewing] = useState(false);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -58,6 +60,7 @@ export default function StandardPackagesPanel() {
       ]);
       setSelected(result.package);
       setItems(result.items);
+      setSelectedItemIds([]);
       setItemHasMore(result.has_more);
       setEvents(history.items);
     } catch (error) {
@@ -162,6 +165,27 @@ export default function StandardPackagesPanel() {
       message.success(decision === "confirmed" ? "数据项已确认" : "数据项已退回");
     } catch (error) {
       message.error(error instanceof Error ? error.message : "数据项审核失败");
+    }
+  };
+
+  const reviewSelectedItems = async (decision: "confirmed" | "rejected") => {
+    if (!selected || selectedItemIds.length === 0) return;
+    setBulkReviewing(true);
+    try {
+      const result = await assetReviewApi.reviewStandardItems(
+        selected.package_id,
+        selectedItemIds,
+        decision,
+        decision === "confirmed" ? "批量专业确认" : "批量退回补充或修订",
+      );
+      setSelectedItemIds([]);
+      await loadPackage(selected.package_id);
+      await loadPackages();
+      message.success(`已${decision === "confirmed" ? "确认" : "退回"} ${result.reviewed_count} 条数据`);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "批量审核失败");
+    } finally {
+      setBulkReviewing(false);
     }
   };
 
@@ -393,9 +417,41 @@ export default function StandardPackagesPanel() {
                   </Tag>
                   <Tag>SHA-256 {selected.source_sha256.slice(0, 12)}…</Tag>
                 </Space>
+                {selected.status === "draft" ? (
+                  <Space wrap style={{ marginBottom: 8 }}>
+                    <Typography.Text type="secondary">
+                      已选择 {selectedItemIds.length} 条待审核记录（单次最多 200 条）
+                    </Typography.Text>
+                    <Button
+                      size="small"
+                      type="primary"
+                      disabled={selectedItemIds.length === 0 || selectedItemIds.length > 200}
+                      loading={bulkReviewing}
+                      onClick={() => void reviewSelectedItems("confirmed")}
+                    >
+                      批量确认
+                    </Button>
+                    <Button
+                      size="small"
+                      danger
+                      disabled={selectedItemIds.length === 0 || selectedItemIds.length > 200}
+                      loading={bulkReviewing}
+                      onClick={() => void reviewSelectedItems("rejected")}
+                    >
+                      批量退回
+                    </Button>
+                  </Space>
+                ) : null}
                 <Table
                   rowKey="item_id"
                   size="small"
+                  rowSelection={{
+                    selectedRowKeys: selectedItemIds,
+                    onChange: (keys) => setSelectedItemIds(keys.map((key) => String(key))),
+                    getCheckboxProps: (item) => ({
+                      disabled: selected.status !== "draft" || item.review_state !== "pending",
+                    }),
+                  }}
                   columns={columns}
                   dataSource={items}
                   pagination={{ pageSize: 8, showSizeChanger: true }}
