@@ -55,6 +55,7 @@ def test_project_standard_binding_migrations_are_append_only() -> None:
         _MIGRATIONS / "073_asset_review_project_standard_bindings.pg.sql"
     ).read_text(encoding="utf-8")
     assert "ON DELETE RESTRICT" in sqlite_sql
+    assert "binding_sequence INTEGER NOT NULL" in sqlite_sql
     assert "BEFORE UPDATE" in sqlite_sql
     assert "BEFORE DELETE" in sqlite_sql
     assert "ON DELETE RESTRICT" in postgres_sql
