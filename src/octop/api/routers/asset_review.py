@@ -5106,8 +5106,12 @@ async def download_project_report(
     if report is None:
         raise HTTPException(status_code=404, detail="report not found")
     _report_or_404(repo, report_id, user)
+    final_key_suffix = f"/{report_id}-final.docx"
     report_stage = (
-        "final" if report.get("workflow_status") == "finalized" else "draft"
+        "final"
+        if report.get("workflow_status") == "finalized"
+        and str(report.get("file_storage_key") or "").endswith(final_key_suffix)
+        else "draft"
     )
     try:
         content = read_report(
