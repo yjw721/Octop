@@ -13,6 +13,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from octop.infra.asset_review.standard_workbook import validate_xlsx_container
 from octop.infra.asset_review.template_registry import (
     DOCX_VARIABLE_RE,
     validate_docx_template_container,
@@ -45,74 +46,137 @@ def _decode(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+_MAX_SOURCE_BYTES = 100 * 1024 * 1024
+_MAX_SOURCE_BLOCKS = 100_000
+_MAX_PDF_PAGES = 5_000
+_MAX_PDF_PAGE_TEXT_CHARS = 200_000
+_MAX_TOTAL_EXTRACTED_CHARS = 20_000_000
+_MAX_XLSX_SHEETS = 80
+_MAX_XLSX_CELLS_PER_SHEET = 250_000
+
+
+def _validate_extracted_blocks(blocks: Sequence[SourceBlock]) -> None:
+    if len(blocks) > _MAX_SOURCE_BLOCKS:
+        raise ValueError("source document exceeds the 100,000-block parsing limit")
+    if sum(len(block.text) for block in blocks) > _MAX_TOTAL_EXTRACTED_CHARS:
+        raise ValueError("source document extracted text exceeds the 20-million-character limit")
+
+
 def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
-    """Extract text blocks while retaining their source coordinates."""
+    """Extract text blocks with source coordinates under explicit resource ceilings."""
+    if not isinstance(content, bytes):
+        raise ValueError("source document content must be bytes")
+    if len(content) > _MAX_SOURCE_BYTES:
+        raise ValueError("source document exceeds the 100 MiB parsing limit")
     suffix = Path(filename).suffix.lower()
     if suffix in {".txt", ".md", ".json", ".xml"}:
-        return [
+        blocks = [
             SourceBlock(line, {"line": index}, "text")
             for index, line in enumerate(_decode(content).splitlines(), 1)
             if line.strip()
         ]
+        _validate_extracted_blocks(blocks)
+        return blocks
     if suffix == ".csv":
         rows = csv.reader(io.StringIO(_decode(content)))
-        return [
+        blocks = [
             SourceBlock(" | ".join(row), {"row": index}, "row")
             for index, row in enumerate(rows, 1)
             if any(cell.strip() for cell in row)
         ]
+        _validate_extracted_blocks(blocks)
+        return blocks
     if suffix in {".xlsx", ".xlsm"}:
+        validate_xlsx_container(content)
         from openpyxl import load_workbook
 
         workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
         blocks: list[SourceBlock] = []
-        for worksheet in workbook.worksheets:
-            for row in worksheet.iter_rows():
-                values = [str(cell.value).strip() for cell in row if cell.value is not None]
-                if values:
-                    blocks.append(
-                        SourceBlock(
-                            " | ".join(values),
-                            {
-                                "sheet": worksheet.title,
-                                "row": row[0].row,
-                                "cells": [
-                                    cell.coordinate for cell in row if cell.value is not None
-                                ],
-                            },
-                            "row",
+        try:
+            if len(workbook.worksheets) > _MAX_XLSX_SHEETS:
+                raise ValueError("source workbook exceeds the 80-sheet parsing limit")
+            for worksheet in workbook.worksheets:
+                if worksheet.max_row and worksheet.max_column:
+                    if worksheet.max_row * worksheet.max_column > _MAX_XLSX_CELLS_PER_SHEET:
+                        raise ValueError(
+                            "source worksheet exceeds the 250,000-cell parsing limit"
                         )
-                    )
-        workbook.close()
+                for row in worksheet.iter_rows():
+                    values = [
+                        str(cell.value).strip()
+                        for cell in row
+                        if cell.value is not None
+                    ]
+                    if values:
+                        blocks.append(
+                            SourceBlock(
+                                " | ".join(values),
+                                {
+                                    "sheet": worksheet.title,
+                                    "row": row[0].row,
+                                    "cells": [
+                                        cell.coordinate
+                                        for cell in row
+                                        if cell.value is not None
+                                    ],
+                                },
+                                "row",
+                            )
+                        )
+                        if len(blocks) > _MAX_SOURCE_BLOCKS:
+                            raise ValueError(
+                                "source document exceeds the 100,000-block parsing limit"
+                            )
+        finally:
+            workbook.close()
+        _validate_extracted_blocks(blocks)
         return blocks
     if suffix == ".docx":
+        validate_docx_template_container(content)
         from docx import Document
 
         document = Document(io.BytesIO(content))
         blocks = []
         for index, paragraph in enumerate(document.paragraphs, 1):
             if paragraph.text.strip():
-                blocks.append(SourceBlock(paragraph.text, {"paragraph": index}, "paragraph"))
+                blocks.append(
+                    SourceBlock(paragraph.text, {"paragraph": index}, "paragraph")
+                )
         for table_index, table in enumerate(document.tables, 1):
             for row_index, row in enumerate(table.rows, 1):
                 value = " | ".join(cell.text.strip() for cell in row.cells)
                 if value.strip(" |"):
                     blocks.append(
-                        SourceBlock(value, {"table": table_index, "row": row_index}, "table_row")
+                        SourceBlock(
+                            value,
+                            {"table": table_index, "row": row_index},
+                            "table_row",
+                        )
                     )
+        _validate_extracted_blocks(blocks)
         return blocks
     if suffix == ".pdf":
         from pypdf import PdfReader
 
-        reader = PdfReader(io.BytesIO(content))
+        reader = PdfReader(io.BytesIO(content), strict=True)
+        if len(reader.pages) > _MAX_PDF_PAGES:
+            raise ValueError("source PDF exceeds the 5,000-page parsing limit")
         blocks = []
+        total_chars = 0
         for index, page in enumerate(reader.pages, 1):
             value = page.extract_text() or ""
+            if len(value) > _MAX_PDF_PAGE_TEXT_CHARS:
+                raise ValueError("source PDF page text exceeds the 200,000-character limit")
+            total_chars += len(value)
+            if total_chars > _MAX_TOTAL_EXTRACTED_CHARS:
+                raise ValueError(
+                    "source document extracted text exceeds the 20-million-character limit"
+                )
             if value.strip():
                 blocks.append(SourceBlock(value, {"page": index}, "page"))
+        _validate_extracted_blocks(blocks)
         return blocks
     raise ValueError(f"unsupported document type: {suffix or 'unknown'}")
-
 
 def propose_field_matches(
     blocks: Sequence[SourceBlock],
