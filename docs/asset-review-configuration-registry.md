@@ -104,3 +104,5 @@ API 路径：
 - `POST /asset-review/projects/{project_id}/configurations/{revision_id}/bind`：将已发布版本绑定到项目。
 
 配置管理和发布接口当前限管理员使用；项目绑定还会检查项目管理权限和配置所有者范围。项目绑定保存独立快照，后续版本发布不改变历史项目。
+
+同一业务类型的不同 `target_schema_version` 可以同时保持已发布状态，以便历史项目继续按其绑定的 Schema 版本验证。相同目标类型和目标 Schema 版本的结构内容一经登记不得替换；结构发生变化必须递增 `target_schema_version`。发布新 Schema 版本不会退役旧 Schema 版本。
