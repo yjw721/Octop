@@ -144,3 +144,7 @@ API 路径：
 发布 Schema 后，创建 `config_type="machinery_equipment"`、`schema_version=1` 的业务配置即可自动使用该结构校验。修改字段结构时递增 `target_schema_version`，旧版本继续保留供历史项目使用。
 
 - `GET /asset-review/projects/{project_id}/configurations/{config_type}/{config_key}`：解析项目当前绑定的最新不可变修订快照。
+
+## 管理界面
+
+资产评估工作台新增管理员“配置中心”面板，可按机构所有者筛选配置版本，创建 JSON 配置草稿，查看配置指纹、校验诊断和版本事件，并执行开始测试、校验、送审、发布、回滚和退役。非管理员调用配置管理 API 时返回 403，前端自动隐藏该管理面板。
