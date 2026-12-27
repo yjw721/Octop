@@ -68,6 +68,7 @@ from octop.infra.asset_review.report_pipeline import (
     propose_field_matches,
     render_docx_template,
     render_docx_with_chapter_sections,
+    source_location_matches,
     split_candidate_value_and_unit,
     unresolved_docx_variables,
 )
@@ -1630,6 +1631,9 @@ async def propose_document_facts(
         matched = any(
             proposal.field_code == target_code
             and proposal.matched_alias in (mapping.get("aliases") or [])
+            and source_location_matches(
+                proposal.source_locator, mapping.get("source_location")
+            )
             and bool(mapping.get("source_type_match"))
             and (
                 not source_scope
