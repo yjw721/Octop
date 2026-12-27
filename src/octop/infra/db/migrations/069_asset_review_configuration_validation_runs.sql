@@ -18,3 +18,5 @@ BEGIN SELECT RAISE(ABORT, 'configuration audit records are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS trg_asset_review_configuration_validation_runs_no_delete
 BEFORE DELETE ON asset_review_configuration_validation_runs
 BEGIN SELECT RAISE(ABORT, 'configuration audit records are immutable'); END;
+
+UPDATE _schema_version SET version = 69;
