@@ -365,3 +365,94 @@ async def test_project_owner_cannot_bind_another_owners_configuration(
         assert error.value.status_code == 404
     finally:
         pool.close()
+
+
+@pytest.mark.asyncio
+async def test_project_viewer_can_read_but_cannot_bind_configuration(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "configuration-api-viewer.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="configuration-viewer-project-owner",
+            password_hash="hash",
+            role="user",
+        )
+        viewer_id = UserRepo(pool).create(
+            username="configuration-viewer-member",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        project = repo.create_project(
+            owner_user_id=owner_id,
+            name="Viewer access project",
+            project_type="configurable",
+        )
+        repo.add_project_member(
+            project_id=project["project_id"],
+            user_id=viewer_id,
+            role="viewer",
+            added_by=owner_id,
+        )
+        revision = repo.create_configuration_revision(
+            owner_user_id=owner_id,
+            config_type="field_dictionary",
+            config_key="viewer-visible-fields",
+            configuration={"fields": []},
+            schema_version=1,
+            created_by=owner_id,
+        )
+        repo.transition_configuration_revision(
+            revision["revision_id"],
+            target_status="testing",
+            actor_user_id=owner_id,
+        )
+        repo.record_configuration_validation(
+            revision["revision_id"],
+            validator_version="field-validator/1",
+            passed=True,
+            diagnostics=[],
+            executed_by=owner_id,
+        )
+        repo.transition_configuration_revision(
+            revision["revision_id"],
+            target_status="pending_approval",
+            actor_user_id=owner_id,
+        )
+        repo.transition_configuration_revision(
+            revision["revision_id"],
+            target_status="published",
+            actor_user_id=owner_id,
+        )
+        server = SimpleNamespace(
+            services=SimpleNamespace(db=pool),
+            asset_review_configuration_schemas=ConfigurationSchemaRegistry(),
+        )
+
+        available = await asset_review.list_project_available_configuration_revisions(
+            project["project_id"],
+            server=server,
+            user=_user(viewer_id),
+        )
+        assert [item["revision_id"] for item in available["revisions"]] == [
+            revision["revision_id"]
+        ]
+        history = await asset_review.list_project_configuration_bindings(
+            project["project_id"],
+            server=server,
+            user=_user(viewer_id),
+        )
+        assert history["bindings"] == []
+
+        with pytest.raises(HTTPException) as denied:
+            await asset_review.bind_configuration_to_project(
+                project["project_id"],
+                revision["revision_id"],
+                server=server,
+                user=_user(viewer_id),
+            )
+        assert denied.value.status_code == 403
+    finally:
+        pool.close()
