@@ -16,7 +16,11 @@ from octop.api.routers.asset_review import (
     parse_project_document,
     propose_document_facts,
 )
-from octop.infra.asset_review.storage import write_extracted, write_source
+from octop.infra.asset_review.storage import (
+    read_extracted,
+    write_extracted,
+    write_source,
+)
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.asset_review import AssetReviewRepo
@@ -323,3 +327,38 @@ def test_document_parser_retries_transient_io_errors(
     assert attempts["count"] == 2
     assert serialized[0]["text"] == "项目名称：甲公司"
     assert extracted_key == f"{document_id}/extracted.json"
+
+
+@pytest.mark.asyncio
+async def test_document_parse_repairs_incomplete_persisted_extraction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool, repo, server, user_id, _project_id, document_id = _fact_context(
+        tmp_path, monkeypatch
+    )
+    try:
+        extracted_key = write_extracted(
+            document_id,
+            [{"unexpected": "shape"}],
+        )
+        repo.update_document_parse(
+            document_id=document_id,
+            status="parsed",
+            block_count=1,
+            extracted_key=extracted_key,
+        )
+        result = await parse_project_document(
+            document_id, server=server, user=_user(user_id)
+        )
+        assert result["parse_status"] == "parsed"
+        assert result["reused"] is False
+        blocks = read_extracted(document_id)
+        assert blocks == [
+            {
+                "text": "项目名称：甲公司",
+                "locator": {"line": 1},
+                "block_type": "text",
+            }
+        ]
+    finally:
+        pool.close()
