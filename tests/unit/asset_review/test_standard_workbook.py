@@ -602,3 +602,30 @@ def test_explicit_role_map_does_not_inherit_legacy_sheet_aliases() -> None:
     assert result["summary"]["sheet_roles"] == {"Institution Catalog": "dictionary"}
     legacy_item = next(item for item in result["items"] if item["sheet_name"] == "03_字段映射")
     assert legacy_item["sheet_role"] is None
+
+def test_parser_rejects_workbook_sheet_with_excessive_column_dimension() -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "02_数据字典"
+    sheet.append(["标准字段编码（Field Code）", "字段中文名称"])
+    sheet.append(["FIELD_A", "评估基准日"])
+    sheet.cell(row=3, column=257, value="unexpected")
+    output = BytesIO()
+    workbook.save(output)
+
+    with pytest.raises(ValueError, match="列数超过安全上限"):
+        parse_standard_workbook(output.getvalue(), "institution.xlsx")
+
+
+def test_parser_rejects_workbook_sheet_with_excessive_cell_dimension() -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "02_数据字典"
+    sheet.append(["标准字段编码（Field Code）", "字段中文名称"])
+    sheet.append(["FIELD_A", "评估基准日"])
+    sheet.cell(row=1001, column=251, value="unexpected")
+    output = BytesIO()
+    workbook.save(output)
+
+    with pytest.raises(ValueError, match="单元格规模超过安全上限"):
+        parse_standard_workbook(output.getvalue(), "institution.xlsx")
