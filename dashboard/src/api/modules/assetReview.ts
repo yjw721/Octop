@@ -1034,7 +1034,7 @@ export const assetReviewApi = {
       scope_suggestions: {
         client_name_candidates: Array<{
           value: string;
-          match_label: string;
+          matched_label: string;
           source_text: string;
           source_locator: Record<string, unknown>;
         }>;
