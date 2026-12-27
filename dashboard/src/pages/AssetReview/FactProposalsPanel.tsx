@@ -48,6 +48,14 @@ export default function FactProposalsPanel({
   const [revisionConsolidation, setRevisionConsolidation] = useState("");
   const [revisionPriority, setRevisionPriority] = useState(0);
   const [revisionRationale, setRevisionRationale] = useState("");
+  const [scopeSuggestions, setScopeSuggestions] = useState<{
+    subject_name_candidates: Array<{ value: string }>;
+    period_candidates: Array<{ value: string }>;
+    valuation_date_candidates: Array<{ value: string }>;
+    currency_candidates: Array<{ value: string }>;
+    consolidation_scope_candidates: Array<{ value: string }>;
+    requires_professional_confirmation: boolean;
+  }>();
 
   const canGenerate = ["project_owner", "preparer", "admin"].includes(memberRole ?? "");
   const canReview = [
@@ -129,6 +137,25 @@ export default function FactProposalsPanel({
     setRevisionConsolidation(proposal.consolidation_scope ?? "");
     setRevisionPriority(proposal.source_priority ?? 0);
     setRevisionRationale("");
+  };
+
+  const applyUniqueScopeSuggestions = () => {
+    if (!scopeSuggestions) return;
+    if (!periodKey.trim() && scopeSuggestions.period_candidates.length === 1) {
+      setPeriodKey(scopeSuggestions.period_candidates[0].value);
+    }
+    if (!currency.trim() && scopeSuggestions.currency_candidates.length === 1) {
+      setCurrency(scopeSuggestions.currency_candidates[0].value);
+    }
+    if (
+      !consolidationScope.trim()
+      && scopeSuggestions.consolidation_scope_candidates.length === 1
+    ) {
+      setConsolidationScope(
+        scopeSuggestions.consolidation_scope_candidates[0].value,
+      );
+    }
+    message.info("仅填入唯一识别建议；主体标识仍需人工选择确认。");
   };
 
   const saveRevision = async () => {
@@ -345,6 +372,39 @@ export default function FactProposalsPanel({
               style={{ width: 160 }}
             />
           </Space>
+          {scopeSuggestions ? (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 12 }}
+              message="资料范围识别建议（尚未确认）"
+              description={
+                <Space direction="vertical" size={4}>
+                  <Typography.Text>
+                    主体名称候选：{scopeSuggestions.subject_name_candidates.map((item) => item.value).join("、") || "未识别"}
+                  </Typography.Text>
+                  <Typography.Text>
+                    报告期间候选：{scopeSuggestions.period_candidates.map((item) => item.value).join("、") || "未识别"}
+                  </Typography.Text>
+                  <Typography.Text>
+                    评估基准日候选：{scopeSuggestions.valuation_date_candidates.map((item) => item.value).join("、") || "未识别"}
+                  </Typography.Text>
+                  <Typography.Text>
+                    币种候选：{scopeSuggestions.currency_candidates.map((item) => item.value).join("、") || "未识别"}
+                  </Typography.Text>
+                  <Typography.Text>
+                    合并口径候选：{scopeSuggestions.consolidation_scope_candidates.map((item) => item.value).join("、") || "未识别"}
+                  </Typography.Text>
+                  <Button size="small" onClick={applyUniqueScopeSuggestions}>
+                    填入唯一范围建议
+                  </Button>
+                  <Typography.Text type="secondary">
+                    以上仅为文本证据推断；不会自动确认事实或主体标识。
+                  </Typography.Text>
+                </Space>
+              }
+            />
+          ) : null}
           <Space wrap style={{ marginBottom: 12 }}>
           {documents
             .filter((item) => item.parse_status === "parsed")
