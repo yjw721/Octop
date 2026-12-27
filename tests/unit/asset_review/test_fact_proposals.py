@@ -422,3 +422,39 @@ def test_document_parse_claim_rejects_unknown_document_and_invalid_lease(
             "01ARZ3NDEKTSV4RRFFQ69G5FAY",
             lease_seconds=10,
         )
+
+
+def test_expired_parse_claim_is_fenced_from_overwriting_a_new_attempt(
+    tmp_path, monkeypatch
+) -> None:
+    _, repo, _, _, document_id, _ = _proposal_context(tmp_path, monkeypatch)
+    with repo._db.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_documents SET parse_claim_token = ?, "
+            "parse_claimed_at = ? WHERE document_id = ?",
+            ("expired-claim", 1, document_id),
+        )
+
+    current_claim = repo.claim_document_parse(document_id, retry_parsed=True)
+    assert current_claim is not None
+    assert current_claim["state"] == "claimed"
+    assert current_claim["token"] != "expired-claim"
+
+    stale_update = repo.update_document_parse(
+        document_id=document_id,
+        status="failed",
+        error="late result from expired worker",
+        claim_token="expired-claim",
+    )
+    assert stale_update is False
+    assert repo.get_document(document_id)["parse_status"] == "parsed"
+
+    current_update = repo.update_document_parse(
+        document_id=document_id,
+        status="parsed",
+        block_count=1,
+        extracted_key=f"{document_id}/extracted.json",
+        claim_token=current_claim["token"],
+    )
+    assert current_update is True
+    assert repo.get_document(document_id)["parse_claim_token"] is None
