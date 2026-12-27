@@ -104,7 +104,11 @@ def build_chapter_context(
             or str(fact.get("consolidation_scope") or "") == consolidation_scope
         )
     ]
-    available = {str(fact.get("field_code")) for fact in usable if fact.get("field_code")}
+    field_counts: dict[str, int] = defaultdict(int)
+    for fact in usable:
+        code = str(fact.get("field_code") or "")
+        if code:
+            field_counts[code] += 1
     return [
         {
             "section_code": chapter["chapter_code"],
@@ -112,9 +116,14 @@ def build_chapter_context(
             "ordinal": index,
             "generation_mode": chapter["generation_mode"],
             "required_field_codes": chapter["field_codes"],
-            "available_field_codes": [code for code in chapter["field_codes"] if code in available],
+            "available_field_codes": [
+                code for code in chapter["field_codes"] if field_counts.get(code) == 1
+            ],
+            "ambiguous_field_codes": [
+                code for code in chapter["field_codes"] if field_counts.get(code, 0) > 1
+            ],
             "missing_field_codes": [
-                code for code in chapter["field_codes"] if code not in available
+                code for code in chapter["field_codes"] if field_counts.get(code, 0) == 0
             ],
             "content": "",
             "status": "pending_content",
@@ -175,6 +184,18 @@ def resolve_template_values(
                         ),
                         "period_keys": sorted(
                             {str(item.get("period_key") or "") for item in candidates}
+                        ),
+                        "currencies": sorted(
+                            {str(item.get("currency") or "") for item in candidates}
+                        ),
+                        "consolidation_scopes": sorted(
+                            {
+                                str(item.get("consolidation_scope") or "")
+                                for item in candidates
+                            }
+                        ),
+                        "units": sorted(
+                            {str(item.get("unit") or "") for item in candidates}
                         ),
                     }
                 )
