@@ -69,6 +69,12 @@ def test_default_profile_maps_all_institution_workbook_v22_roles() -> None:
         elif sheet_name == "03_字段映射":
             sheet.append(["映射ID", "目标标准字段编码（Field Code）", "源字段名称"])
             sheet.append(["MAP_A", "FIELD_A", "基准日"])
+        elif sheet_name == "09_报告章节映射":
+            sheet.append(["模板ID", "章节编码", "章节名称"])
+            sheet.append(["TPL-001", "CH-001", "基本事项"])
+        elif sheet_name == "19_受控词表":
+            sheet.append(["词表类型", "取值", "含义说明", "适用字段"])
+            sheet.append(["确认状态", "已确认", "专业人员确认通过", "全部"])
         else:
             sheet.append(["记录ID", "名称", "说明"])
             sheet.append([f"{sheet_name}_001", "测试记录", "测试数据"])
@@ -134,7 +140,7 @@ def test_parser_persists_deterministic_import_profile_snapshot() -> None:
         profile={"status_column_priority": ["确认状态"]},
     )["summary"]
 
-    assert first["profile_schema_version"] == 2
+    assert first["profile_schema_version"] == 3
     assert isinstance(first["profile_snapshot"]["sheet_roles"]["dictionary"], list)
     assert first["profile_snapshot"]["max_workbook_bytes"] == 20 * 1024 * 1024
     assert first["profile_sha256"] == second["profile_sha256"]
@@ -171,6 +177,51 @@ def test_parser_reports_all_v22_role_coverage_and_cross_sheet_aliases() -> None:
     }
 
 
+def test_parser_uses_actual_v22_rule_and_chapter_reference_columns() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    dictionary.append(["标准字段编码（Field Code）", "字段中文名称", "关联规则ID"])
+    dictionary.append(["BIZ_PURPOSE", "评估目的", "STD-008;RULE-001"])
+
+    rules = workbook.create_sheet("05_CEL审核规则")
+    rules.append(["规则ID", "输入字段编码", "金标准案例ID"])
+    rules.append(["RULE-001", "report.purpose", "待确认"])
+
+    standards = workbook.create_sheet("20_准则规则表")
+    standards.append(["规则ID", "来源文件", "文号"])
+    standards.append(["STD-008", "资产评估基本准则", ""])
+
+    chapters = workbook.create_sheet("09_报告章节映射")
+    chapters.append(
+        ["模板ID", "业务类型", "章节编码", "章节名称", "所需统一字段编码", "章节审核规则ID"]
+    )
+    chapters.append(
+        ["TPL-001", "企业价值评估", "CH-01", "评估目的", "BIZ_PURPOSE", "STD-008;RULE-001"]
+    )
+
+    exceptions = workbook.create_sheet("15_例外事项")
+    exceptions.append(["exception_id", "关联规则ID", "关联金标准case_id"])
+    exceptions.append(["EXC-001", "STD-008;RULE-001", "待确认"])
+
+    output = BytesIO()
+    workbook.save(output)
+    result = parse_standard_workbook(output.getvalue(), "institution-v2.2.xlsx")
+
+    chapter = next(item for item in result["items"] if item["sheet_role"] == "report_section_mapping")
+    assert chapter["item_key"] == "模板ID=TPL-001|章节编码=CH-01"
+    assert not any(
+        item["code"] == "unknown_cross_sheet_reference"
+        and item["reference"] == "report.purpose"
+        for item in result["summary"]["warnings"]
+    )
+    assert not any(
+        item["code"] == "unknown_cross_sheet_reference"
+        and item["reference"] in {"STD-008", "RULE-001"}
+        for item in result["summary"]["warnings"]
+    )
+
+
 def test_parser_validates_v22_cross_sheet_references() -> None:
     workbook = Workbook()
     dictionary = workbook.active
@@ -205,8 +256,8 @@ def test_parser_validates_v22_cross_sheet_references() -> None:
         ("dictionary", "FIELD_MISSING"),
         ("gold_standard_project", "CASE_MISSING"),
     }
-    assert result["summary"]["blocking_error_count"] == 3
-    assert result["summary"]["error_count"] == 3
+    assert result["summary"]["blocking_error_count"] == 2
+    assert result["summary"]["error_count"] == 2
 
 
 def test_default_reference_columns_respect_custom_role_subset() -> None:
@@ -218,7 +269,41 @@ def test_default_reference_columns_respect_custom_role_subset() -> None:
             }
         }
     )
-    assert profile.reference_columns == {"cel_rule": {"dictionary": ("输入字段编码",)}}
+    assert profile.reference_columns == {"dictionary": {"cel_rule": ("关联规则ID",)}}
+    assert profile.reference_prefixes == {"dictionary": {"cel_rule": ("RULE-",)}}
+
+
+def test_profile_composite_identity_columns_are_configurable() -> None:
+    profile = WorkbookImportProfile.from_mapping(
+        {
+            "role_composite_key_columns": {
+                "report_section_mapping": [["Template"], ["Chapter"]],
+            }
+        }
+    )
+    assert profile.role_composite_key_columns["report_section_mapping"] == (
+        ("Template",),
+        ("Chapter",),
+    )
+    with pytest.raises(ValueError, match="unknown role"):
+        WorkbookImportProfile.from_mapping(
+            {"role_composite_key_columns": {"unknown": [["ID"]]}}
+        )
+
+
+def test_profile_reference_prefixes_are_configurable_and_validated() -> None:
+    profile = WorkbookImportProfile.from_mapping(
+        {
+            "reference_prefixes": {
+                "exception": {"standard_rule": ["STD-", "STD_"]},
+            }
+        }
+    )
+    assert profile.reference_prefixes["exception"]["standard_rule"] == ("STD-", "STD_")
+    with pytest.raises(ValueError, match="unknown target role"):
+        WorkbookImportProfile.from_mapping(
+            {"reference_prefixes": {"exception": {"unknown": ["X-"]}}}
+        )
 
 
 def test_profile_reference_columns_are_configurable_and_validated() -> None:
