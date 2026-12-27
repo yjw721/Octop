@@ -49,11 +49,22 @@ export default function FactProposalsPanel({
   const [revisionPriority, setRevisionPriority] = useState(0);
   const [revisionRationale, setRevisionRationale] = useState("");
   const [scopeSuggestions, setScopeSuggestions] = useState<{
-    subject_name_candidates: Array<{ value: string }>;
-    period_candidates: Array<{ value: string }>;
-    valuation_date_candidates: Array<{ value: string }>;
-    currency_candidates: Array<{ value: string }>;
-    consolidation_scope_candidates: Array<{ value: string }>;
+    subject_name_candidates: Array<{
+      value: string;
+      matched_label?: string;
+      source_text?: string;
+      source_locator?: Record<string, unknown>;
+    }>;
+    client_name_candidates: Array<{
+      value: string;
+      matched_label?: string;
+      source_text?: string;
+      source_locator?: Record<string, unknown>;
+    }>;
+    period_candidates: Array<{ value: string; source_locator?: Record<string, unknown> }>;
+    valuation_date_candidates: Array<{ value: string; source_locator?: Record<string, unknown> }>;
+    currency_candidates: Array<{ value: string; source_locator?: Record<string, unknown> }>;
+    consolidation_scope_candidates: Array<{ value: string; source_locator?: Record<string, unknown> }>;
     requires_professional_confirmation: boolean;
   }>();
 
@@ -402,10 +413,13 @@ export default function FactProposalsPanel({
               description={
                 <Space direction="vertical" size={4}>
                   <Typography.Text>
-                    主体名称候选：{scopeSuggestions.subject_name_candidates.map((item) => item.value).join("、") || "未识别"}
+                    被评估单位/评估对象候选：{scopeSuggestions.subject_name_candidates.map((item) => item.value + "（" + (item.matched_label ?? "主体标签") + "；" + JSON.stringify(item.source_locator ?? {}) + "）").join("、") || "未识别"}
                   </Typography.Text>
                   <Typography.Text>
-                    报告期间候选：{scopeSuggestions.period_candidates.map((item) => item.value).join("、") || "未识别"}
+                    委托人候选（不得自动作为评估对象）：{scopeSuggestions.client_name_candidates.map((item) => item.value + "（" + (item.matched_label ?? "委托人标签") + "；" + JSON.stringify(item.source_locator ?? {}) + "）").join("、") || "未识别"}
+                  </Typography.Text>
+                  <Typography.Text>
+                    报告期间候选：{scopeSuggestions.period_candidates.map((item) => item.value + "（" + JSON.stringify(item.source_locator ?? {}) + "）").join("、") || "未识别"}
                   </Typography.Text>
                   <Typography.Text>
                     评估基准日候选：{scopeSuggestions.valuation_date_candidates.map((item) => item.value).join("、") || "未识别"}
