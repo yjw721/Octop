@@ -19,6 +19,14 @@ from octop.infra.db.repos._base import now_ts
 from octop.infra.utils.ulid import new_ulid
 
 
+def _decode_json_value(value: Any, default: Any) -> Any:
+    if value is None or value == "":
+        return default
+    if isinstance(value, str):
+        return json.loads(value)
+    return value
+
+
 class AssetReviewRepo:
     """Stores project-scoped appraisal facts and append-only review decisions."""
 
@@ -137,7 +145,7 @@ class AssetReviewRepo:
             return None
         result = dict(row)
         try:
-            configuration = json.loads(result.pop("configuration_json") or "{}")
+            configuration = _decode_json_value(result.pop("configuration_json"), {})
         except (TypeError, ValueError) as exc:
             raise ValueError("stored configuration revision is invalid") from exc
         snapshot = {
@@ -189,7 +197,7 @@ class AssetReviewRepo:
         for row in rows:
             event = dict(row)
             try:
-                event["payload"] = json.loads(event.pop("payload_json") or "{}")
+                event["payload"] = _decode_json_value(event.pop("payload_json"), {})
             except (TypeError, ValueError) as exc:
                 raise ValueError("configuration event payload is invalid") from exc
             events.append(event)
@@ -238,7 +246,7 @@ class AssetReviewRepo:
             if revision["status"] not in {"draft", "testing"}:
                 raise ValueError("configuration validation is only allowed before approval")
             try:
-                configuration = json.loads(revision["configuration_json"] or "{}")
+                configuration = _decode_json_value(revision["configuration_json"], {})
             except (TypeError, ValueError) as exc:
                 raise ValueError("stored configuration revision is invalid") from exc
             if not verify_configuration_snapshot(
@@ -283,7 +291,7 @@ class AssetReviewRepo:
             return None
         result = dict(row)
         try:
-            result["diagnostics"] = json.loads(result.pop("diagnostics_json") or "[]")
+            result["diagnostics"] = _decode_json_value(result.pop("diagnostics_json"), [])
         except (TypeError, ValueError) as exc:
             raise ValueError("configuration validation diagnostics are invalid") from exc
         return result
@@ -352,7 +360,7 @@ class AssetReviewRepo:
                         "a passing validation run for the current configuration is required"
                     )
             try:
-                configuration = json.loads(revision["configuration_json"] or "{}")
+                configuration = _decode_json_value(revision["configuration_json"], {})
             except (TypeError, ValueError) as exc:
                 raise ValueError("stored configuration revision is invalid") from exc
             if not verify_configuration_snapshot(
@@ -460,7 +468,7 @@ class AssetReviewRepo:
             if revision is None or revision["status"] != "published":
                 raise ValueError("only published configuration revisions can be bound")
             try:
-                configuration = json.loads(revision["configuration_json"] or "{}")
+                configuration = _decode_json_value(revision["configuration_json"], {})
             except (TypeError, ValueError) as exc:
                 raise ValueError("stored configuration revision is invalid") from exc
             snapshot = {
@@ -500,7 +508,7 @@ class AssetReviewRepo:
             return None
         result = dict(row)
         try:
-            configuration = json.loads(result.pop("configuration_snapshot_json") or "{}")
+            configuration = _decode_json_value(result.pop("configuration_snapshot_json"), {})
         except (TypeError, ValueError) as exc:
             raise ValueError("project configuration snapshot is invalid") from exc
         if not verify_configuration_snapshot(
@@ -1170,7 +1178,7 @@ class AssetReviewRepo:
         events = []
         for row in rows:
             event = dict(row)
-            event["payload"] = json.loads(event.pop("payload_json") or "{}")
+            event["payload"] = _decode_json_value(event.pop("payload_json"), {})
             events.append(event)
         return events
 
@@ -1483,7 +1491,7 @@ class AssetReviewRepo:
         events = []
         for row in rows:
             event = dict(row)
-            event["payload"] = json.loads(event.pop("payload_json") or "{}")
+            event["payload"] = _decode_json_value(event.pop("payload_json"), {})
             events.append(event)
         return events
 
