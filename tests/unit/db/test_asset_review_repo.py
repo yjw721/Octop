@@ -2124,7 +2124,8 @@ def test_dynamic_schema_contract_requires_target_schema_version_increment(
             "properties": {"name": {"type": "string"}},
         },
     }
-    repo.create_configuration_revision(
+    service = ConfigurationService(repo, ConfigurationSchemaRegistry())
+    first_schema = repo.create_configuration_revision(
         owner_user_id=owner_id,
         config_type="configuration_schema",
         config_key="custom_business_type",
@@ -2132,6 +2133,10 @@ def test_dynamic_schema_contract_requires_target_schema_version_increment(
         schema_version=1,
         created_by=owner_id,
     )
+    service.start_testing(first_schema["revision_id"], actor_user_id=owner_id)
+    service.validate_revision(first_schema["revision_id"], executed_by=owner_id)
+    service.submit_for_approval(first_schema["revision_id"], actor_user_id=owner_id)
+    service.publish(first_schema["revision_id"], approver_user_id=owner_id)
     changed = {
         **base,
         "json_schema": {
@@ -2162,3 +2167,20 @@ def test_dynamic_schema_contract_requires_target_schema_version_increment(
         created_by=owner_id,
     )
     assert revision["version"] == 2
+    service.start_testing(revision["revision_id"], actor_user_id=owner_id)
+    service.validate_revision(revision["revision_id"], executed_by=owner_id)
+    service.submit_for_approval(revision["revision_id"], actor_user_id=owner_id)
+    service.publish(revision["revision_id"], approver_user_id=owner_id)
+
+    original_schema = repo.get_configuration_revision(first_schema["revision_id"])
+    assert original_schema["status"] == "published"
+    assert repo.get_published_configuration_schema(
+        owner_user_id=owner_id,
+        config_type="custom_business_type",
+        schema_version=1,
+    ) is not None
+    assert repo.get_published_configuration_schema(
+        owner_user_id=owner_id,
+        config_type="custom_business_type",
+        schema_version=2,
+    ) is not None
