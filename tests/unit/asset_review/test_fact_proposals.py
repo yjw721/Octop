@@ -1,0 +1,174 @@
+"""Persistence and lifecycle tests for document-derived fact proposals."""
+
+from __future__ import annotations
+
+from hashlib import sha256
+
+from octop.infra.asset_review.storage import write_extracted, write_source
+from octop.infra.db.migrate import run_migrations
+from octop.infra.db.pool import SqlitePool
+from octop.infra.db.repos.asset_review import AssetReviewRepo
+from octop.infra.db.repos.users import UserRepo
+
+
+def _proposal_context(tmp_path, monkeypatch):
+    monkeypatch.setenv("OCTOP_ASSET_REVIEW_STORAGE_DIR", str(tmp_path / "private"))
+    pool = SqlitePool(tmp_path / "fact-proposals.sqlite3")
+    run_migrations(pool)
+    user_id = UserRepo(pool).create(
+        username="fact-proposal-owner",
+        password_hash="hash",
+        role="user",
+    )
+    repo = AssetReviewRepo(pool)
+    project = repo.create_project(
+        owner_user_id=user_id,
+        name="Fact proposal project",
+        project_type="enterprise_value",
+    )
+    package_id = "pkg-fact-proposals"
+    package = repo.create_standard_package(
+        package_id=package_id,
+        owner_user_id=user_id,
+        name="Fact proposal standard",
+        source_filename="standard.xlsx",
+        source_sha256="a" * 64,
+        source_storage_key="standard/pkg-fact-proposals.xlsx",
+        summary={
+            "profile_schema_version": 3,
+            "profile_sha256": "f" * 64,
+            "role_coverage": {"dictionary": {"present": True, "item_count": 1}},
+            "technical_rule_count": 0,
+            "technical_rule_pending_count": 0,
+            "warning_count": 0,
+            "error_count": 0,
+            "blocking_error_count": 0,
+        },
+        items=[
+            {
+                "sheet_name": "02_数据字典",
+                "sheet_role": "dictionary",
+                "canonical_field_code": "VALUATION_DATE",
+                "row_number": 2,
+                "item_key": "字段编码=VALUATION_DATE",
+                "payload": {
+                    "标准字段编码（Field Code）": "VALUATION_DATE",
+                    "标准字段名称": "评估基准日",
+                    "字段别名": "基准日;评估时点",
+                },
+            }
+        ],
+        created_by=user_id,
+    )
+    item = repo.list_standard_package_items(package_id)[0]
+    repo.review_standard_items(
+        package_id=package_id,
+        item_ids=[item["item_id"]],
+        decision="confirmed",
+        comment="机构确认",
+        reviewed_by=user_id,
+    )
+    repo.activate_standard_package(package_id, activated_by=user_id)
+    binding = repo.bind_project_standard_package(
+        str(project["project_id"]), package_id, bound_by=user_id
+    )
+    document_id = "01ARZ3NDEKTSV4RRFFQ69G5FAY"
+    raw = b"Evaluation source"
+    write_source(document_id, raw)
+    extracted_key = write_extracted(
+        document_id,
+        [{
+            "text": "评估基准日：2026-06-30",
+            "locator": {"line": 1},
+            "block_type": "text",
+        }],
+    )
+    repo.create_document(
+        project_id=str(project["project_id"]),
+        filename="source.txt",
+        media_type="text/plain",
+        byte_size=len(raw),
+        sha256=sha256(raw).hexdigest(),
+        storage_key=f"{document_id}/source.bin",
+        created_by=user_id,
+        document_id=document_id,
+    )
+    repo.update_document_parse(
+        document_id=document_id,
+        status="parsed",
+        block_count=1,
+        extracted_key=extracted_key,
+    )
+    return pool, repo, user_id, str(project["project_id"]), document_id, binding
+
+
+def _create_proposal(repo, user_id, project_id, document_id, binding):
+    return repo.create_fact_proposal(
+        project_id=project_id,
+        source_document_id=document_id,
+        standard_binding_id=binding["binding_id"],
+        proposal_fingerprint="b" * 64,
+        field_code="VALUATION_DATE",
+        candidate_value="2026-06-30",
+        subject_key="",
+        period_key="",
+        unit="",
+        matched_alias="评估基准日",
+        confidence=0.9,
+        source_locator={"line": 1},
+        source_text="评估基准日：2026-06-30",
+        created_by=user_id,
+    )
+
+
+def test_fact_proposal_is_idempotent_and_confirmation_creates_confirmed_fact(
+    tmp_path, monkeypatch
+):
+    pool, repo, user_id, project_id, document_id, binding = _proposal_context(
+        tmp_path, monkeypatch
+    )
+    try:
+        first = _create_proposal(repo, user_id, project_id, document_id, binding)
+        repeated = _create_proposal(repo, user_id, project_id, document_id, binding)
+        assert first["proposal_id"] == repeated["proposal_id"]
+        assert first["status"] == "pending"
+
+        reviewed = repo.review_fact_proposal(
+            first["proposal_id"],
+            decision="confirmed",
+            comment="核对原始资料后确认",
+            reviewed_by=user_id,
+        )
+        assert reviewed is not None
+        assert reviewed["status"] == "confirmed"
+        fact = repo.get_fact_version(reviewed["fact_version_id"])
+        assert fact is not None
+        assert fact["status"] == "confirmed"
+        assert fact["value"] == "2026-06-30"
+        events = repo.list_fact_proposal_events(first["proposal_id"])
+        assert [event["event_type"] for event in reversed(events)] == [
+            "created",
+            "confirmed",
+        ]
+    finally:
+        pool.close()
+
+
+def test_rejected_fact_proposal_never_creates_a_fact(tmp_path, monkeypatch):
+    pool, repo, user_id, project_id, document_id, binding = _proposal_context(
+        tmp_path, monkeypatch
+    )
+    try:
+        proposal = _create_proposal(repo, user_id, project_id, document_id, binding)
+        reviewed = repo.review_fact_proposal(
+            proposal["proposal_id"],
+            decision="rejected",
+            comment="字段匹配不正确",
+            reviewed_by=user_id,
+        )
+        assert reviewed is not None
+        assert reviewed["status"] == "rejected"
+        assert reviewed["fact_version_id"] is None
+        assert repo.list_current_facts(project_id) == []
+    finally:
+        pool.close()
