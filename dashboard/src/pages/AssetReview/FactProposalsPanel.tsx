@@ -112,6 +112,7 @@ export default function FactProposalsPanel({
     { title: "期间", dataIndex: "period_key", width: 100 },
     { title: "币种", dataIndex: "currency", width: 80 },
     { title: "合并口径", dataIndex: "consolidation_scope", width: 110 },
+    { title: "来源优先级", dataIndex: "source_priority", width: 100 },
     {
       title: "候选值",
       dataIndex: "candidate_value",
