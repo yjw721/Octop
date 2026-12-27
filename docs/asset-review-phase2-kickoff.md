@@ -131,7 +131,7 @@
 
 ## 10. 数据库迁移版本
 
-机构标准导入指纹使用迁移版本 071（SQLite/PostgreSQL 双文件），不占用既有 043 报告工作流迁移版本。SQLite 通过幂等迁移修复路径处理列已存在的恢复场景；PostgreSQL 使用 `ADD COLUMN IF NOT EXISTS` 和部分唯一索引。
+机构标准导入指纹和标准包版本号使用迁移版本 071（SQLite/PostgreSQL 双文件），不占用既有 043 报告工作流迁移版本。SQLite 通过幂等迁移修复路径处理列已存在的恢复场景；PostgreSQL 使用 `ADD COLUMN IF NOT EXISTS` 和部分唯一索引。
 
 
 标准包使用机构范围内单调递增的 `version_number`。历史批次按创建时间和批次 ID 回填版本号；同一机构的并发新建由 owner 行锁和唯一约束保护，不同机构各自从版本 1 开始。重复导入命中原指纹时返回原版本，不占用新版本号。
@@ -165,3 +165,6 @@
 - 当前阶段不执行 CEL/计算表达式，也不允许将其自动标记为技术通过。
 - 标准包可以作为已确认的标准版本启用，但技术状态为 pending/failed 的规则不得进入后续规则执行链；阶段六必须实现真实执行、金标准测试和技术状态更新。
 - Dashboard 显示技术待验证、技术未通过和技术通过数量，避免把“专业确认”误读为“可执行”。
+
+
+迁移版本 072 增加标准条目 `technical_state`。CEL/计算规则导入时默认 pending，普通字段/章节/流程等标准记录为 not_applicable。仅 active 标准包中且技术状态 passed 的规则会由 `list_executable_standard_rules` 提供给后续执行链；pending/failed 规则不会被执行。
