@@ -1207,6 +1207,7 @@ async def propose_document_facts(
                 elif "样本文件ID" in str(key) or "sample file id" in key_text:
                     config["sample_file_id"] = str(value or "")
             mapping_configs_by_code[target_code].append(config)
+            target.setdefault("mapping_configs", []).append(config)
         proposals = propose_field_matches(
             [
                 SourceBlock(
