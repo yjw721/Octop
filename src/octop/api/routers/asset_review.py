@@ -1113,6 +1113,9 @@ async def preview_standard_workbook(
 async def import_standard_workbook(
     request: Request,
     filename_header: str = Header(..., alias="X-Asset-Review-Filename"),
+    expected_profile_sha256: str | None = Header(
+        default=None, alias="X-Asset-Review-Profile-SHA256"
+    ),
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
@@ -1141,6 +1144,15 @@ async def import_standard_workbook(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=422, detail="workbook parsing failed") from exc
+
+    if (
+        expected_profile_sha256
+        and expected_profile_sha256 != parsed["summary"]["profile_sha256"]
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="workbook import profile changed after preview; preview the workbook again",
+        )
 
     import_fingerprint = hashlib.sha256(
         (
