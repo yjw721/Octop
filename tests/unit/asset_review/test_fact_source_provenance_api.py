@@ -47,7 +47,7 @@ def _fact_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         project_id=str(project["project_id"]),
         filename="source.txt",
         media_type="text/plain",
-        byte_size=22,
+        byte_size=23,
         sha256="a" * 64,
         storage_key=f"{document_id}/source.bin",
         created_by=user_id,
