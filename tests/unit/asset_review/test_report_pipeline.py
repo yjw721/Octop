@@ -839,9 +839,28 @@ def test_confirmed_mapping_is_restricted_to_its_source_worksheet() -> None:
     assert proposals == []
 
 
-def test_docx_template_render_fills_body_tables_headers_and_footers() -> None:
+def test_docx_template_render_fills_body_tables_headers_footers_and_textboxes() -> None:
+    from docx.oxml import OxmlElement
+
     document = Document()
     document.add_paragraph("委托人：{{client_name}}")
+    textbox_paragraph = document.add_paragraph()
+    textbox_run = textbox_paragraph.add_run()
+    pict = OxmlElement("w:pict")
+    shape = OxmlElement("v:shape")
+    textbox = OxmlElement("v:textbox")
+    textbox_content = OxmlElement("w:txbxContent")
+    textbox_p = OxmlElement("w:p")
+    textbox_r = OxmlElement("w:r")
+    textbox_t = OxmlElement("w:t")
+    textbox_t.text = "文本框委托人：{{client_name}}"
+    textbox_r.append(textbox_t)
+    textbox_p.append(textbox_r)
+    textbox_content.append(textbox_p)
+    textbox.append(textbox_content)
+    shape.append(textbox)
+    pict.append(shape)
+    textbox_run._r.append(pict)
     table = document.add_table(rows=1, cols=1)
     table.cell(0, 0).text = "被评估单位：{{subject_name}}"
     document.sections[0].header.paragraphs[0].text = "报告：{{report_no}}"
@@ -871,6 +890,8 @@ def test_docx_template_render_fills_body_tables_headers_and_footers() -> None:
     assert rendered.sections[0].footer.paragraphs[0].text == (
         "基准日：2026-12-31"
     )
+    textbox_values = rendered.element.xpath(".//w:txbxContent//w:t")
+    assert [item.text for item in textbox_values] == ["文本框委托人：甲方公司"]
 
 
 def test_chapter_docx_render_inserts_markdown_table_after_page_break_heading() -> None:
