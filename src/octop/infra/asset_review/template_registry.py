@@ -55,7 +55,10 @@ def _validate_docx_container(content: bytes) -> None:
                     raise ValueError("DOCX 模板解压后总大小超过安全上限")
                 if member.file_size and member.compress_size == 0:
                     raise ValueError("DOCX 模板 ZIP 压缩信息无效")
-                if member.compress_size and member.file_size / member.compress_size > _MAX_DOCX_COMPRESSION_RATIO:
+                if (
+                    member.compress_size
+                    and member.file_size / member.compress_size > _MAX_DOCX_COMPRESSION_RATIO
+                ):
                     raise ValueError("DOCX 模板压缩比超过安全上限")
             missing = required - names
             if missing:
