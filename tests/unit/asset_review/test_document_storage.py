@@ -16,7 +16,9 @@ from octop.infra.asset_review.storage import (
 )
 
 
-def test_document_storage_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_document_storage_round_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("OCTOP_ASSET_REVIEW_STORAGE_DIR", str(tmp_path / "private"))
     document_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
     assert write_source(document_id, b"private source") == f"{document_id}/source.bin"
