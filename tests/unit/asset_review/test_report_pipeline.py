@@ -387,7 +387,7 @@ def test_final_docx_renderer_inserts_accepted_chapter_content_after_heading() ->
                 "section_code": "C1",
                 "section_name": "基本事项",
                 "ordinal": 1,
-                "content_markdown": "本次评估对象为测试企业。\\n- 评估范围已核实。",
+                "content_markdown": "本次评估对象为测试企业。\n- 评估范围已核实。",
             }
         ],
     )
