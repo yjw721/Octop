@@ -738,6 +738,24 @@ def test_confirmed_docx_table_header_mapping_extracts_column_value() -> None:
     assert proposals[0].context_locator == {"table": 1, "row": 1}
 
 
+def test_document_scope_separates_client_from_appraisal_subject_and_requires_labels() -> None:
+    suggestions = infer_document_scope(
+        [
+            SourceBlock(
+                "委托人名称：甲方公司\\n"
+                "被评估单位名称：乙方公司\\n"
+                "本报告参考人民币政策及美元市场信息。",
+                {"page": 2},
+            )
+        ]
+    )
+    assert suggestions["subject_name_candidates"][0]["value"] == "乙方公司"
+    assert suggestions["client_name_candidates"][0]["value"] == "甲方公司"
+    assert suggestions["currency_candidates"] == []
+    assert suggestions["subject_name_candidates"][0]["source_locator"] == {"page": 2}
+    assert suggestions["requires_professional_confirmation"] is True
+
+
 def test_document_scope_inference_returns_candidates_without_auto_confirmation() -> None:
     suggestions = infer_document_scope(
         [
