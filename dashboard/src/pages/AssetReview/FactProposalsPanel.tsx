@@ -48,6 +48,15 @@ export default function FactProposalsPanel({
   const [revisionConsolidation, setRevisionConsolidation] = useState("");
   const [revisionPriority, setRevisionPriority] = useState(0);
   const [revisionRationale, setRevisionRationale] = useState("");
+  const [unmatchedRequiredMappings, setUnmatchedRequiredMappings] = useState<
+    Array<{
+      mapping_code?: string;
+      field_code: string;
+      source_sheet_or_section?: string;
+      source_location?: string;
+      applicable_conditions?: string;
+    }>
+  >([]);
   const [scopeSuggestions, setScopeSuggestions] = useState<{
     subject_name_candidates: Array<{
       value: string;
@@ -122,6 +131,7 @@ export default function FactProposalsPanel({
         },
       );
       setScopeSuggestions(result.scope_suggestions);
+      setUnmatchedRequiredMappings(result.unmatched_required_mappings);
       await load();
       message.success(`字段提案生成完成：新增/复用 ${result.proposal_count} 条候选`);
     } catch (error) {
@@ -440,6 +450,25 @@ export default function FactProposalsPanel({
               style={{ width: 160 }}
             />
           </Space>
+          {unmatchedRequiredMappings.length > 0 ? (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 12 }}
+              message={`有 ${unmatchedRequiredMappings.length} 条必需字段映射未能从当前资料中提取`}
+              description={
+                <Space direction="vertical" size={2}>
+                  {unmatchedRequiredMappings.map((item) => (
+                    <Typography.Text key={item.mapping_code ?? item.field_code}>
+                      {item.mapping_code ?? item.field_code}｜{item.source_sheet_or_section ?? "未限定工作表"}
+                      {item.source_location ? `｜${item.source_location}` : ""}
+                      {item.applicable_conditions ? `｜${item.applicable_conditions}` : ""}
+                    </Typography.Text>
+                  ))}
+                </Space>
+              }
+            />
+          ) : null}
           {scopeSuggestions ? (
             <Alert
               type="info"
