@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -48,7 +49,7 @@ def _fact_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         filename="source.txt",
         media_type="text/plain",
         byte_size=23,
-        sha256="a" * 64,
+        sha256=sha256(b"Project source evidence").hexdigest(),
         storage_key=f"{document_id}/source.bin",
         created_by=user_id,
         document_id=document_id,
