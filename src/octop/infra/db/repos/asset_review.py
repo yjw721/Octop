@@ -958,6 +958,8 @@ class AssetReviewRepo:
                         key: summary.get(key)
                         for key in (
                             "role_coverage",
+                            "reference_graph",
+                            "reference_edge_count",
                             "technical_rule_count",
                             "technical_rule_pending_count",
                             "warning_count",
