@@ -631,10 +631,6 @@ def propose_field_matches(
                         )
                     ):
                         continue
-                    if not source_location_matches(
-                        block.locator, config.get("source_location")
-                    ):
-                        continue
                     alias_configs.append(config)
                 alias_is_mapped = any(
                     isinstance(config, Mapping)
@@ -663,6 +659,13 @@ def propose_field_matches(
                     re.IGNORECASE,
                 )
                 if inline_match:
+                    if alias_configs and not any(
+                        source_location_matches(
+                            block.locator, config.get("source_location")
+                        )
+                        for config in alias_configs
+                    ):
+                        continue
                     key = (code, str(block.locator), alias)
                     if key not in seen:
                         primary_name = str(field.get("field_name") or "").strip()
@@ -707,6 +710,14 @@ def propose_field_matches(
                                         continue
                                     if alias_index >= len(value_cells):
                                         continue
+                                    if alias_configs and not any(
+                                        source_location_matches(
+                                            value_block.locator,
+                                            config.get("source_location"),
+                                        )
+                                        for config in alias_configs
+                                    ):
+                                        continue
                                     candidate = value_cells[alias_index].strip()
                                     if not candidate:
                                         continue
@@ -727,6 +738,13 @@ def propose_field_matches(
                                     seen.add(key)
                             break
                         if row_label_mode:
+                            if alias_configs and not any(
+                                source_location_matches(
+                                    block.locator, config.get("source_location")
+                                )
+                                for config in alias_configs
+                            ):
+                                continue
                             for alias_index in alias_indexes:
                                 if alias_index + 1 >= len(current_values):
                                     continue
@@ -776,6 +794,14 @@ def propose_field_matches(
                             value_row = int(value_block.locator.get("row") or 0)
                             if value_row <= row_number:
                                 continue
+                            if alias_configs and not any(
+                                source_location_matches(
+                                    value_block.locator,
+                                    config.get("source_location"),
+                                )
+                                for config in alias_configs
+                            ):
+                                continue
                             candidate = ""
                             for cell_value, coordinate in zip(
                                 value_cells, value_coordinates, strict=False
@@ -803,6 +829,13 @@ def propose_field_matches(
                     break
 
                 if row_label_mode:
+                    if alias_configs and not any(
+                        source_location_matches(
+                            block.locator, config.get("source_location")
+                        )
+                        for config in alias_configs
+                    ):
+                        continue
                     for alias_index in alias_indexes:
                         if alias_index + 1 >= len(current_values):
                             continue
