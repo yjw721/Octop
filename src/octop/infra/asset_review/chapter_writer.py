@@ -270,6 +270,8 @@ def _extract_numeric_claim_keys(value: str) -> set[str]:
     for match in _DATE_CLAIM_RE.finditer(value):
         digits = re.sub(r"\D", "", match.group(0))
         claims.add(f"date:{digits}")
+        if len(digits) >= 4:
+            claims.add(f"year:{digits[:4]}")
         masked = masked.replace(match.group(0), " ")
     masked = re.sub(r"第\s*\d+\s*(?:章|节|条|部分)", " ", masked)
     masked = re.sub(r"(?m)^\s*\d+[.)、]\s*", "", masked)
@@ -279,7 +281,11 @@ def _extract_numeric_claim_keys(value: str) -> set[str]:
         )
         masked = masked.replace(match.group(0), " ")
     for match in _BARE_NUMBER_CLAIM_RE.finditer(masked):
-        claims.add(_numeric_claim_key(match.group("number"), ""))
+        number = match.group("number").replace(",", "")
+        if number.isdigit() and 1900 <= int(number) <= 2100:
+            claims.add(f"year:{number}")
+        else:
+            claims.add(_numeric_claim_key(match.group("number"), ""))
     return claims
 
 
