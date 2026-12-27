@@ -1046,6 +1046,20 @@ def parse_standard_workbook(
             profile_configuration,
             schema_version=PROFILE_SCHEMA_VERSION,
         )
+        reference_graph = [
+            {
+                "source_role": source_role,
+                "target_role": target_role,
+                "columns": list(columns),
+                "prefixes": list(
+                    import_profile.reference_prefixes.get(source_role, {}).get(
+                        target_role, ()
+                    )
+                ),
+            }
+            for source_role, targets in import_profile.reference_columns.items()
+            for target_role, columns in targets.items()
+        ]
         summary = {
             "filename": filename,
             "sha256": hashlib.sha256(content).hexdigest(),
@@ -1068,6 +1082,8 @@ def parse_standard_workbook(
             ],
             "sheet_roles": {name: role for name, role in sheet_roles.items() if role is not None},
             "role_coverage": role_coverage,
+            "reference_graph": reference_graph,
+            "reference_edge_count": len(reference_graph),
             "technical_rule_count": (
                 role_item_counts.get("cel_rule", 0)
                 + role_item_counts.get("calculation_rule", 0)
