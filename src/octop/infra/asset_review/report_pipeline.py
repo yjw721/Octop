@@ -284,18 +284,30 @@ def detect_fact_conflicts(
     facts: Iterable[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
     """Find differing values within the same field, subject and period."""
-    groups: dict[tuple[str, str, str], list[Mapping[str, Any]]] = defaultdict(list)
+    groups: dict[
+        tuple[str, str, str, str, str, str], list[Mapping[str, Any]]
+    ] = defaultdict(list)
     for fact in facts:
         if fact.get("is_current", True):
             key = (
                 str(fact.get("field_code") or ""),
                 str(fact.get("subject_key") or ""),
                 str(fact.get("period_key") or ""),
+                str(fact.get("currency") or ""),
+                str(fact.get("consolidation_scope") or ""),
+                str(fact.get("unit") or ""),
             )
             groups[key].append(fact)
 
     conflicts = []
-    for (field_code, subject_key, period_key), items in groups.items():
+    for (
+        field_code,
+        subject_key,
+        period_key,
+        currency,
+        consolidation_scope,
+        unit,
+    ), items in groups.items():
         values: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for item in items:
             value = item.get("value")
@@ -312,6 +324,12 @@ def detect_fact_conflicts(
                     "field_code": field_code,
                     "subject_key": subject_key,
                     "period_key": period_key,
+                    "currency": currency,
+                    "consolidation_scope": consolidation_scope,
+                    "unit": unit,
+                    "source_priority_ceiling": max(
+                        int(item.get("source_priority") or 0) for item in items
+                    ),
                     "values": [
                         {"canonical_value": key, "facts": rows} for key, rows in values.items()
                     ],
