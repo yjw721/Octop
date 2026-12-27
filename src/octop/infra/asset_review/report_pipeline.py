@@ -750,7 +750,7 @@ def infer_document_scope(
             suggestions[key].append(
                 {
                     "value": value,
-                    "match_label": match_label,
+                    "matched_label": match_label,
                     "source_text": source_text,
                     "source_locator": dict(block.locator),
                 }
