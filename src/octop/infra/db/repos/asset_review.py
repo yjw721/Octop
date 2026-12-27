@@ -1940,6 +1940,80 @@ class AssetReviewRepo:
             ).fetchone()
         return int(row["total"] if row is not None else 0)
 
+    def compare_standard_packages(
+        self, base_package_id: str, target_package_id: str, *, sample_limit: int = 200
+    ) -> dict[str, Any]:
+        if not 1 <= sample_limit <= 500:
+            raise ValueError("invalid standard package comparison sample limit")
+
+        def load(package_id: str) -> dict[tuple[str, str], dict[str, Any]]:
+            with self._db.connect() as conn:
+                rows = conn.execute(
+                    "SELECT sheet_role, item_key, canonical_field_code, payload_json, "
+                    "source_status, row_number, sheet_name "
+                    "FROM asset_review_standard_items WHERE package_id = ? "
+                    "ORDER BY sheet_role, item_key, row_number",
+                    (package_id,),
+                ).fetchall()
+            result: dict[tuple[str, str], dict[str, Any]] = {}
+            for row in rows:
+                key = (str(row["sheet_role"] or ""), str(row["item_key"]))
+                result[key] = {
+                    "sheet_role": key[0],
+                    "item_key": key[1],
+                    "canonical_field_code": str(row["canonical_field_code"] or ""),
+                    "payload": _decode_json_value(row["payload_json"], {}),
+                    "source_status": str(row["source_status"] or ""),
+                    "row_number": int(row["row_number"]),
+                    "sheet_name": str(row["sheet_name"]),
+                }
+            return result
+
+        base = load(base_package_id)
+        target = load(target_package_id)
+        added_keys = target.keys() - base.keys()
+        removed_keys = base.keys() - target.keys()
+        shared_keys = base.keys() & target.keys()
+        added = [target[key] for key in sorted(added_keys)]
+        removed = [base[key] for key in sorted(removed_keys)]
+        changed = []
+        unchanged_count = 0
+        for key in sorted(shared_keys):
+            before = base[key]
+            after = target[key]
+            comparable_before = (
+                before["canonical_field_code"],
+                before["payload"],
+                before["source_status"],
+            )
+            comparable_after = (
+                after["canonical_field_code"],
+                after["payload"],
+                after["source_status"],
+            )
+            if comparable_before == comparable_after:
+                unchanged_count += 1
+            else:
+                changed.append({"before": before, "after": after})
+        return {
+            "base_package_id": base_package_id,
+            "target_package_id": target_package_id,
+            "base_item_count": len(base),
+            "target_item_count": len(target),
+            "added_count": len(added),
+            "removed_count": len(removed),
+            "changed_count": len(changed),
+            "unchanged_count": unchanged_count,
+            "added": added[:sample_limit],
+            "removed": removed[:sample_limit],
+            "changed": changed[:sample_limit],
+            "truncated": (
+                len(added) > sample_limit
+                or len(removed) > sample_limit
+                or len(changed) > sample_limit
+            ),
+        }
+
     def get_standard_item(self, item_id: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:
             row = conn.execute(
