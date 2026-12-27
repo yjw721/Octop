@@ -727,15 +727,19 @@ def test_confirmed_docx_table_header_mapping_extracts_column_value() -> None:
                 "field_code": "VALUATION_DATE",
                 "field_name": "评估基准日",
                 "mapping_configs": [
-                    {"extraction_method": "表格定位+表头匹配"}
+                    {
+                        "extraction_method": "表格定位+表头匹配",
+                        "aliases": ["评估基准日"],
+                        "source_sheet_or_section": "资产评估说明",
+                    }
                 ],
             }
         ],
     )
     assert len(proposals) == 1
     assert proposals[0].value == "2025-12-31"
-    assert proposals[0].source_locator == {"table": 1, "row": 2}
-    assert proposals[0].context_locator == {"table": 1, "row": 1}
+    assert proposals[0].source_locator == {"table": 1, "row": 2, "section": "第三部分 资产评估说明"}
+    assert proposals[0].context_locator == {"table": 1, "row": 1, "section": "第三部分 资产评估说明"}
 
 
 def test_document_scope_separates_client_from_appraisal_subject_and_requires_labels(
