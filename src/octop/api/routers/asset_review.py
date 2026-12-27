@@ -1226,9 +1226,13 @@ async def propose_document_facts(
             source_type = config["source_file_type"].casefold()
             filename = str(document.get("filename") or "").casefold()
             extension = Path(filename).suffix
-            if source_type and any(token in source_type for token in ("excel", "表格")):
+            if source_type and any(
+                token in source_type for token in ("excel", "表格", "xlsx", "xlsm")
+            ):
                 config["source_type_match"] = extension in {".xlsx", ".xlsm"}
-            elif source_type and any(token in source_type for token in ("word", "docx")):
+            elif source_type and any(
+                token in source_type for token in ("word", "docx")
+            ):
                 config["source_type_match"] = extension == ".docx"
             elif source_type and "pdf" in source_type:
                 config["source_type_match"] = extension == ".pdf"
