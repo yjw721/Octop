@@ -46,3 +46,16 @@ CREATE TABLE IF NOT EXISTS asset_review_project_config_bindings (
 );
 CREATE INDEX IF NOT EXISTS idx_asset_review_project_config_bindings
   ON asset_review_project_config_bindings(project_id, config_type, config_key, bound_at DESC);
+
+CREATE TRIGGER IF NOT EXISTS trg_asset_review_configuration_events_no_update
+BEFORE UPDATE ON asset_review_configuration_events
+BEGIN SELECT RAISE(ABORT, 'configuration audit records are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS trg_asset_review_configuration_events_no_delete
+BEFORE DELETE ON asset_review_configuration_events
+BEGIN SELECT RAISE(ABORT, 'configuration audit records are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS trg_asset_review_project_config_bindings_no_update
+BEFORE UPDATE ON asset_review_project_config_bindings
+BEGIN SELECT RAISE(ABORT, 'configuration audit records are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS trg_asset_review_project_config_bindings_no_delete
+BEFORE DELETE ON asset_review_project_config_bindings
+BEGIN SELECT RAISE(ABORT, 'configuration audit records are immutable'); END;
