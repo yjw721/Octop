@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-import pytest
+from types import SimpleNamespace
 
+import pytest
+from fastapi import HTTPException
+
+from octop.api.routers import asset_review
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.db.repos.users import UserRepo
 from octop.infra.users.identity import User
-from octop.api.routers import asset_review
-from fastapi import HTTPException
-from types import SimpleNamespace
 
 
 def _active_package(
