@@ -1151,7 +1151,12 @@ export const assetReviewApi = {
       },
     ),
   parseDocument: (documentId: string) =>
-    request<{ document_id: string; parse_status: string; block_count: number }>(
+    request<{
+      document_id: string;
+      parse_status: string;
+      block_count: number;
+      reused?: boolean;
+    }>(
       `/asset-review/documents/${encodeURIComponent(documentId)}/parse`,
       { method: "POST" },
     ),
