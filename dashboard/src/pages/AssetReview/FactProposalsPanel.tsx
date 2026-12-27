@@ -5,6 +5,7 @@ import {
   Card,
   Input,
   InputNumber,
+  Modal,
   Space,
   Table,
   Tag,
@@ -38,6 +39,15 @@ export default function FactProposalsPanel({
   const [currency, setCurrency] = useState("");
   const [consolidationScope, setConsolidationScope] = useState("");
   const [sourcePriority, setSourcePriority] = useState(0);
+  const [editing, setEditing] = useState<AssetReviewFactProposal>();
+  const [revisionValue, setRevisionValue] = useState("");
+  const [revisionUnit, setRevisionUnit] = useState("");
+  const [revisionSubject, setRevisionSubject] = useState("");
+  const [revisionPeriod, setRevisionPeriod] = useState("");
+  const [revisionCurrency, setRevisionCurrency] = useState("");
+  const [revisionConsolidation, setRevisionConsolidation] = useState("");
+  const [revisionPriority, setRevisionPriority] = useState(0);
+  const [revisionRationale, setRevisionRationale] = useState("");
 
   const canGenerate = ["project_owner", "preparer", "admin"].includes(memberRole ?? "");
   const canReview = [
@@ -100,6 +110,49 @@ export default function FactProposalsPanel({
       message.success(decision === "confirmed" ? "提案已确认并生成已确认事实" : "提案已拒绝");
     } catch (error) {
       message.error(error instanceof Error ? error.message : "提案审核失败");
+    } finally {
+      setWorking(undefined);
+    }
+  };
+
+  const openRevision = (proposal: AssetReviewFactProposal) => {
+    setEditing(proposal);
+    setRevisionValue(
+      typeof proposal.candidate_value === "string"
+        ? proposal.candidate_value
+        : JSON.stringify(proposal.candidate_value),
+    );
+    setRevisionUnit(proposal.unit ?? "");
+    setRevisionSubject(proposal.subject_key ?? "");
+    setRevisionPeriod(proposal.period_key ?? "");
+    setRevisionCurrency(proposal.currency ?? "");
+    setRevisionConsolidation(proposal.consolidation_scope ?? "");
+    setRevisionPriority(proposal.source_priority ?? 0);
+    setRevisionRationale("");
+  };
+
+  const saveRevision = async () => {
+    if (!editing || !revisionRationale.trim()) {
+      message.warning("请填写修订理由");
+      return;
+    }
+    setWorking(editing.proposal_id);
+    try {
+      await assetReviewApi.reviseFactProposal(editing.proposal_id, {
+        candidate_value: revisionValue,
+        subject_key: revisionSubject.trim(),
+        period_key: revisionPeriod.trim(),
+        unit: revisionUnit.trim(),
+        currency: revisionCurrency.trim().toUpperCase(),
+        consolidation_scope: revisionConsolidation.trim(),
+        source_priority: revisionPriority,
+        rationale: revisionRationale.trim(),
+      });
+      setEditing(undefined);
+      await load();
+      message.success("提案修订已保存，保留原始版本及审计记录");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "提案修订失败");
     } finally {
       setWorking(undefined);
     }
@@ -168,6 +221,13 @@ export default function FactProposalsPanel({
       width: 150,
       render: (_, row) => row.status === "pending" && canReview ? (
         <Space>
+          <Button
+            size="small"
+            onClick={() => openRevision(row)}
+            disabled={working === row.proposal_id}
+          >
+            修订
+          </Button>
           <Button
             size="small"
             type="primary"
@@ -283,6 +343,67 @@ export default function FactProposalsPanel({
         scroll={{ x: 1250 }}
         locale={{ emptyText: "暂无字段抽取提案；请先解析资料并绑定机构标准包。" }}
       />
+      <Modal
+        title="修订字段抽取提案"
+        open={Boolean(editing)}
+        onCancel={() => setEditing(undefined)}
+        onOk={() => void saveRevision()}
+        confirmLoading={Boolean(editing && working === editing.proposal_id)}
+        okText="保存修订"
+        cancelText="取消"
+        destroyOnClose
+      >
+        <Space direction="vertical" style={{ width: "100%" }} size={10}>
+          <Typography.Text type="secondary">
+            原始证据定位：{JSON.stringify(editing?.source_locator ?? {})}
+          </Typography.Text>
+          <Input
+            value={revisionValue}
+            onChange={(event) => setRevisionValue(event.target.value)}
+            placeholder="修订后的候选值"
+          />
+          <Input
+            value={revisionUnit}
+            onChange={(event) => setRevisionUnit(event.target.value)}
+            placeholder="单位"
+          />
+          <Input
+            value={revisionSubject}
+            onChange={(event) => setRevisionSubject(event.target.value)}
+            placeholder="对象标识"
+          />
+          <Input
+            value={revisionPeriod}
+            onChange={(event) => setRevisionPeriod(event.target.value)}
+            placeholder="期间"
+          />
+          <Input
+            value={revisionCurrency}
+            onChange={(event) => setRevisionCurrency(event.target.value)}
+            placeholder="币种"
+          />
+          <Input
+            value={revisionConsolidation}
+            onChange={(event) => setRevisionConsolidation(event.target.value)}
+            placeholder="合并口径"
+          />
+          <InputNumber
+            min={0}
+            max={1000}
+            value={revisionPriority}
+            onChange={(value) => setRevisionPriority(value ?? 0)}
+            addonBefore="来源优先级"
+            style={{ width: "100%" }}
+          />
+          <Input.TextArea
+            rows={3}
+            value={revisionRationale}
+            onChange={(event) => setRevisionRationale(event.target.value)}
+            placeholder="必填：说明修订依据及专业判断"
+            maxLength={4000}
+          />
+        </Space>
+      </Modal>
     </Card>
   );
 }
