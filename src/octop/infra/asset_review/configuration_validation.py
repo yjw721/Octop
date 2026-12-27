@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -151,8 +152,6 @@ def validate_json_schema(
                 elif not comparison(len(instance), limit):
                     add(f"{keyword}_violated", path, f"String violates {keyword}.")
         if "pattern" in schema:
-            import re
-
             pattern = schema["pattern"]
             if not isinstance(pattern, str):
                 add("invalid_schema_pattern", path, "Schema pattern must be a string.")
