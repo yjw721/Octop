@@ -25,6 +25,8 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
   const [templateId, setTemplateId] = useState<string>();
   const [subjectKey, setSubjectKey] = useState("");
   const [periodKey, setPeriodKey] = useState("");
+  const [currency, setCurrency] = useState("");
+  const [consolidationScope, setConsolidationScope] = useState("");
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [reportDetails, setReportDetails] = useState<Record<string, AssetReviewReport>>({});
@@ -86,6 +88,10 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
         template_id: templateId,
         ...(subjectKey.trim() ? { subject_key: subjectKey.trim() } : {}),
         ...(periodKey.trim() ? { period_key: periodKey.trim() } : {}),
+        ...(currency.trim() ? { currency: currency.trim().toUpperCase() } : {}),
+        ...(consolidationScope.trim()
+          ? { consolidation_scope: consolidationScope.trim() }
+          : {}),
       });
       message.success("报告初稿文件已生成");
       setReports((current) => [result.report, ...current]);
@@ -353,6 +359,20 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
         />
         <Input style={{ width: 180 }} placeholder="对象标识（可选）" value={subjectKey} onChange={(event) => setSubjectKey(event.target.value)} />
         <Input style={{ width: 160 }} placeholder="评估期间（可选）" value={periodKey} onChange={(event) => setPeriodKey(event.target.value)} />
+        <Input
+          style={{ width: 120 }}
+          placeholder="币种（如 CNY）"
+          maxLength={8}
+          value={currency}
+          onChange={(event) => setCurrency(event.target.value)}
+        />
+        <Input
+          style={{ width: 170 }}
+          placeholder="合并口径（可选）"
+          maxLength={128}
+          value={consolidationScope}
+          onChange={(event) => setConsolidationScope(event.target.value)}
+        />
         <Button type="primary" icon={<FileOutput size={14} />} loading={generating} disabled={!templateId} onClick={() => void generate()}>生成报告初稿</Button>
       </Space>
       <Alert
