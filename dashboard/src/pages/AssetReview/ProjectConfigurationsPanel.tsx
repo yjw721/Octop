@@ -61,7 +61,7 @@ export default function ProjectConfigurationsPanel({
     } finally {
       setLoading(false);
     }
-  }, [ownerUserId, projectId]);
+  }, [projectId]);
 
   useEffect(() => {
     void load();
