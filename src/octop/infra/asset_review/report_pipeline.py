@@ -46,6 +46,20 @@ def _decode(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+_NUMBER_WITH_UNIT_RE = re.compile(
+    r"^\\s*([+-]?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)\\s*"
+    r"(人民币元|万元|亿元|千元|美元|港元|欧元|百分比|平方米|㎡|亩|吨|台|辆|股|%|元)\\s*$"
+)
+
+
+def split_candidate_value_and_unit(value: str) -> tuple[str, str]:
+    """Separate an unambiguous numeric value/unit pair without converting precision."""
+    match = _NUMBER_WITH_UNIT_RE.fullmatch(value)
+    if match is None:
+        return value.strip(), ""
+    return match.group(1).replace(",", ""), match.group(2)
+
+
 _MAX_SOURCE_BYTES = 100 * 1024 * 1024
 _MAX_SOURCE_BLOCKS = 100_000
 _MAX_PDF_PAGES = 5_000
