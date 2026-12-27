@@ -3600,9 +3600,27 @@ class AssetReviewRepo:
         return self.get_report(report_id)
 
     def finalize_report(
-        self, *, report_id: str, finalized_by: int, comment: str = ""
+        self,
+        *,
+        report_id: str,
+        finalized_by: int,
+        comment: str = "",
+        final_file_storage_key: str | None = None,
+        final_file_sha256: str | None = None,
+        final_byte_size: int | None = None,
     ) -> dict[str, Any] | None:
         """Finalize an approved report by its project owner; keep finalization auditable."""
+        artifact_values = (
+            final_file_storage_key,
+            final_file_sha256,
+            final_byte_size,
+        )
+        if any(value is not None for value in artifact_values) and not all(
+            value is not None for value in artifact_values
+        ):
+            raise ValueError("final report artifact metadata must be provided together")
+        if final_byte_size is not None and final_byte_size <= 0:
+            raise ValueError("final report artifact must not be empty")
         ts = now_ts()
         with self._db.transaction() as conn:
             query = (
@@ -3636,22 +3654,43 @@ class AssetReviewRepo:
             ).fetchone()
             if int(unresolved["total"] or 0):
                 raise ValueError("report issues must be resolved before finalization")
-            conn.execute(
-                "UPDATE asset_review_reports SET workflow_status = 'finalized', status = 'finalized', "
-                "finalized_by = ?, finalized_at = ? WHERE report_id = ?",
-                (finalized_by, ts, report_id),
-            )
+            if final_file_storage_key is not None:
+                conn.execute(
+                    "UPDATE asset_review_reports SET workflow_status = 'finalized', "
+                    "status = 'finalized', finalized_by = ?, finalized_at = ?, "
+                    "file_storage_key = ?, file_sha256 = ?, byte_size = ? WHERE report_id = ?",
+                    (
+                        finalized_by, ts, final_file_storage_key,
+                        final_file_sha256, final_byte_size, report_id,
+                    ),
+                )
+            else:
+                conn.execute(
+                    "UPDATE asset_review_reports SET workflow_status = 'finalized', "
+                    "status = 'finalized', finalized_by = ?, finalized_at = ? "
+                    "WHERE report_id = ?",
+                    (finalized_by, ts, report_id),
+                )
             conn.execute(
                 "INSERT INTO asset_review_report_workflow_events "
                 "(event_id, report_id, event_type, from_status, to_status, comment, actor_user_id, "
                 "reviewer_user_id, payload_json, created_at) VALUES (?, ?, 'finalized', 'approved', "
-                "'finalized', ?, ?, ?, '{}', ?)",
+                "'finalized', ?, ?, ?, ?, ?)",
                 (
                     new_ulid(),
                     report_id,
                     comment.strip(),
                     finalized_by,
                     report["reviewer_user_id"],
+                    json.dumps(
+                        {
+                            "file_storage_key": final_file_storage_key,
+                            "file_sha256": final_file_sha256,
+                            "byte_size": final_byte_size,
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
                     ts,
                 ),
             )
