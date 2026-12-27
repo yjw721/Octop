@@ -537,11 +537,48 @@ def render_docx_with_chapter_sections(
             )
         heading = candidates[index]
         used[key] += 1
+        if DOCX_VARIABLE_RE.search(content):
+            raise ValueError(
+                f"chapter {section.get('section_code')} contains unresolved template variables"
+            )
         cursor = heading._p
-        for raw_line in content.splitlines():
-            line = raw_line.strip()
+        lines = content.splitlines()
+        line_index = 0
+        while line_index < len(lines):
+            line = lines[line_index].strip()
             if not line:
+                line_index += 1
                 continue
+            if (
+                line.startswith("|")
+                and line_index + 1 < len(lines)
+                and re.fullmatch(
+                    r"\\|?\\s*:?-{3,}:?\\s*(?:\\|\\s*:?-{3,}:?\\s*)+\\|?",
+                    lines[line_index + 1].strip(),
+                )
+            ):
+                headers = [cell.strip() for cell in line.strip("|").split("|")]
+                table = heading._parent.add_table(rows=1, cols=len(headers))
+                try:
+                    table.style = "Table Grid"
+                except KeyError:
+                    pass
+                for column, header in enumerate(headers):
+                    table.rows[0].cells[column].text = header
+                cursor.addnext(table._tbl)
+                cursor = table._tbl
+                line_index += 2
+                while line_index < len(lines) and lines[line_index].strip().startswith("|"):
+                    cells = [
+                        cell.strip()
+                        for cell in lines[line_index].strip().strip("|").split("|")
+                    ]
+                    row = table.add_row()
+                    for column in range(len(headers)):
+                        row.cells[column].text = cells[column] if column < len(cells) else ""
+                    line_index += 1
+                continue
+
             style_name = None
             if line.startswith("### "):
                 style_name, line = "Heading 3", line[4:].strip()
@@ -551,8 +588,8 @@ def render_docx_with_chapter_sections(
                 style_name, line = "Heading 2", line[2:].strip()
             elif line.startswith(("- ", "* ")):
                 style_name, line = "List Bullet", line[2:].strip()
-            elif re.match(r"^\d+[.)、]\s+", line):
-                style_name, line = "List Number", re.sub(r"^\d+[.)、]\s+", "", line)
+            elif re.match(r"^\\d+[.)、]\\s+", line):
+                style_name, line = "List Number", re.sub(r"^\\d+[.)、]\\s+", "", line)
             paragraph_xml = OxmlElement("w:p")
             cursor.addnext(paragraph_xml)
             paragraph = Paragraph(paragraph_xml, heading._parent)
@@ -563,6 +600,7 @@ def render_docx_with_chapter_sections(
                     pass
             paragraph.add_run(line)
             cursor = paragraph_xml
+            line_index += 1
 
     output = io.BytesIO()
     document.save(output)
