@@ -41,11 +41,7 @@ CREATE TABLE IF NOT EXISTS asset_review_fact_proposal_events (
 CREATE INDEX IF NOT EXISTS idx_asset_review_fact_proposal_events
   ON asset_review_fact_proposal_events(proposal_id, id DESC);
 CREATE OR REPLACE FUNCTION prevent_asset_review_fact_proposal_event_mutation()
-RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  RAISE EXCEPTION 'fact proposal events are append-only';
-END;
-$$;
+RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'fact proposal events are append-only'; END; $;
 DROP TRIGGER IF EXISTS trg_asset_review_fact_proposal_events_no_update
   ON asset_review_fact_proposal_events;
 CREATE TRIGGER trg_asset_review_fact_proposal_events_no_update
