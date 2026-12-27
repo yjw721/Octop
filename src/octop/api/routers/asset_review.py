@@ -1296,6 +1296,31 @@ async def propose_document_facts(
             mapping_config,
         )
         if mapping_config:
+            applicability = str(
+                mapping_config.get("applicable_conditions") or ""
+            )
+            if "主体" in applicability and not body.subject_key:
+                transformation["warnings"].append(
+                    "机构映射要求主体范围一致，但尚未选择主体标识"
+                )
+            if "期间" in applicability and not body.period_key:
+                transformation["warnings"].append(
+                    "机构映射要求期间一致，但尚未选择报告期间"
+                )
+            if "合并口径" in applicability and not body.consolidation_scope:
+                transformation["warnings"].append(
+                    "机构映射要求合并口径一致，但尚未选择合并口径"
+                )
+            if "币种" in applicability and not body.currency:
+                transformation["warnings"].append(
+                    "机构映射要求币种一致，但尚未选择币种"
+                )
+            if "审计后报表" in applicability and "审计后" not in str(
+                document.get("filename") or ""
+            ):
+                transformation["warnings"].append(
+                    "映射适用条件要求审计后报表，当前文件名未能确认该条件"
+                )
             extraction_method = str(mapping_config.get("extraction_method") or "").strip()
             supported_methods = (
                 "表头匹配",
