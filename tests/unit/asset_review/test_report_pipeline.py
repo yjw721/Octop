@@ -616,6 +616,14 @@ def test_confirmed_field_mapping_applies_only_explicit_numeric_date_and_unit_rul
     assert date_unit == ""
     assert "date_to_iso8601" in date_audit["applied_operations"]
 
+    invalid_date, _, invalid_audit = apply_confirmed_field_mapping(
+        "2025年2月31日",
+        "",
+        {"data_type_conversion": "日期转ISO8601"},
+    )
+    assert invalid_date == "2025年2月31日"
+    assert "来源日期不是有效日历日期，保留原值" in invalid_audit["warnings"]
+
 
 def test_confirmed_field_mapping_does_not_infer_unknown_source_units() -> None:
     value, unit, audit = apply_confirmed_field_mapping(
