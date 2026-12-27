@@ -77,8 +77,23 @@ def validate_json_schema(
 
     if "enum" in schema:
         allowed = schema["enum"]
-        if not isinstance(allowed, list) or instance not in allowed:
-            add("enum_mismatch", path, "Value is not one of the configured enum values.")
+        if not isinstance(allowed, list) or not allowed:
+            add("invalid_schema_enum", path, "Schema enum must be a non-empty array.")
+        else:
+            try:
+                # JSON Schema distinguishes booleans from numbers even though
+                # Python considers True == 1 and False == 0.
+                instance_value = json.dumps(
+                    instance, ensure_ascii=False, sort_keys=True, allow_nan=False
+                )
+                allowed_values = {
+                    json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
+                    for value in allowed
+                }
+                if instance_value not in allowed_values:
+                    add("enum_mismatch", path, "Value is not one of the configured enum values.")
+            except (TypeError, ValueError):
+                add("invalid_schema_enum", path, "Schema enum values must be valid JSON values.")
 
     if isinstance(instance, dict):
         properties = schema.get("properties", {})
