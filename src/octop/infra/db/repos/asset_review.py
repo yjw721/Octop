@@ -11,6 +11,7 @@ from octop.infra.asset_review.billing_notification_errors import (
     BillingNotificationWorkerIdentityConflict,
 )
 from octop.infra.asset_review.configuration_snapshot import (
+    build_configuration_snapshot,
     verify_configuration_snapshot,
 )
 from octop.infra.db.pool import DatabasePool
@@ -27,6 +28,389 @@ class AssetReviewRepo:
     @staticmethod
     def _dict(row: Any) -> dict[str, Any] | None:
         return dict(row) if row is not None else None
+
+    @staticmethod
+    def _insert_configuration_event(
+        conn: Any,
+        *,
+        revision_id: str,
+        event_type: str,
+        from_status: str,
+        to_status: str,
+        payload: dict[str, Any],
+        actor_user_id: int,
+        created_at: int,
+    ) -> None:
+        conn.execute(
+            "INSERT INTO asset_review_configuration_events "
+            "(event_id, revision_id, event_type, from_status, to_status, payload_json, "
+            "actor_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                new_ulid(),
+                revision_id,
+                event_type,
+                from_status,
+                to_status,
+                json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                actor_user_id,
+                created_at,
+            ),
+        )
+
+    def create_configuration_revision(
+        self,
+        *,
+        owner_user_id: int,
+        config_type: str,
+        config_key: str,
+        configuration: dict[str, Any],
+        schema_version: int,
+        created_by: int,
+    ) -> dict[str, Any]:
+        normalized_type = str(config_type).strip() if isinstance(config_type, str) else ""
+        normalized_key = str(config_key).strip() if isinstance(config_key, str) else ""
+        if not normalized_type or not normalized_key:
+            raise ValueError("configuration type and key must be non-empty strings")
+        if not isinstance(configuration, dict):
+            raise ValueError("configuration content must be an object")
+        snapshot = build_configuration_snapshot(
+            configuration,
+            schema_version=schema_version,
+        )
+        revision_id = new_ulid()
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            owner_sql = "SELECT id FROM users WHERE id = ?"
+            if self._db.dialect == "postgresql":
+                owner_sql += " FOR UPDATE"
+            owner = conn.execute(owner_sql, (owner_user_id,)).fetchone()
+            if owner is None:
+                raise ValueError("configuration owner does not exist")
+            current = conn.execute(
+                "SELECT COALESCE(MAX(version), 0) AS current_version "
+                "FROM asset_review_configuration_revisions "
+                "WHERE owner_user_id = ? AND config_type = ? AND config_key = ?",
+                (owner_user_id, normalized_type, normalized_key),
+            ).fetchone()
+            version = int(current["current_version"] or 0) + 1
+            conn.execute(
+                "INSERT INTO asset_review_configuration_revisions "
+                "(revision_id, owner_user_id, config_type, config_key, version, status, "
+                "schema_version, configuration_json, configuration_sha256, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)",
+                (
+                    revision_id,
+                    owner_user_id,
+                    normalized_type,
+                    normalized_key,
+                    version,
+                    snapshot["schema_version"],
+                    json.dumps(snapshot["configuration"], ensure_ascii=False, sort_keys=True),
+                    snapshot["sha256"],
+                    created_by,
+                    ts,
+                ),
+            )
+            self._insert_configuration_event(
+                conn,
+                revision_id=revision_id,
+                event_type="created",
+                from_status="",
+                to_status="draft",
+                payload={"version": version, "schema_version": schema_version},
+                actor_user_id=created_by,
+                created_at=ts,
+            )
+        result = self.get_configuration_revision(revision_id)
+        if result is None:
+            raise RuntimeError("configuration revision insert failed")
+        return result
+
+    def get_configuration_revision(self, revision_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_configuration_revisions WHERE revision_id = ?",
+                (revision_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        try:
+            configuration = json.loads(result.pop("configuration_json") or "{}")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("stored configuration revision is invalid") from exc
+        snapshot = {
+            "schema_version": result["schema_version"],
+            "configuration": configuration,
+            "sha256": result["configuration_sha256"],
+        }
+        if not verify_configuration_snapshot(snapshot):
+            raise ValueError("stored configuration revision integrity check failed")
+        result["configuration"] = configuration
+        return result
+
+    def list_configuration_revisions(
+        self,
+        *,
+        owner_user_id: int,
+        config_type: str | None = None,
+        config_key: str | None = None,
+    ) -> list[dict[str, Any]]:
+        sql = (
+            "SELECT revision_id FROM asset_review_configuration_revisions "
+            "WHERE owner_user_id = ?"
+        )
+        params: list[Any] = [owner_user_id]
+        if config_type is not None:
+            sql += " AND config_type = ?"
+            params.append(config_type)
+        if config_key is not None:
+            sql += " AND config_key = ?"
+            params.append(config_key)
+        sql += " ORDER BY config_type, config_key, version DESC"
+        with self._db.connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        revisions = []
+        for row in rows:
+            revision = self.get_configuration_revision(str(row["revision_id"]))
+            if revision is not None:
+                revisions.append(revision)
+        return revisions
+
+    def list_configuration_events(self, revision_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_configuration_events "
+                "WHERE revision_id = ? ORDER BY created_at DESC, event_id DESC",
+                (revision_id,),
+            ).fetchall()
+        events = []
+        for row in rows:
+            event = dict(row)
+            try:
+                event["payload"] = json.loads(event.pop("payload_json") or "{}")
+            except (TypeError, ValueError) as exc:
+                raise ValueError("configuration event payload is invalid") from exc
+            events.append(event)
+        return events
+
+    def transition_configuration_revision(
+        self,
+        revision_id: str,
+        *,
+        target_status: str,
+        actor_user_id: int,
+        comment: str = "",
+    ) -> dict[str, Any] | None:
+        allowed_transitions = {
+            "draft": {"testing"},
+            "testing": {"draft", "pending_approval"},
+            "pending_approval": {"testing", "published"},
+            "published": {"retired"},
+        }
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            revision_sql = (
+                "SELECT owner_user_id, config_type, config_key, status, schema_version, "
+                "configuration_json, configuration_sha256 "
+                "FROM asset_review_configuration_revisions WHERE revision_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                revision_sql += " FOR UPDATE"
+            revision = conn.execute(revision_sql, (revision_id,)).fetchone()
+            if revision is None:
+                return None
+            previous_status = str(revision["status"])
+            if target_status not in allowed_transitions.get(previous_status, set()):
+                raise ValueError(
+                    f"invalid configuration transition: {previous_status} -> {target_status}"
+                )
+            try:
+                configuration = json.loads(revision["configuration_json"] or "{}")
+            except (TypeError, ValueError) as exc:
+                raise ValueError("stored configuration revision is invalid") from exc
+            if not verify_configuration_snapshot(
+                {
+                    "schema_version": revision["schema_version"],
+                    "configuration": configuration,
+                    "sha256": revision["configuration_sha256"],
+                }
+            ):
+                raise ValueError("stored configuration revision integrity check failed")
+            if target_status == "published":
+                if self._db.dialect == "postgresql":
+                    conn.execute(
+                        "SELECT id FROM users WHERE id = ? FOR UPDATE",
+                        (revision["owner_user_id"],),
+                    ).fetchone()
+                previous = conn.execute(
+                    "SELECT revision_id FROM asset_review_configuration_revisions "
+                    "WHERE owner_user_id = ? AND config_type = ? AND config_key = ? "
+                    "AND status = 'published' AND revision_id <> ?",
+                    (
+                        revision["owner_user_id"],
+                        revision["config_type"],
+                        revision["config_key"],
+                        revision_id,
+                    ),
+                ).fetchall()
+                conn.execute(
+                    "UPDATE asset_review_configuration_revisions "
+                    "SET status = 'retired', retired_at = ? "
+                    "WHERE owner_user_id = ? AND config_type = ? AND config_key = ? "
+                    "AND status = 'published' AND revision_id <> ?",
+                    (
+                        ts,
+                        revision["owner_user_id"],
+                        revision["config_type"],
+                        revision["config_key"],
+                        revision_id,
+                    ),
+                )
+                for old in previous:
+                    self._insert_configuration_event(
+                        conn,
+                        revision_id=str(old["revision_id"]),
+                        event_type="superseded",
+                        from_status="published",
+                        to_status="retired",
+                        payload={"superseded_by": revision_id},
+                        actor_user_id=actor_user_id,
+                        created_at=ts,
+                    )
+            published_fields = ""
+            if target_status == "published":
+                published_fields = ", published_by = ?, published_at = ?"
+            elif target_status == "retired":
+                published_fields = ", retired_at = ?"
+            params: list[Any] = [target_status]
+            if target_status == "published":
+                params.extend([actor_user_id, ts])
+            elif target_status == "retired":
+                params.append(ts)
+            params.append(revision_id)
+            conn.execute(
+                "UPDATE asset_review_configuration_revisions SET status = ?"
+                + published_fields
+                + " WHERE revision_id = ?",
+                tuple(params),
+            )
+            self._insert_configuration_event(
+                conn,
+                revision_id=revision_id,
+                event_type=target_status,
+                from_status=previous_status,
+                to_status=target_status,
+                payload={"comment": comment},
+                actor_user_id=actor_user_id,
+                created_at=ts,
+            )
+        return self.get_configuration_revision(revision_id)
+
+    def bind_project_configuration(
+        self,
+        *,
+        project_id: str,
+        revision_id: str,
+        bound_by: int,
+    ) -> dict[str, Any]:
+        binding_id = new_ulid()
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            project = conn.execute(
+                "SELECT project_id FROM asset_review_projects WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+            if project is None:
+                raise ValueError("project not found")
+            revision_sql = (
+                "SELECT config_type, config_key, status, schema_version, "
+                "configuration_json, configuration_sha256 "
+                "FROM asset_review_configuration_revisions WHERE revision_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                revision_sql += " FOR SHARE"
+            revision = conn.execute(revision_sql, (revision_id,)).fetchone()
+            if revision is None or revision["status"] != "published":
+                raise ValueError("only published configuration revisions can be bound")
+            try:
+                configuration = json.loads(revision["configuration_json"] or "{}")
+            except (TypeError, ValueError) as exc:
+                raise ValueError("stored configuration revision is invalid") from exc
+            snapshot = {
+                "schema_version": revision["schema_version"],
+                "configuration": configuration,
+                "sha256": revision["configuration_sha256"],
+            }
+            if not verify_configuration_snapshot(snapshot):
+                raise ValueError("stored configuration revision integrity check failed")
+            conn.execute(
+                "INSERT INTO asset_review_project_config_bindings "
+                "(binding_id, project_id, revision_id, config_type, config_key, schema_version, "
+                "configuration_snapshot_json, configuration_sha256, bound_by, bound_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    binding_id,
+                    project_id,
+                    revision_id,
+                    revision["config_type"],
+                    revision["config_key"],
+                    revision["schema_version"],
+                    json.dumps(configuration, ensure_ascii=False, sort_keys=True),
+                    revision["configuration_sha256"],
+                    bound_by,
+                    ts,
+                ),
+            )
+        return self.get_project_configuration_binding(binding_id) or {}
+
+    def get_project_configuration_binding(self, binding_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_project_config_bindings WHERE binding_id = ?",
+                (binding_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        try:
+            configuration = json.loads(result.pop("configuration_snapshot_json") or "{}")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("project configuration snapshot is invalid") from exc
+        if not verify_configuration_snapshot(
+            {
+                "schema_version": result["schema_version"],
+                "configuration": configuration,
+                "sha256": result["configuration_sha256"],
+            }
+        ):
+            raise ValueError("project configuration snapshot integrity check failed")
+        result["configuration_snapshot"] = configuration
+        return result
+
+    def list_project_configuration_bindings(
+        self,
+        project_id: str,
+        *,
+        config_type: str | None = None,
+    ) -> list[dict[str, Any]]:
+        sql = (
+            "SELECT binding_id FROM asset_review_project_config_bindings "
+            "WHERE project_id = ?"
+        )
+        params: list[Any] = [project_id]
+        if config_type is not None:
+            sql += " AND config_type = ?"
+            params.append(config_type)
+        sql += " ORDER BY bound_at DESC, binding_id DESC"
+        with self._db.connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        bindings = []
+        for row in rows:
+            binding = self.get_project_configuration_binding(str(row["binding_id"]))
+            if binding is not None:
+                bindings.append(binding)
+        return bindings
 
     def create_project(
         self,
