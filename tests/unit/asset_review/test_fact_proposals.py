@@ -313,7 +313,7 @@ async def test_document_proposal_api_uses_confirmed_dictionary_and_persists_scop
                 period_key="FY2026",
                 currency="CNY",
                 consolidation_scope="合并口径",
-                source_priority=80,
+                source_priority=0,
             ),
             server=server,
             user=user,
@@ -338,7 +338,7 @@ async def test_document_proposal_api_uses_confirmed_dictionary_and_persists_scop
         assert mapping["mapping_code"] == "MAP-VAL-DATE"
         assert mapping["data_type_conversion"] == "日期转ISO8601"
         assert proposal["scope_metadata"]["normalization"]["applied"] is True
-        assert proposal["source_priority"] == 80
+        assert proposal["source_priority"] == 90
         persisted = repo.list_fact_proposals(project_id, status="pending")
         assert len(persisted) == 1
     finally:
