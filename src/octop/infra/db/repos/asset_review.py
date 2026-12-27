@@ -678,7 +678,7 @@ class AssetReviewRepo:
         if validation_run_id is not None:
             with self._db.connect() as conn:
                 validation_run = conn.execute(
-                    "SELECT revision_id, configuration_sha256, status "
+                    "SELECT revision_id, configuration_sha256, status, validator_version "
                     "FROM asset_review_configuration_validation_runs "
                     "WHERE validation_id = ?",
                     (validation_run_id,),
@@ -699,7 +699,16 @@ class AssetReviewRepo:
         if schema_snapshot_value is None:
             if schema_sha256 is not None or schema_revision_id is not None:
                 raise ValueError("project configuration schema snapshot metadata is incomplete")
+            if (
+                validation_run_id is not None
+                and str(validation_run["validator_version"]).startswith("json-schema/")
+            ):
+                raise ValueError("project configuration schema revision evidence is missing")
         else:
+            if validation_run_id is not None and not str(
+                validation_run["validator_version"]
+            ).startswith(f"json-schema/{schema_revision_id}/v"):
+                raise ValueError("project configuration schema revision evidence is inconsistent")
             if not isinstance(schema_snapshot_value, dict) or not isinstance(
                 schema_sha256, str
             ) or not isinstance(schema_revision_id, str):
