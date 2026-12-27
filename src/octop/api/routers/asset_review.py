@@ -4736,6 +4736,8 @@ async def bind_configuration_to_project(
 @router.get("/projects/{project_id}/configurations/available")
 async def list_project_available_configuration_revisions(
     project_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
@@ -4743,14 +4745,16 @@ async def list_project_available_configuration_revisions(
     project = _project_or_404(repo, project_id, user)
     revisions = repo.list_configuration_revisions(
         owner_user_id=int(project["owner_user_id"]),
+        status="published",
+        exclude_config_type="configuration_schema",
+        limit=limit + 1,
+        offset=offset,
     )
     return {
-        "revisions": [
-            revision
-            for revision in revisions
-            if revision["status"] == "published"
-            and revision["config_type"] != "configuration_schema"
-        ]
+        "revisions": revisions[:limit],
+        "has_more": len(revisions) > limit,
+        "limit": limit,
+        "offset": offset,
     }
 
 
@@ -4778,14 +4782,22 @@ async def get_project_configuration_binding(
 async def list_project_configuration_bindings(
     project_id: str,
     config_type: str | None = Query(default=None, min_length=1, max_length=128),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
     _project_or_404(repo, project_id, user)
+    bindings = repo.list_project_configuration_bindings(
+        project_id,
+        config_type=config_type,
+        limit=limit + 1,
+        offset=offset,
+    )
     return {
-        "bindings": repo.list_project_configuration_bindings(
-            project_id,
-            config_type=config_type,
-        )
+        "bindings": bindings[:limit],
+        "has_more": len(bindings) > limit,
+        "limit": limit,
+        "offset": offset,
     }
