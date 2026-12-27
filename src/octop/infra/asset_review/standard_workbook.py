@@ -20,7 +20,7 @@ from octop.infra.asset_review.configuration_snapshot import (
 )
 
 
-PROFILE_SCHEMA_VERSION = 1
+PROFILE_SCHEMA_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,24 @@ class WorkbookImportProfile:
     role_key_columns: dict[str, tuple[str, ...]] = field(
         default_factory=lambda: {
             "dictionary": ("标准字段编码（Field Code）", "标准字段编码", "字段编码", "Field Code"),
-            "field_mapping": ("映射ID", "Mapping ID", "Mapping Key"),
+            "field_mapping": ("字段映射编码（Mapping Code）", "映射ID", "Mapping ID", "Mapping Key"),
+        }
+    )
+    reference_columns: dict[str, dict[str, tuple[str, ...]]] = field(
+        default_factory=lambda: {
+            "field_relation": {"dictionary": ("目标字段编码",)},
+            "cel_rule": {
+                "dictionary": ("输入字段编码",),
+                "gold_standard_project": ("金标准案例ID",),
+            },
+            "calculation_rule": {"dictionary": ("输入字段编码",)},
+            "review_issue_annotation": {"gold_standard_project": ("case_id",)},
+            "report_section_mapping": {"cel_rule": ("章节审核规则ID",)},
+            "file_sample": {"gold_standard_project": ("case_id",)},
+            "exception": {
+                "cel_rule": ("关联规则ID",),
+                "gold_standard_project": ("关联金标准case_id",),
+            },
         }
     )
     header_scan_rows: int = 8
@@ -204,6 +221,54 @@ class WorkbookImportProfile:
                     normalized_columns.append(column)
             if normalized_columns:
                 role_key_columns[role_name] = tuple(normalized_columns)
+        reference_columns_raw = raw.get("reference_columns")
+        if reference_columns_raw is None:
+            reference_columns_raw = {
+                role: targets
+                for role, targets in defaults.reference_columns.items()
+                if role in roles
+            }
+        if not isinstance(reference_columns_raw, dict):
+            raise ValueError("asset_review_workbook.reference_columns must be an object")
+        reference_columns: dict[str, dict[str, tuple[str, ...]]] = {}
+        for source_role, targets in reference_columns_raw.items():
+            if not isinstance(source_role, str) or source_role not in roles:
+                raise ValueError(
+                    "asset_review_workbook.reference_columns references an unknown source role"
+                )
+            if not isinstance(targets, dict):
+                raise ValueError(
+                    f"asset_review_workbook.reference_columns.{source_role} must be an object"
+                )
+            normalized_targets: dict[str, tuple[str, ...]] = {}
+            for target_role, columns in targets.items():
+                if not isinstance(target_role, str) or target_role not in roles:
+                    raise ValueError(
+                        "asset_review_workbook.reference_columns."
+                        f"{source_role} references an unknown target role"
+                    )
+                if isinstance(columns, str):
+                    columns = [columns]
+                if not isinstance(columns, (list, tuple)):
+                    raise ValueError(
+                        "asset_review_workbook.reference_columns."
+                        f"{source_role}.{target_role} must be a string or list"
+                    )
+                normalized_columns = tuple(
+                    column.strip()
+                    for column in columns
+                    if isinstance(column, str) and column.strip()
+                )
+                if len(normalized_columns) != len(columns):
+                    raise ValueError(
+                        "asset_review_workbook.reference_columns."
+                        f"{source_role}.{target_role} entries must be non-empty strings"
+                    )
+                if normalized_columns:
+                    normalized_targets[target_role] = normalized_columns
+            if normalized_targets:
+                reference_columns[source_role] = normalized_targets
+
         limits: dict[str, int] = {}
         for name in (
             "header_scan_rows",
@@ -274,6 +339,7 @@ class WorkbookImportProfile:
             ),
             key_column_tokens=strings("key_column_tokens", defaults.key_column_tokens),
             role_key_columns=role_key_columns,
+            reference_columns=reference_columns,
             **limits,
         )
 
@@ -416,6 +482,76 @@ def _validate_xlsx_container(content: bytes) -> None:
                     raise ValueError("工作簿压缩包总解压体积超过安全上限（128 MiB）")
     except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError) as exc:
         raise ValueError("无法读取 Excel 工作簿，请检查文件是否损坏或格式是否正确") from exc
+
+
+def _split_reference_values(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        values = [str(item) for item in value if item is not None]
+    else:
+        values = [str(value)]
+    return [
+        token.strip()
+        for value_text in values
+        for token in re.split(r"[,，;；、|｜\\n]+", value_text)
+        if token.strip()
+    ]
+
+
+def _cross_reference_diagnostics(
+    items: list[dict[str, Any]], profile: WorkbookImportProfile
+) -> list[dict[str, Any]]:
+    """Validate configured V2.2 cross-sheet references without guessing identifiers."""
+    identities: dict[str, set[str]] = defaultdict(set)
+    for item in items:
+        role = item.get("sheet_role")
+        if not role:
+            continue
+        identity = (
+            _text(item.get("canonical_field_code"))
+            if role == "dictionary"
+            else _text(item.get("item_key")).partition("=")[2]
+        )
+        if identity:
+            identities[role].add(identity.casefold())
+
+    diagnostics: list[dict[str, Any]] = []
+    for source_role, target_roles in profile.reference_columns.items():
+        for item in items:
+            if item.get("sheet_role") != source_role:
+                continue
+            payload = item.get("payload") or {}
+            if not isinstance(payload, dict):
+                continue
+            for target_role, columns in target_roles.items():
+                raw_value = next(
+                    (
+                        payload.get(column)
+                        for column in columns
+                        if payload.get(column) not in (None, "")
+                    ),
+                    None,
+                )
+                for reference in _split_reference_values(raw_value):
+                    if reference.casefold() in identities.get(target_role, set()):
+                        continue
+                    diagnostics.append(
+                        {
+                            "sheet_name": item["sheet_name"],
+                            "row_number": item["row_number"],
+                            "code": "unknown_cross_sheet_reference",
+                            "severity": "error",
+                            "blocking": True,
+                            "target_role": target_role,
+                            "reference": reference,
+                            "message": (
+                                f"{source_role} 引用的 {target_role} 标识 "
+                                f"{reference} 不存在"
+                            ),
+                        }
+                    )
+    return diagnostics
 
 
 def parse_standard_workbook(
@@ -667,6 +803,8 @@ def parse_standard_workbook(
                         }
                     )
 
+        warnings.extend(_cross_reference_diagnostics(items, import_profile))
+
         counts = Counter(item["sheet_name"] for item in items)
         profile_configuration = json.loads(
             json.dumps(
@@ -689,6 +827,12 @@ def parse_standard_workbook(
             "item_count": len(items),
             "pending_count": len(items),
             "warning_count": len(warnings),
+            "error_count": sum(
+                1 for diagnostic in warnings if diagnostic.get("severity") == "error"
+            ),
+            "blocking_error_count": sum(
+                1 for diagnostic in warnings if diagnostic.get("blocking") is True
+            ),
             "sheet_counts": dict(counts),
             "sheets": sheet_summaries,
             "warnings": warnings,
