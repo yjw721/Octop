@@ -5,16 +5,37 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 from collections.abc import Mapping
 from typing import Any
+
+
+def _validate_json_value(value: Any, *, path: str = "$") -> None:
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if not isinstance(key, str):
+                raise ValueError(f"configuration snapshot object key at {path} must be a string")
+            _validate_json_value(child, path=f"{path}.{key}")
+        return
+    if isinstance(value, list):
+        for index, child in enumerate(value):
+            _validate_json_value(child, path=f"{path}[{index}]")
+        return
+    if value is None or isinstance(value, (str, bool, int)):
+        return
+    if isinstance(value, float) and math.isfinite(value):
+        return
+    raise ValueError(f"configuration snapshot value at {path} is not finite JSON data")
 
 
 def _canonical_json(configuration: Mapping[str, Any]) -> str:
     if not isinstance(configuration, Mapping):
         raise ValueError("configuration snapshot content must be an object")
+    normalized = dict(configuration)
+    _validate_json_value(normalized)
     try:
         return json.dumps(
-            configuration,
+            normalized,
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),
