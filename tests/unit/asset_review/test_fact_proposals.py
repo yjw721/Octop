@@ -320,6 +320,11 @@ async def test_document_proposal_api_uses_confirmed_dictionary_and_persists_scop
         )
         assert result["dictionary_count"] == 1
         assert result["proposal_count"] == 1
+        assert (
+            result["scope_suggestions"]["valuation_date_candidates"][0]["value"]
+            == "2026-06-30"
+        )
+        assert result["scope_suggestions"]["requires_professional_confirmation"] is True
         proposal = result["items"][0]
         assert proposal["field_code"] == "VALUATION_DATE"
         assert proposal["candidate_value"] == "2026-06-30"
