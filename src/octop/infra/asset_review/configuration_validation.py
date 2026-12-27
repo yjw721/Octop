@@ -123,7 +123,11 @@ def validate_json_schema(
             if keyword in schema:
                 limit = schema[keyword]
                 if type(limit) is not int or limit < 0:
-                    add("invalid_schema_constraint", path, f"{keyword} must be a non-negative integer.")
+                    add(
+                        "invalid_schema_constraint",
+                        path,
+                        f"{keyword} must be a non-negative integer.",
+                    )
                 elif not comparison(len(instance), limit):
                     add(f"{keyword}_violated", path, f"Array violates {keyword}.")
         if schema.get("uniqueItems") is True:
@@ -158,9 +162,17 @@ def validate_json_schema(
             else:
                 try:
                     if re.search(pattern, instance) is None:
-                        add("pattern_violated", path, "String does not match the configured pattern.")
+                        add(
+                            "pattern_violated",
+                            path,
+                            "String does not match the configured pattern.",
+                        )
                 except re.error:
-                    add("invalid_schema_pattern", path, "Schema pattern is not a valid regular expression.")
+                    add(
+                        "invalid_schema_pattern",
+                        path,
+                        "Schema pattern is not a valid regular expression.",
+                    )
 
     if isinstance(instance, (int, float)) and not isinstance(instance, bool):
         for keyword, comparison in (
