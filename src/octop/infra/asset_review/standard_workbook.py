@@ -100,7 +100,7 @@ class WorkbookImportProfile:
     )
     role_composite_key_columns: dict[str, tuple[tuple[str, ...], ...]] = field(
         default_factory=lambda: {
-            "report_section_mapping": (("模板ID",), ("章节编码",)),
+            "report_section_mapping": (("模板ID", "模板编码", "Template ID"), ("章节编码", "Chapter Code")),
             "controlled_vocabulary": (("词表类型",), ("取值",)),
         }
     )
@@ -112,7 +112,7 @@ class WorkbookImportProfile:
             },
             "field_mapping": {"file_sample": ("样本文件ID",)},
             "field_relation": {
-                "dictionary": ("源字段编码/字段组", "目标字段编码"),
+                "dictionary": ("源字段编码/字段组", "源字段编码", "目标字段编码"),
                 "cel_rule": ("关联规则ID",),
                 "standard_rule": ("关联规则ID",),
             },
