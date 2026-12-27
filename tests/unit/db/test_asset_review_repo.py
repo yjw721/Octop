@@ -2297,3 +2297,37 @@ def test_project_binding_pins_exact_schema_revision_and_validation_run(
     historical_binding = repo.get_project_configuration_binding(binding["binding_id"])
     assert historical_binding["schema_revision_id"] == schema["revision_id"]
     assert historical_binding["schema_snapshot"]["required"] == ["asset_name"]
+
+
+def test_configuration_revision_pagination_rejects_invalid_bounds(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    with pytest.raises(ValueError, match="limit must be between 1 and 501"):
+        repo.list_configuration_revisions(limit=0)
+    with pytest.raises(ValueError, match="limit must be between 1 and 501"):
+        repo.list_configuration_revisions(limit=502)
+    with pytest.raises(ValueError, match="offset cannot be negative"):
+        repo.list_configuration_revisions(limit=10, offset=-1)
+    with pytest.raises(ValueError, match="offset cannot be negative"):
+        repo.list_configuration_revisions(offset=-1)
+
+    for index in range(3):
+        repo.create_configuration_revision(
+            owner_user_id=owner_id,
+            config_type="field_dictionary",
+            config_key=f"pagination-{index}",
+            configuration={"index": index},
+            schema_version=1,
+            created_by=owner_id,
+        )
+    page = repo.list_configuration_revisions(
+        owner_user_id=owner_id,
+        limit=2,
+        offset=1,
+    )
+    assert len(page) == 2
+    assert [item["config_key"] for item in page] == [
+        "pagination-1",
+        "pagination-0",
+    ]
