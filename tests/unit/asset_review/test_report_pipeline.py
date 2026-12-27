@@ -940,3 +940,35 @@ def _document_bytes(document: Document) -> bytes:
     output = BytesIO()
     document.save(output)
     return output.getvalue()
+
+
+def test_docx_source_extraction_preserves_textbox_evidence_locator() -> None:
+    from docx.oxml import OxmlElement
+
+    document = Document()
+    document.add_heading("第三部分 资产评估说明", level=1)
+    paragraph = document.add_paragraph()
+    run = paragraph.add_run()
+    pict = OxmlElement("w:pict")
+    shape = OxmlElement("v:shape")
+    textbox = OxmlElement("v:textbox")
+    content = OxmlElement("w:txbxContent")
+    textbox_paragraph = OxmlElement("w:p")
+    textbox_run = OxmlElement("w:r")
+    textbox_text = OxmlElement("w:t")
+    textbox_text.text = "评估基准日：2026-06-30"
+    textbox_run.append(textbox_text)
+    textbox_paragraph.append(textbox_run)
+    content.append(textbox_paragraph)
+    textbox.append(content)
+    shape.append(textbox)
+    pict.append(shape)
+    run._r.append(pict)
+
+    blocks = extract_source_blocks("source.docx", _document_bytes(document))
+    evidence = next(
+        block for block in blocks if block.block_type == "textbox_paragraph"
+    )
+    assert evidence.text == "评估基准日：2026-06-30"
+    assert evidence.locator["part"] == "body_textbox"
+    assert evidence.locator["section"] == "第三部分 资产评估说明"
