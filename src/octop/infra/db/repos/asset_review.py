@@ -178,6 +178,37 @@ class AssetReviewRepo:
         result["configuration"] = configuration
         return result
 
+    def get_published_configuration_schema(
+        self,
+        *,
+        owner_user_id: int,
+        config_type: str,
+        schema_version: int,
+    ) -> dict[str, Any] | None:
+        """Resolve the latest published JSON schema for a business type and schema version."""
+        schema_revisions = self.list_configuration_revisions(
+            owner_user_id=owner_user_id,
+            config_type="configuration_schema",
+            config_key=config_type,
+        )
+        for revision in schema_revisions:
+            if revision["status"] != "published":
+                continue
+            configuration = revision["configuration"]
+            if (
+                isinstance(configuration, dict)
+                and configuration.get("target_config_type") == config_type
+                and configuration.get("target_schema_version") == schema_version
+                and isinstance(configuration.get("json_schema"), dict)
+            ):
+                return {
+                    "revision_id": revision["revision_id"],
+                    "version": revision["version"],
+                    "validator_version": f"json-schema/{revision['version']}",
+                    "schema": configuration["json_schema"],
+                }
+        return None
+
     def list_configuration_revisions(
         self,
         *,
