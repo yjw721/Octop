@@ -3432,6 +3432,8 @@ class AssetReviewRepo:
             report = conn.execute(query, (report_id,)).fetchone()
             if report is None:
                 return None
+            if bool(report["is_stale"]):
+                raise ValueError("report fact snapshot is stale; regenerate the report before submission")
             if submitted_by != int(report["owner_user_id"]):
                 raise ValueError(
                     "only the project owner can submit a report for independent review"
@@ -3598,6 +3600,8 @@ class AssetReviewRepo:
                 raise ValueError("only the assigned reviewer can review this report")
             if str(report["workflow_status"]) not in {"submitted", "in_review"}:
                 raise ValueError("report is not awaiting independent review")
+            if decision == "approve" and bool(report["is_stale"]):
+                raise ValueError("report fact snapshot is stale; request regeneration before approval")
             if decision == "approve":
                 sections = conn.execute(
                     "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed "
@@ -3678,6 +3682,8 @@ class AssetReviewRepo:
                 raise ValueError("the independent reviewer cannot finalize the same report")
             if str(report["workflow_status"]) != "approved":
                 raise ValueError("only an approved report can be finalized")
+            if bool(report["is_stale"]):
+                raise ValueError("report fact snapshot is stale; regenerate before finalization")
             sections = conn.execute(
                 "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed "
                 "FROM asset_review_report_sections WHERE report_id = ?",
