@@ -271,6 +271,13 @@ async def test_configuration_registry_api_rejects_non_admin_management(
                 user=_user(owner_id),
             )
         assert unscoped.value.status_code == 403
+        with pytest.raises(HTTPException) as cross_owner:
+            await asset_review.list_configuration_revisions(
+                owner_user_id=owner_id + 1,
+                server=server,
+                user=_user(owner_id),
+            )
+        assert cross_owner.value.status_code == 403
     finally:
         pool.close()
 
