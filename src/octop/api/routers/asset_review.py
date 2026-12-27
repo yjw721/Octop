@@ -966,6 +966,16 @@ async def parse_project_document(
             "block_count": len(serialized),
             "reused": False,
         }
+    except asyncio.CancelledError:
+        repo.update_document_parse(
+            document_id=document_id,
+            status="failed",
+            error="document parsing was cancelled",
+            claim_token=claim_token,
+        )
+        if "extracted_key" in locals():
+            delete_extracted(document_id, extracted_key)
+        raise
     except Exception as exc:
         failed = repo.update_document_parse(
             document_id=document_id,
