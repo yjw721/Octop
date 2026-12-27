@@ -601,6 +601,34 @@ def _document_or_404(repo: AssetReviewRepo, document_id: str, user: User) -> dic
     return document
 
 
+def _validate_fact_source_provenance(
+    repo: AssetReviewRepo,
+    *,
+    project_id: str,
+    source_document_id: str,
+    source_locator: dict[str, Any],
+) -> None:
+    """Require a fact's source locator to identify persisted parsed evidence."""
+    document = repo.get_document(source_document_id)
+    if document is None or str(document["project_id"]) != project_id:
+        raise ValueError("source document must belong to the same project")
+    if document.get("parse_status") != "parsed" or not document.get("extracted_key"):
+        raise ValueError("source document must be successfully parsed before fact creation")
+    if not isinstance(source_locator, dict) or not source_locator:
+        raise ValueError("a parsed source locator is required for document-backed facts")
+    try:
+        extracted_blocks = read_extracted(source_document_id)
+    except (FileNotFoundError, OSError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("source document extracted evidence is unavailable") from exc
+    if not any(
+        isinstance(block, dict)
+        and isinstance(block.get("locator"), dict)
+        and block["locator"] == source_locator
+        for block in extracted_blocks
+    ):
+        raise ValueError("source locator does not identify a parsed evidence block")
+
+
 @router.post("/projects/{project_id}/documents", status_code=201)
 async def upload_project_document(
     project_id: str,
@@ -952,6 +980,13 @@ async def create_project_fact(
     repo = _repo(server)
     _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
     try:
+        if body.source_document_id is not None:
+            _validate_fact_source_provenance(
+                repo,
+                project_id=project_id,
+                source_document_id=body.source_document_id,
+                source_locator=body.source_locator,
+            )
         fact = repo.create_fact_version(
             project_id=project_id,
             field_code=body.field_code,
