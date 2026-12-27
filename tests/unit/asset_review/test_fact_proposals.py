@@ -325,6 +325,7 @@ async def test_document_proposal_api_uses_confirmed_dictionary_and_persists_scop
             == "2026-06-30"
         )
         assert result["scope_suggestions"]["requires_professional_confirmation"] is True
+        assert result["unmatched_required_mappings"] == []
         proposal = result["items"][0]
         assert proposal["field_code"] == "VALUATION_DATE"
         assert proposal["candidate_value"] == "2026-06-30"
