@@ -426,7 +426,9 @@ def source_location_matches(
 ) -> bool:
     """Match an institution's explicit cell/page/paragraph/table location."""
     raw = str(source_location or "").strip()
-    if not raw or raw.casefold() in {"不限", "全表", "全文", "any"}:
+    if not raw or raw.casefold() in {
+        "不限", "不限定", "未限定", "无", "全部", "全表", "全文", "any"
+    }:
         return True
     value = re.sub(r"\s+", "", raw).replace("$", "").upper()
     matched = False
@@ -509,7 +511,8 @@ def source_location_matches(
         matched = True
 
     paragraph_match = re.search(
-        r"(?:第)?(\d+)(?:段落|段|PARAGRAPH)|PARAGRAPH(\d+)", value
+        r"(?:第)?(\d+)(?:段落|段|PARAGRAPH)"
+        r"|PARAGRAPH(\d+)|段落(\d+)", value
     )
     if paragraph_match:
         paragraph_number = int(
@@ -518,15 +521,21 @@ def source_location_matches(
             or 0
         )
         expected_paragraph = int(
-            paragraph_match.group(1) or paragraph_match.group(2)
+            paragraph_match.group(1)
+            or paragraph_match.group(2)
+            or paragraph_match.group(3)
         )
         if paragraph_number != expected_paragraph:
             return False
         matched = True
 
-    page_match = re.search(r"(?:第)?(\d+)(?:页|PAGE)|PAGE(\d+)", value)
+    page_match = re.search(
+        r"(?:第)?(\d+)(?:页|PAGE)|PAGE(\d+)|P(\d+)", value
+    )
     if page_match:
-        expected_page = int(page_match.group(1) or page_match.group(2))
+        expected_page = int(
+            page_match.group(1) or page_match.group(2) or page_match.group(3)
+        )
         if int(locator.get("page") or 0) != expected_page:
             return False
         matched = True
