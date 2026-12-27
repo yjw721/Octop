@@ -2101,6 +2101,7 @@ export interface AssetReviewStandardPackage {
   source_storage_key: string;
   status: "draft" | "active" | "archived";
   summary: Record<string, unknown>;
+  version_number: number;
   item_count: number;
   confirmed_count: number;
   confirmed_dictionary_count: number;
