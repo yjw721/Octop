@@ -996,6 +996,7 @@ async def parse_project_document(
             status_code=422, detail="document parsing failed"
         ) from exc
 
+
 @router.post("/documents/{document_id}/parse-async", status_code=202)
 async def enqueue_project_document_parse(
     document_id: str,
