@@ -1670,12 +1670,23 @@ class AssetReviewRepo:
         ts = now_ts()
         try:
             with self._db.transaction() as conn:
+                if self._db.dialect == "postgresql":
+                    conn.execute(
+                        "SELECT id FROM users WHERE id = ? FOR UPDATE",
+                        (owner_user_id,),
+                    ).fetchone()
+                version_row = conn.execute(
+                    "SELECT COALESCE(MAX(version_number), 0) + 1 AS next_version "
+                    "FROM asset_review_standard_packages WHERE owner_user_id = ?",
+                    (owner_user_id,),
+                ).fetchone()
+                version_number = int(version_row["next_version"])
                 conn.execute(
                     "INSERT INTO asset_review_standard_packages "
                     "(package_id, owner_user_id, name, source_filename, source_sha256, "
                     "source_storage_key, status, summary_json, created_by, created_at, "
-                    "import_fingerprint) "
-                    "VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)",
+                    "import_fingerprint, version_number) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)",
                     (
                         package_id,
                         owner_user_id,
@@ -1687,6 +1698,7 @@ class AssetReviewRepo:
                         created_by,
                         ts,
                         import_fingerprint,
+                        version_number,
                     ),
                 )
                 self._insert_standard_package_event(
