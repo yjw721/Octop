@@ -80,6 +80,9 @@ export default function ConfigurationRegistryPanel() {
   const [validationPassed, setValidationPassed] = useState<Record<string, boolean>>({});
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [revisionOffset, setRevisionOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [saving, setSaving] = useState<string>();
   const [detailOpen, setDetailOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -92,8 +95,12 @@ export default function ConfigurationRegistryPanel() {
     try {
       const result = await assetReviewApi.listConfigurationRevisions({
         ownerUserId: ownerFilter,
+        limit: 100,
+        offset: 0,
       });
       setRevisions(result.revisions);
+      setRevisionOffset(result.offset);
+      setHasMore(result.has_more);
       setAllowed(true);
     } catch (error) {
       if (error instanceof ApiResponseError && error.status === 403) {
@@ -109,6 +116,28 @@ export default function ConfigurationRegistryPanel() {
   useEffect(() => {
     void loadRevisions();
   }, [loadRevisions]);
+
+  const loadMoreRevisions = async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const result = await assetReviewApi.listConfigurationRevisions({
+        ownerUserId: ownerFilter,
+        limit: 100,
+        offset: revisionOffset + 100,
+      });
+      setRevisions((current) => {
+        const known = new Set(current.map((item) => item.revision_id));
+        return [...current, ...result.revisions.filter((item) => !known.has(item.revision_id))];
+      });
+      setRevisionOffset(result.offset);
+      setHasMore(result.has_more);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "更多配置版本加载失败");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const openDetail = async (revision: AssetReviewConfigurationRevision) => {
     try {
@@ -411,6 +440,13 @@ export default function ConfigurationRegistryPanel() {
         scroll={{ x: 1180 }}
         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无配置版本" /> }}
       />
+      {hasMore ? (
+        <div style={{ display: "flex", justifyContent: "center", marginTop: 12 }}>
+          <Button loading={loadingMore} onClick={() => void loadMoreRevisions()}>
+            加载更多配置版本
+          </Button>
+        </div>
+      ) : null}
 
       <Drawer
         title="配置版本详情"
