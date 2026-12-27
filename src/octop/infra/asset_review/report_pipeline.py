@@ -60,6 +60,53 @@ def split_candidate_value_and_unit(value: str) -> tuple[str, str]:
     return match.group(1).replace(",", ""), match.group(2)
 
 
+def apply_confirmed_field_mapping(
+    value: str,
+    unit: str,
+    mapping: Mapping[str, Any] | None,
+) -> tuple[str, str, dict[str, Any]]:
+    """Apply only an explicit, confirmed, lossless unit conversion from the mapping row."""
+    config = mapping or {}
+    rule = str(config.get("unit_currency_conversion") or "").strip()
+    result_value = value.strip()
+    result_unit = unit.strip()
+    audit: dict[str, Any] = {
+        "source_value": result_value,
+        "source_unit": result_unit,
+        "mapping_code": str(config.get("mapping_code") or ""),
+        "unit_currency_rule": rule,
+        "applied": False,
+    }
+    normalized_rule = re.sub(r"\\s+", "", rule).casefold()
+    if (
+        "元转换为万元" not in rule
+        or not (
+            "原值/10000" in normalized_rule
+            or "原值÷10000" in normalized_rule
+            or "除以10000" in normalized_rule
+        )
+    ):
+        return result_value, result_unit, audit
+    if result_unit not in {"元", "人民币元"}:
+        audit["warning"] = "来源单位不是元，未执行元转万元规则"
+        return result_value, result_unit, audit
+    try:
+        converted = Decimal(result_value) / Decimal("10000")
+    except InvalidOperation:
+        audit["warning"] = "来源数值无法按Decimal解析，未执行元转万元规则"
+        return result_value, result_unit, audit
+    result_value = format(converted.normalize(), "f")
+    result_unit = "万元"
+    audit.update(
+        {
+            "applied": True,
+            "target_unit": result_unit,
+            "conversion": "Decimal(source_value) / 10000",
+        }
+    )
+    return result_value, result_unit, audit
+
+
 _MAX_SOURCE_BYTES = 100 * 1024 * 1024
 _MAX_SOURCE_BLOCKS = 100_000
 _MAX_PDF_PAGES = 5_000
