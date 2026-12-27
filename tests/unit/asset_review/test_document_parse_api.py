@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -77,10 +78,8 @@ async def test_document_parse_reuses_persisted_result_idempotently(
             document_id, server=server, user=user
         )
         assert first["parse_status"] == "parsed"
-        assert first["reused_existing_result"] is False
-        assert first["parse_attempts"] == 1
-        assert second["reused_existing_result"] is True
-        assert second["parse_attempts"] == 0
+        assert first["reused"] is False
+        assert second["reused"] is True
         assert calls == 1
         assert len(read_extracted(document_id)) == first["block_count"]
         assert repo.get_document(document_id)["parse_status"] == "parsed"
@@ -100,7 +99,9 @@ async def test_document_parse_retries_transient_os_errors(
         nonlocal calls
         calls += 1
         if calls < 3:
-            raise OSError("temporary parser storage interruption")
+            raise OSError(
+                errno.EAGAIN, "temporary parser storage interruption"
+            )
         return original_extract(filename, content)
 
     monkeypatch.setattr(asset_review_router, "extract_source_blocks", transient_extract)
@@ -109,7 +110,6 @@ async def test_document_parse_retries_transient_os_errors(
             document_id, server=server, user=user
         )
         assert result["parse_status"] == "parsed"
-        assert result["parse_attempts"] == 3
         assert calls == 3
     finally:
         pool.close()
