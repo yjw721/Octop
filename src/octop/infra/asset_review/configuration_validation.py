@@ -79,7 +79,19 @@ def validate_json_schema(
         matches = False
         for item in expected_types:
             python_type = type_map[item]
-            if item in {"number", "integer"} and isinstance(instance, bool):
+            if item == "number":
+                if isinstance(instance, (int, float)) and not isinstance(instance, bool):
+                    matches = True
+                    break
+                continue
+            if item == "integer":
+                if (
+                    isinstance(instance, (int, float))
+                    and not isinstance(instance, bool)
+                    and (isinstance(instance, int) or instance.is_integer())
+                ):
+                    matches = True
+                    break
                 continue
             if isinstance(instance, python_type):
                 matches = True
