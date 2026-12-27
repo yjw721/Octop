@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from decimal import Decimal, InvalidOperation
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -98,6 +100,9 @@ def build_chapter_prompt(
             "unit": f.get("unit"),
             "subject_key": f.get("subject_key"),
             "period_key": f.get("period_key"),
+            "currency": f.get("currency"),
+            "consolidation_scope": f.get("consolidation_scope"),
+            "source_priority": f.get("source_priority"),
             "source_document_id": f.get("source_document_id"),
             "source_locator": f.get("source_locator") or {},
         }
@@ -128,6 +133,8 @@ def build_chapter_prompt(
                 "business_type",
                 "subject_key",
                 "period_key",
+                "currency",
+                "consolidation_scope",
             )
         },
         "chapter": {
@@ -235,6 +242,70 @@ def parse_chapter_response(
         "missing_data": _string_items(payload.get("missing_data")),
         "warnings": warnings + _string_items(payload.get("warnings")),
     }
+
+
+_DATE_CLAIM_RE = re.compile(
+    r"(?<!\\d)(?:19|20)\\d{2}(?:[-/.年]\\d{1,2}(?:[-/.月]\\d{1,2}日?)?|年)"
+)
+_NUMERIC_UNIT_CLAIM_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?P<number>[+-]?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)\\s*"
+    r"(?P<unit>人民币万元|人民币亿元|人民币元|万元|亿元|千元|美元|港元|欧元|百分比|平方米|㎡|亩|吨|台|辆|股|%|元|项|个|家|人|年|月|日)"
+)
+
+
+def _numeric_claim_key(number: str, unit: str) -> str:
+    try:
+        normalized = format(Decimal(number.replace(",", "")).normalize(), "f")
+    except InvalidOperation:
+        normalized = number.replace(",", "")
+    return f"number:{normalized}:{unit}"
+
+
+def _extract_numeric_claim_keys(value: str) -> set[str]:
+    claims: set[str] = set()
+    masked = value
+    for match in _DATE_CLAIM_RE.finditer(value):
+        digits = re.sub(r"\\D", "", match.group(0))
+        claims.add(f"date:{digits}")
+        masked = masked.replace(match.group(0), " ")
+    for match in _NUMERIC_UNIT_CLAIM_RE.finditer(masked):
+        claims.add(
+            _numeric_claim_key(match.group("number"), match.group("unit"))
+        )
+    return claims
+
+
+def validate_numeric_claims(
+    content_markdown: str,
+    *,
+    facts: Sequence[Mapping[str, Any]],
+    citations: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    """Warn on numeric/date claims not supported by facts cited in this chapter."""
+    cited_ids = {
+        str(item.get("fact_version_id") or "")
+        for item in citations
+        if isinstance(item, Mapping)
+    }
+    evidence_claims: set[str] = set()
+    for fact in facts:
+        fact_id = str(fact.get("fact_version_id") or fact.get("fact_id") or "")
+        if fact_id not in cited_ids:
+            continue
+        value = str(fact.get("value") or "")
+        unit = str(fact.get("unit") or "")
+        evidence_claims.update(_extract_numeric_claim_keys(f"{value} {unit}"))
+    unsupported = sorted(
+        _extract_numeric_claim_keys(content_markdown) - evidence_claims
+    )
+    if not unsupported:
+        return []
+    display = "、".join(unsupported[:20])
+    suffix = "等" if len(unsupported) > 20 else ""
+    return [
+        "章节存在未能在本节已引用事实中匹配的数值或日期："
+        f"{display}{suffix}。请评估人员逐项核验来源、单位和期间。"
+    ]
 
 
 def build_evidence_manifest(facts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
