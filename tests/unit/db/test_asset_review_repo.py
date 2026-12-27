@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from octop.infra.asset_review.configuration_snapshot import build_configuration_snapshot
 from octop.infra.asset_review.configuration_service import ConfigurationService
+from octop.infra.asset_review.configuration_snapshot import build_configuration_snapshot
 from octop.infra.asset_review.configuration_validation import ConfigurationSchemaRegistry
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
