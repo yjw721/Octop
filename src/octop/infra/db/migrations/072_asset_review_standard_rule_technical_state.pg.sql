@@ -1,6 +1,7 @@
 -- Track whether imported professional rules have been technically implemented and tested.
 ALTER TABLE asset_review_standard_items
-  ADD COLUMN IF NOT EXISTS technical_state TEXT NOT NULL DEFAULT 'not_applicable';
+  ADD COLUMN IF NOT EXISTS technical_state TEXT NOT NULL DEFAULT 'not_applicable'
+    CHECK (technical_state IN ('not_applicable', 'pending', 'passed', 'failed'));
 
 UPDATE asset_review_standard_items
 SET technical_state = 'pending'
