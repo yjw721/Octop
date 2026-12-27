@@ -340,7 +340,9 @@ export default function ConfigurationRegistryPanel() {
             precision={0}
             placeholder="机构所有者 ID"
             value={ownerFilter}
-            onChange={(value) => setOwnerFilter(value ?? undefined)}
+            onChange={(value) =>
+              setOwnerFilter(typeof value === "number" ? value : undefined)
+            }
             style={{ width: 150 }}
           />
           <Button
