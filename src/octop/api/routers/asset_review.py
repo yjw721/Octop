@@ -986,6 +986,58 @@ async def parse_project_document(
             status_code=422, detail="document parsing failed"
         ) from exc
 
+@router.post("/documents/{document_id}/parse-async", status_code=202)
+async def enqueue_project_document_parse(
+    document_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    document = _document_or_404(repo, document_id, user)
+    project_id = str(document["project_id"])
+    _require_project_roles(
+        repo, project_id, user, {"project_owner", "preparer"}
+    )
+    workflow_config = {
+        "workflow_id": "asset_review.document_parse",
+        "max_concurrency": 1,
+        "nodes": [
+            {
+                "node_id": "parse_source_document",
+                "agent_type": "asset_review.document_parse",
+                "timeout_seconds": 7200,
+                "retry": {"max_attempts": 3, "delay_seconds": 10},
+                "recovery_policy": {
+                    "side_effect_class": "idempotent_write",
+                    "idempotency_strategy": "claim-token-fenced-extraction-artifact",
+                    "idempotency_scope": "document_id+source_sha256",
+                },
+            }
+        ],
+    }
+    input_data = {
+        "document_id": document_id,
+        "project_id": project_id,
+        "actor_user_id": user.id,
+    }
+    try:
+        run = repo.create_workflow_run(
+            workflow_config=workflow_config,
+            input_data=input_data,
+            created_by=user.id,
+            project_id=project_id,
+            idempotency_key=(
+                f"asset-review-document-parse:{document_id}:{document['sha256']}"
+            ),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "run": run,
+        "queued": run.get("status") in {"queued", "running"},
+    }
+
+
 @router.get("/documents/{document_id}/text")
 async def get_project_document_text(
     document_id: str,
