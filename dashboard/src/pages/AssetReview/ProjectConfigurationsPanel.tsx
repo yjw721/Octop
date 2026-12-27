@@ -50,7 +50,9 @@ export default function ProjectConfigurationsPanel({
         assetReviewApi.listProjectConfigurationBindings(projectId),
       ]);
       const published = revisionResult.revisions.filter(
-        (revision) => revision.status === "published",
+        (revision) =>
+          revision.status === "published" &&
+          revision.config_type !== "configuration_schema",
       );
       setRevisions(published);
       setBindings(bindingResult.bindings);
