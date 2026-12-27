@@ -141,6 +141,35 @@ def test_parser_persists_deterministic_import_profile_snapshot() -> None:
     assert first["profile_sha256"] != changed["profile_sha256"]
 
 
+def test_parser_reports_all_v22_role_coverage_and_cross_sheet_aliases() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    dictionary.append(["标准字段编码（Field Code）", "字段中文名称", "数据类型"])
+    dictionary.append(["FIELD_A", "评估基准日", "日期"])
+
+    relation = workbook.create_sheet("04_字段关系")
+    relation.append(["关系ID", "源字段编码", "目标字段编码"])
+    relation.append(["REL_001", "FIELD_MISSING", "FIELD_A"])
+
+    output = BytesIO()
+    workbook.save(output)
+    result = parse_standard_workbook(output.getvalue(), "institution-v2.2.xlsx")
+
+    coverage = result["summary"]["role_coverage"]
+    assert coverage["dictionary"]["present"] is True
+    assert coverage["field_relation"]["present"] is True
+    assert coverage["cel_rule"]["present"] is False
+    assert "cel_rule" in result["summary"]["missing_optional_roles"]
+    errors = [
+        item for item in result["summary"]["warnings"]
+        if item["code"] == "unknown_cross_sheet_reference"
+    ]
+    assert [(item["target_role"], item["reference"]) for item in errors] == [
+        ("dictionary", "FIELD_MISSING")
+    ]
+
+
 def test_parser_validates_v22_cross_sheet_references() -> None:
     workbook = Workbook()
     dictionary = workbook.active
