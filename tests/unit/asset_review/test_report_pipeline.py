@@ -627,3 +627,66 @@ def test_confirmed_field_mapping_does_not_infer_unknown_source_units() -> None:
     assert value == "12000000"
     assert unit == ""
     assert audit["applied"] is False
+
+
+def test_confirmed_table_header_mapping_extracts_value_from_same_column() -> None:
+    blocks = [
+        SourceBlock(
+            "项目名称 | 评估基准日",
+            {"sheet": "基本信息", "row": 1, "cells": ["A1", "B1"]},
+            "row",
+        ),
+        SourceBlock(
+            "测试企业 | 2025-12-31",
+            {"sheet": "基本信息", "row": 2, "cells": ["A2", "B2"]},
+            "row",
+        ),
+    ]
+    proposals = propose_field_matches(
+        blocks,
+        [
+            {
+                "field_code": "VALUATION_DATE",
+                "field_name": "评估基准日",
+                "mapping_configs": [
+                    {"extraction_method": "表格定位+表头匹配"}
+                ],
+            }
+        ],
+    )
+    assert len(proposals) == 1
+    assert proposals[0].value == "2025-12-31"
+    assert proposals[0].source_locator == {
+        "sheet": "基本信息",
+        "row": 2,
+        "cells": ["A2", "B2"],
+    }
+    assert proposals[0].context_locator == {
+        "sheet": "基本信息",
+        "row": 1,
+        "cells": ["A1", "B1"],
+    }
+
+
+def test_confirmed_row_label_mapping_extracts_adjacent_cell_value() -> None:
+    block = SourceBlock(
+        "评估基准日 | 2025-12-31",
+        {"sheet": "基本信息", "row": 2, "cells": ["A2", "B2"]},
+        "row",
+    )
+    proposals = propose_field_matches(
+        [block],
+        [
+            {
+                "field_code": "VALUATION_DATE",
+                "field_name": "评估基准日",
+                "mapping_configs": [
+                    {"extraction_method": "表格定位+行标签匹配"}
+                ],
+            }
+        ],
+    )
+    assert len(proposals) == 1
+    assert proposals[0].value == "2025-12-31"
+    assert proposals[0].source_locator == block.locator
+    assert proposals[0].context_locator == block.locator
