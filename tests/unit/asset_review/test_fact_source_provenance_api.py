@@ -9,7 +9,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from octop.api.routers.asset_review import FactCreate, create_project_fact
+from octop.api.routers.asset_review import (
+    FactCreate,
+    create_project_fact,
+    propose_document_facts,
+)
 from octop.infra.asset_review.storage import write_extracted, write_source
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
@@ -179,3 +183,25 @@ async def test_document_backed_fact_rejects_source_file_integrity_mismatch(
     finally:
         pool.close()
 
+
+
+
+@pytest.mark.asyncio
+async def test_fact_proposals_require_parsed_project_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool, repo, server, user_id, project_id, document_id = _fact_context(
+        tmp_path, monkeypatch
+    )
+    try:
+        with pytest.raises(HTTPException) as pending:
+            await propose_document_facts(
+                project_id,
+                document_id,
+                server=server,
+                user=_user(user_id),
+            )
+        assert pending.value.status_code == 409
+        assert "parsing is not complete" in str(pending.value.detail)
+    finally:
+        pool.close()
