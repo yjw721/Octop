@@ -1882,3 +1882,86 @@ def test_configuration_service_does_not_allow_unregistered_schema_to_pass(
         service.submit_for_approval(
             revision["revision_id"], actor_user_id=owner_id
         )
+
+
+def test_configuration_revision_and_project_binding_detect_tampering(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Tamper detection",
+        project_type="configurable",
+    )
+    revision = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="field_dictionary",
+        config_key="fields",
+        configuration={"fields": ["FIELD_A"]},
+        schema_version=1,
+        created_by=owner_id,
+    )
+    repo.transition_configuration_revision(
+        revision["revision_id"], target_status="testing", actor_user_id=owner_id
+    )
+    repo.record_configuration_validation(
+        revision["revision_id"],
+        validator_version="field-validator/1",
+        passed=True,
+        diagnostics=[],
+        executed_by=owner_id,
+    )
+    repo.transition_configuration_revision(
+        revision["revision_id"], target_status="pending_approval", actor_user_id=owner_id
+    )
+    repo.transition_configuration_revision(
+        revision["revision_id"], target_status="published", actor_user_id=owner_id
+    )
+    binding = repo.bind_project_configuration(
+        project_id=project["project_id"],
+        revision_id=revision["revision_id"],
+        bound_by=owner_id,
+    )
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_project_config_bindings "
+            "SET configuration_snapshot_json = ? WHERE binding_id = ?",
+            (json.dumps({"fields": ["FIELD_TAMPERED"]}), binding["binding_id"]),
+        )
+    with pytest.raises(ValueError, match="snapshot integrity check failed"):
+        repo.get_project_configuration_binding(binding["binding_id"])
+
+
+def test_configuration_validation_cannot_be_recorded_after_approval(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    revision = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="review_rule",
+        config_key="rules",
+        configuration={"rules": []},
+        schema_version=1,
+        created_by=owner_id,
+    )
+    repo.transition_configuration_revision(
+        revision["revision_id"], target_status="testing", actor_user_id=owner_id
+    )
+    repo.record_configuration_validation(
+        revision["revision_id"],
+        validator_version="review-rule-validator/1",
+        passed=True,
+        diagnostics=[],
+        executed_by=owner_id,
+    )
+    repo.transition_configuration_revision(
+        revision["revision_id"], target_status="pending_approval", actor_user_id=owner_id
+    )
+    with pytest.raises(ValueError, match="only allowed before approval"):
+        repo.record_configuration_validation(
+            revision["revision_id"],
+            validator_version="review-rule-validator/1",
+            passed=True,
+            diagnostics=[],
+            executed_by=owner_id,
+        )
