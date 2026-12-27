@@ -273,4 +273,11 @@ def test_inspect_docx_recognizes_goodwill_report_and_explanation_placeholders() 
         "goodwill_asset_group_operation_analysis",
         "goodwill_initial_amount",
         "goodwill_book_balance",
+        "pre2_total_asset",
+        "pre1_total_asset",
+        "pre2_net_asset",
+        "pre1_net_asset",
+        "pre1_total_profit",
+        "pre2_net_profit",
+        "pre1_net_profit",
     }.issubset(names)
