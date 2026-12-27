@@ -624,7 +624,8 @@ def _validate_fact_source_provenance(
         source_content = read_source(source_document_id)
     except (FileNotFoundError, OSError, ValueError) as exc:
         raise ValueError("source document content is unavailable") from exc
-    if hashlib.sha256(source_content).hexdigest() != str(document.get("sha256") or ""):
+    source_digest = hashlib.sha256(source_content).hexdigest()
+    if source_digest != str(document.get("sha256") or ""):
         raise ValueError("source document integrity check failed")
     try:
         extracted_blocks = read_extracted(source_document_id)
