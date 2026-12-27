@@ -143,3 +143,66 @@ def test_registry_converts_validator_failures_to_safe_diagnostics() -> None:
     assert not result.passed
     assert result.diagnostics[0]["code"] == "configuration_validator_failed"
     assert "sensitive" not in str(result.diagnostics)
+
+
+def test_data_driven_json_schema_validates_nested_business_configuration() -> None:
+    from octop.infra.asset_review.configuration_validation import validate_json_schema
+
+    schema = {
+        "type": "object",
+        "required": ["title", "sections"],
+        "additionalProperties": False,
+        "properties": {
+            "title": {"type": "string", "minLength": 2, "maxLength": 80},
+            "sections": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "required": ["code", "enabled"],
+                    "properties": {
+                        "code": {"type": "string", "pattern": "^[A-Z_]+$"},
+                        "enabled": {"type": "boolean"},
+                    },
+                },
+            },
+        },
+    }
+    valid = {
+        "title": "Valuation report",
+        "sections": [{"code": "OVERVIEW", "enabled": True}],
+    }
+    invalid = {
+        "title": "A",
+        "sections": [{"code": "invalid-code", "enabled": "yes"}],
+        "unexpected": True,
+    }
+
+    assert validate_json_schema(valid, schema) == []
+    diagnostics = validate_json_schema(invalid, schema)
+    assert {item["code"] for item in diagnostics} >= {
+        "minLength_violated",
+        "pattern_violated",
+        "type_mismatch",
+        "additional_property_not_allowed",
+    }
+
+
+def test_schema_definition_validator_accepts_dynamic_business_schema() -> None:
+    registry = ConfigurationSchemaRegistry()
+    result = registry.validate(
+        config_type="configuration_schema",
+        schema_version=1,
+        configuration={
+            "target_config_type": "custom_valuation_type",
+            "target_schema_version": 3,
+            "json_schema": {
+                "type": "object",
+                "required": ["asset_name"],
+                "properties": {"asset_name": {"type": "string"}},
+            },
+        },
+    )
+
+    assert result.passed
+    assert result.validator_version == "configuration-schema-validator/1"
