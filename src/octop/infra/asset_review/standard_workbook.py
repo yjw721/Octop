@@ -123,8 +123,13 @@ class WorkbookImportProfile:
             "report_section_mapping": {
                 "cel_rule": ("章节审核规则ID",),
                 "standard_rule": ("章节审核规则ID",),
+                "gold_standard_project": ("示范样本ID",),
             },
-            "file_sample": {"gold_standard_project": ("case_id",)},
+            "file_sample": {
+                "gold_standard_project": ("case_id",),
+                "cel_rule": ("关联字段/规则/标注ID",),
+                "standard_rule": ("关联字段/规则/标注ID",),
+            },
             "exception": {
                 "cel_rule": ("关联规则ID",),
                 "gold_standard_project": ("关联金标准case_id",),
@@ -154,9 +159,12 @@ class WorkbookImportProfile:
             "report_section_mapping": {
                 "cel_rule": ("RULE-",),
                 "standard_rule": ("STD-",),
+                "gold_standard_project": ("CASE-", "CASE_", "EXAMPLE_CASE_"),
             },
             "file_sample": {
                 "gold_standard_project": ("CASE-", "CASE_", "EXAMPLE_CASE_"),
+                "cel_rule": ("RULE-",),
+                "standard_rule": ("STD-",),
             },
             "exception": {
                 "cel_rule": ("RULE-",),
@@ -976,9 +984,7 @@ def parse_standard_workbook(
                 ),
                 "",
             )
-            referenced_codes = [
-                code.strip() for code in re.split(r"[,，;；、\n]+", str(raw_codes)) if code.strip()
-            ]
+            referenced_codes = _split_reference_values(raw_codes)
             for field_code in referenced_codes:
                 if field_code.casefold() not in dictionary:
                     warnings.append(
