@@ -342,6 +342,13 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
                             )
                         )
                         total_chars += len(value)
+                        if (
+                            len(blocks) > _MAX_SOURCE_BLOCKS
+                            or total_chars > _MAX_TOTAL_EXTRACTED_CHARS
+                        ):
+                            raise ValueError(
+                                "DOCX extracted content exceeds parsing resource limits"
+                            )
             if (
                 len(blocks) > _MAX_SOURCE_BLOCKS
                 or total_chars > _MAX_TOTAL_EXTRACTED_CHARS
