@@ -332,3 +332,21 @@ def test_json_schema_unique_items_uses_json_value_equality(
         item["code"] for item in diagnostics
     }
     assert has_duplicate_error is expected
+
+
+@pytest.mark.parametrize(
+    ("instance", "expected"),
+    [
+        (1, True),
+        (1.0, True),
+        (1.5, False),
+        (True, False),
+        (-2.0, True),
+    ],
+)
+def test_json_schema_integer_accepts_integral_numbers_but_not_booleans(
+    instance: object,
+    expected: bool,
+) -> None:
+    diagnostics = validate_json_schema(instance, {"type": "integer"})
+    assert ("type_mismatch" not in {item["code"] for item in diagnostics}) is expected
