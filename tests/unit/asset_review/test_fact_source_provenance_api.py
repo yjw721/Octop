@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from octop.api.routers.asset_review import (
     FactCreate,
+    _parse_document_artifact,
     create_project_fact,
     parse_project_document,
     propose_document_facts,
@@ -272,3 +273,50 @@ async def test_document_parse_endpoint_marks_success_and_retries_failure(
         assert attempts["count"] == 2
     finally:
         pool.close()
+
+
+@pytest.mark.asyncio
+async def test_document_parse_endpoint_rejects_an_active_parse_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool, repo, server, user_id, _project_id, document_id = _fact_context(
+        tmp_path, monkeypatch
+    )
+    try:
+        assert repo.claim_document_parse(document_id) == "claimed"
+        with pytest.raises(HTTPException) as active:
+            await parse_project_document(
+                document_id, server=server, user=_user(user_id)
+            )
+        assert active.value.status_code == 409
+        assert repo.get_document(document_id)["parse_status"] == "parsing"
+    finally:
+        pool.close()
+
+
+def test_document_parser_retries_transient_io_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+    import octop.api.routers.asset_review as asset_review_api
+
+    monkeypatch.setenv("OCTOP_ASSET_REVIEW_STORAGE_DIR", str(tmp_path / "private"))
+    document_id = "01ARZ3NDEKTSV4RRFFQ69G5FAZ"
+    write_source(document_id, b"项目名称：甲公司")
+    original_read = asset_review_api.read_source
+    attempts = {"count": 0}
+
+    def transient_read(source_id: str) -> bytes:
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise OSError(errno.EAGAIN, "temporary storage contention")
+        return original_read(source_id)
+
+    monkeypatch.setattr(asset_review_api, "read_source", transient_read)
+    expected_hash = sha256(b"项目名称：甲公司").hexdigest()
+    serialized, extracted_key = _parse_document_artifact(
+        document_id, "source.txt", expected_hash
+    )
+    assert attempts["count"] == 2
+    assert serialized[0]["text"] == "项目名称：甲公司"
+    assert extracted_key == f"{document_id}/extracted.json"
