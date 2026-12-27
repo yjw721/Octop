@@ -3151,7 +3151,7 @@ class AssetReviewRepo:
         ts = now_ts()
         with self._db.transaction() as conn:
             report_query = (
-                "SELECT r.workflow_status, p.owner_user_id, p.project_id "
+                "SELECT r.workflow_status, r.is_stale, p.owner_user_id, p.project_id "
                 "FROM asset_review_reports r "
                 "JOIN asset_review_projects p ON p.project_id = r.project_id "
                 "WHERE r.report_id = ?"
@@ -3161,6 +3161,8 @@ class AssetReviewRepo:
             report_row = conn.execute(report_query, (report_id,)).fetchone()
             if report_row is None:
                 raise ValueError("report not found")
+            if bool(report_row["is_stale"]):
+                raise ValueError("report fact snapshot is stale; regenerate the report")
             if str(report_row["workflow_status"]) not in {"drafting", "rectification"}:
                 raise ValueError("chapter drafts cannot change after report submission")
             if idempotency_key:
@@ -3315,6 +3317,8 @@ class AssetReviewRepo:
             report_row = conn.execute(report_query, (draft_hint["report_id"],)).fetchone()
             if report_row is None:
                 return None
+            if bool(report_row["is_stale"]):
+                raise ValueError("report fact snapshot is stale; regenerate the report")
             if str(report_row["workflow_status"]) not in {"drafting", "rectification"}:
                 raise ValueError("chapter drafts cannot be reviewed after report submission")
             member_query = (
