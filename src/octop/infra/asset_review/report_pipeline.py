@@ -368,6 +368,31 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
                 raise ValueError(
                     "DOCX extracted content exceeds parsing resource limits"
                 )
+        for textbox_index, textbox_element in enumerate(
+            document.element.body.xpath(".//w:txbxContent/w:p"), 1
+        ):
+            paragraph = Paragraph(textbox_element, document._body)
+            value = paragraph.text
+            if value.strip():
+                blocks.append(
+                    SourceBlock(
+                        value,
+                        {
+                            "part": "body_textbox",
+                            "textbox_paragraph": textbox_index,
+                            "section": current_section,
+                        },
+                        "textbox_paragraph",
+                    )
+                )
+                total_chars += len(value)
+                if (
+                    len(blocks) > _MAX_SOURCE_BLOCKS
+                    or total_chars > _MAX_TOTAL_EXTRACTED_CHARS
+                ):
+                    raise ValueError(
+                        "DOCX extracted content exceeds parsing resource limits"
+                    )
         _validate_extracted_blocks(blocks)
         return blocks
     if suffix == ".pdf":
