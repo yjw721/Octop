@@ -195,6 +195,12 @@ class WorkbookImportProfile:
             }
         if not isinstance(raw, dict):
             raise ValueError("asset_review_workbook configuration must be an object")
+        unknown_fields = set(raw).difference(cls.__dataclass_fields__)
+        if unknown_fields:
+            raise ValueError(
+                "asset_review_workbook contains unknown fields: "
+                + ", ".join(sorted(str(name) for name in unknown_fields))
+            )
         defaults = cls()
 
         def strings(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
