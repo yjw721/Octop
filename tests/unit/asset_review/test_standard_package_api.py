@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 from fastapi import HTTPException
+from openpyxl import Workbook
+from starlette.requests import Request
 
 from octop.api.routers import asset_review
 from octop.infra.db.migrate import run_migrations
@@ -511,3 +514,41 @@ async def test_standard_package_compare_api_rejects_cross_owner_targets(tmp_path
         assert error.value.status_code == 404
     finally:
         pool.close()
+
+
+
+@pytest.mark.asyncio
+async def test_standard_workbook_preview_parses_without_creating_a_package() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    dictionary.append(["标准字段编码（Field Code）", "字段中文名称", "数据类型"])
+    dictionary.append(["FIELD_A", "评估基准日", "日期"])
+    output = BytesIO()
+    workbook.save(output)
+    content = output.getvalue()
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": content, "more_body": False}
+
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/asset-review/standards/packages/preview",
+            "headers": [(b"content-length", str(len(content)).encode("ascii"))],
+        },
+        receive,
+    )
+    server = SimpleNamespace(
+        services=SimpleNamespace(config=SimpleNamespace(max_upload_bytes=10 * 1024 * 1024))
+    )
+    result = await asset_review.preview_standard_workbook(
+        request,
+        filename_header="institution.xlsx",
+        server=server,
+        user=_user(7),
+    )
+    assert result["item_count"] == 1
+    assert result["preview_items"][0]["canonical_field_code"] == "FIELD_A"
+    assert result["summary"]["profile_schema_version"] == 3
