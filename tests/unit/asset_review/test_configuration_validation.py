@@ -447,3 +447,63 @@ def test_json_schema_runtime_rejects_excessive_instance_nesting() -> None:
     diagnostics = validate_json_schema(instance, schema)
 
     assert "schema_depth_exceeded" in {item["code"] for item in diagnostics}
+
+@pytest.mark.parametrize(
+    "diagnostics",
+    [
+        [{"code": "bad_severity", "severity": "fatal"}],
+        [{"code": "", "severity": "error"}],
+        [{"code": "non_json", "severity": "error", "value": object()}],
+        [{"code": "non_finite", "severity": "error", "value": float("nan")}],
+        [{"code": "large", "severity": "error", "message": "x" * 262145}],
+        [{"code": f"too_many_{index}", "severity": "warning"} for index in range(501)],
+    ],
+)
+def test_registry_fails_closed_for_invalid_or_unbounded_plugin_diagnostics(
+    diagnostics: list[dict[str, object]],
+) -> None:
+    registry = ConfigurationSchemaRegistry()
+    registry.register(
+        config_type="plugin_diagnostics",
+        schema_version=1,
+        validator_version="plugin-validator/1",
+        validator=lambda value: diagnostics,
+    )
+
+    result = registry.validate(
+        config_type="plugin_diagnostics",
+        schema_version=1,
+        configuration={},
+    )
+
+    assert not result.passed
+    assert result.diagnostics == [
+        {
+            "code": "configuration_validator_contract_error",
+            "severity": "error",
+            "message": (
+                "The validator must return at most 500 JSON-compatible diagnostic "
+                "objects with a severity of error, warning, or info."
+            ),
+        }
+    ]
+
+
+@pytest.mark.parametrize("severity", ["warning", "info"])
+def test_registry_allows_bounded_non_error_plugin_diagnostics(severity: str) -> None:
+    registry = ConfigurationSchemaRegistry()
+    registry.register(
+        config_type="plugin_diagnostics",
+        schema_version=1,
+        validator_version="plugin-validator/1",
+        validator=lambda value: [{"code": "advisory", "severity": severity}],
+    )
+
+    result = registry.validate(
+        config_type="plugin_diagnostics",
+        schema_version=1,
+        configuration={},
+    )
+
+    assert result.passed
+    assert result.diagnostics[0]["severity"] == severity
