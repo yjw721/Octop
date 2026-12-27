@@ -17,13 +17,13 @@ def test_postgres_standard_role_migration_uses_valid_idempotent_column_syntax() 
 
 def test_standard_import_fingerprint_migrations_match_across_dialects() -> None:
     sqlite_sql = (
-        _MIGRATIONS / "043_asset_review_standard_import_fingerprint.sql"
+        _MIGRATIONS / "071_asset_review_standard_import_fingerprint.sql"
     ).read_text(encoding="utf-8")
     postgres_sql = (
-        _MIGRATIONS / "043_asset_review_standard_import_fingerprint.pg.sql"
+        _MIGRATIONS / "071_asset_review_standard_import_fingerprint.pg.sql"
     ).read_text(encoding="utf-8")
     for sql in (sqlite_sql, postgres_sql):
         assert "import_fingerprint TEXT NOT NULL DEFAULT ''" in sql
         assert "owner_user_id, import_fingerprint" in sql
         assert "WHERE import_fingerprint <> ''" in sql
-        assert "UPDATE _schema_version SET version = 43" in sql
+        assert "UPDATE _schema_version SET version = 71" in sql
