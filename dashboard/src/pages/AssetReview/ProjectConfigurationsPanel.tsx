@@ -66,6 +66,23 @@ export default function ProjectConfigurationsPanel({
     void load();
   }, [load]);
 
+  const latestBindingByKey = useMemo(() => {
+    const latest = new Map<string, string>();
+    for (const binding of bindings) {
+      const key = `${binding.config_type}::${binding.config_key}`;
+      const currentId = latest.get(key);
+      const current = bindings.find((item) => item.binding_id === currentId);
+      if (
+        !current ||
+        binding.bound_at > current.bound_at ||
+        (binding.bound_at === current.bound_at && binding.binding_id > current.binding_id)
+      ) {
+        latest.set(key, binding.binding_id);
+      }
+    }
+    return latest;
+  }, [bindings]);
+
   const options = useMemo(
     () => revisions.map((revision) => ({
       value: revision.revision_id,
@@ -113,6 +130,19 @@ export default function ProjectConfigurationsPanel({
       dataIndex: "bound_at",
       width: 170,
       render: (value: number) => formatTime(value),
+    },
+    {
+      title: "绑定状态",
+      key: "binding_status",
+      width: 100,
+      render: (_, binding) => {
+        const key = `${binding.config_type}::${binding.config_key}`;
+        return latestBindingByKey.get(key) === binding.binding_id ? (
+          <Tag color="success">当前绑定</Tag>
+        ) : (
+          <Tag>历史绑定</Tag>
+        );
+      },
     },
     {
       title: "证据",
