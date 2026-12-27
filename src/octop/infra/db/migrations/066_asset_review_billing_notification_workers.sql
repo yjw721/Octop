@@ -13,3 +13,5 @@ CREATE TABLE asset_review_billing_notification_workers (
 );
 CREATE INDEX idx_asset_review_billing_notification_workers_heartbeat
   ON asset_review_billing_notification_workers(status, heartbeat_at DESC);
+
+UPDATE _schema_version SET version = 66;
