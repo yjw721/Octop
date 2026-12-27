@@ -215,11 +215,17 @@ def test_source_extraction_rejects_non_xlsx_zip_and_unsupported_types() -> None:
         extract_source_blocks("archive.zip", b"content")
 
 
-def test_source_extraction_rejects_oversized_input_before_parsing() -> None:
+def test_source_extraction_rejects_oversized_input_before_parsing(
+    monkeypatch,
+) -> None:
     import pytest
 
+    monkeypatch.setattr(
+        "octop.infra.asset_review.report_pipeline._MAX_SOURCE_BYTES",
+        4,
+    )
     with pytest.raises(ValueError, match="100 MiB parsing limit"):
-        extract_source_blocks("source.txt", b"x" * (100 * 1024 * 1024 + 1))
+        extract_source_blocks("source.txt", b"12345")
 
 
 
