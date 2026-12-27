@@ -285,3 +285,24 @@ def test_schema_definition_cannot_replace_its_own_meta_schema() -> None:
 
     assert not result.passed
     assert result.diagnostics[0]["code"] == "target_config_type_reserved"
+
+
+@pytest.mark.parametrize(
+    ("instance", "schema", "expected"),
+    [
+        (True, {"enum": [1]}, False),
+        (1, {"enum": [True]}, False),
+        (False, {"enum": [0]}, False),
+        (0, {"enum": [False]}, False),
+        (True, {"enum": [True]}, True),
+        (1, {"enum": [1]}, True),
+        ({"value": True}, {"enum": [{"value": 1}]}, False),
+    ],
+)
+def test_json_schema_enum_distinguishes_boolean_and_numeric_values(
+    instance: object,
+    schema: dict[str, object],
+    expected: bool,
+) -> None:
+    diagnostics = validate_json_schema(instance, schema)
+    assert ("enum_mismatch" not in {item["code"] for item in diagnostics}) is expected
