@@ -541,7 +541,7 @@ class AssetReviewRepo:
             if project is None:
                 raise ValueError("project not found")
             revision_sql = (
-                "SELECT config_type, config_key, status, schema_version, "
+                "SELECT owner_user_id, config_type, config_key, status, schema_version, "
                 "configuration_json, configuration_sha256 "
                 "FROM asset_review_configuration_revisions WHERE revision_id = ?"
             )
@@ -563,11 +563,58 @@ class AssetReviewRepo:
             }
             if not verify_configuration_snapshot(snapshot):
                 raise ValueError("stored configuration revision integrity check failed")
+            validation = conn.execute(
+                "SELECT validation_id, validator_version FROM "
+                "asset_review_configuration_validation_runs "
+                "WHERE revision_id = ? AND configuration_sha256 = ? AND status = 'passed' "
+                "ORDER BY executed_at DESC, validation_id DESC LIMIT 1",
+                (revision_id, revision["configuration_sha256"]),
+            ).fetchone()
+            if validation is None:
+                raise ValueError("a passing validation run is required before project binding")
+            schema_revision_id = None
+            schema_snapshot_json = None
+            schema_sha256 = None
+            if str(validation["validator_version"]).startswith("json-schema/"):
+                schema_revision_id = str(validation["validator_version"]).split("/")[1]
+                schema_revision = conn.execute(
+                    "SELECT owner_user_id, config_type, config_key, status, schema_version, "
+                    "configuration_json, configuration_sha256 "
+                    "FROM asset_review_configuration_revisions WHERE revision_id = ?",
+                    (schema_revision_id,),
+                ).fetchone()
+                if (
+                    schema_revision is None
+                    or int(schema_revision["owner_user_id"]) != int(project["owner_user_id"])
+                    or schema_revision["config_type"] != "configuration_schema"
+                    or schema_revision["config_key"] != revision["config_type"]
+                    or schema_revision["status"] != "published"
+                ):
+                    raise ValueError("validated configuration schema revision is unavailable")
+                schema_configuration = _decode_json_value(
+                    schema_revision["configuration_json"], {}
+                )
+                if schema_configuration.get("target_schema_version") != revision["schema_version"]:
+                    raise ValueError("validated configuration schema version does not match")
+                schema_payload = schema_configuration.get("json_schema")
+                if not isinstance(schema_payload, dict):
+                    raise ValueError("validated configuration schema content is invalid")
+                schema_snapshot = build_configuration_snapshot(
+                    schema_payload,
+                    schema_version=int(revision["schema_version"]),
+                )
+                schema_snapshot_json = json.dumps(
+                    schema_snapshot["configuration"],
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )
+                schema_sha256 = schema_snapshot["sha256"]
             conn.execute(
                 "INSERT INTO asset_review_project_config_bindings "
                 "(binding_id, project_id, revision_id, config_type, config_key, schema_version, "
-                "configuration_snapshot_json, configuration_sha256, bound_by, bound_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "configuration_snapshot_json, configuration_sha256, schema_revision_id, "
+                "schema_snapshot_json, schema_sha256, validation_run_id, bound_by, bound_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     binding_id,
                     project_id,
@@ -577,6 +624,10 @@ class AssetReviewRepo:
                     revision["schema_version"],
                     json.dumps(configuration, ensure_ascii=False, sort_keys=True),
                     revision["configuration_sha256"],
+                    schema_revision_id,
+                    schema_snapshot_json,
+                    schema_sha256,
+                    validation["validation_id"],
                     bound_by,
                     ts,
                 ),
@@ -605,6 +656,29 @@ class AssetReviewRepo:
         ):
             raise ValueError("project configuration snapshot integrity check failed")
         result["configuration_snapshot"] = configuration
+        schema_snapshot_value = _decode_json_value(
+            result.pop("schema_snapshot_json", None),
+            None,
+        )
+        schema_sha256 = result.get("schema_sha256")
+        schema_revision_id = result.get("schema_revision_id")
+        if schema_snapshot_value is None:
+            if schema_sha256 is not None or schema_revision_id is not None:
+                raise ValueError("project configuration schema snapshot metadata is incomplete")
+        else:
+            if not isinstance(schema_snapshot_value, dict) or not isinstance(
+                schema_sha256, str
+            ) or not isinstance(schema_revision_id, str):
+                raise ValueError("project configuration schema snapshot metadata is invalid")
+            if not verify_configuration_snapshot(
+                {
+                    "schema_version": result["schema_version"],
+                    "configuration": schema_snapshot_value,
+                    "sha256": schema_sha256,
+                }
+            ):
+                raise ValueError("project configuration schema snapshot integrity check failed")
+        result["schema_snapshot"] = schema_snapshot_value
         return result
 
     def list_project_configuration_bindings(
