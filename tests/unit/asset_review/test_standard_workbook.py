@@ -153,12 +153,12 @@ def test_parser_validates_v22_cross_sheet_references() -> None:
     rules.append(["RULE_001", "FIELD_MISSING", "CASE_MISSING"])
 
     cases = workbook.create_sheet("07_金标准项目")
-    cases.append(["case_id", "项目类型"])
-    cases.append(["CASE_001", "企业价值评估"])
+    cases.append(["case_id", "项目类型", "评估方法"])
+    cases.append(["CASE_001", "企业价值评估", "收益法"])
 
     mappings = workbook.create_sheet("06_计算校验规则")
-    mappings.append(["计算规则ID", "输入字段编码"])
-    mappings.append(["CALC_001", "FIELD_A;FIELD_MISSING"])
+    mappings.append(["计算规则ID", "输入字段编码", "公式/代码"])
+    mappings.append(["CALC_001", "FIELD_A;FIELD_MISSING", "x"])
 
     output = BytesIO()
     workbook.save(output)
@@ -304,7 +304,7 @@ def test_v22_mapping_code_is_distinct_from_target_field_code() -> None:
     workbook = Workbook()
     dictionary = workbook.active
     dictionary.title = "02_数据字典"
-    dictionary.append(["标准字段编码（Field Code）", "字段中文名称"])
+    dictionary.append(["标准字段编码（Field Code）", "字段中文名称", "数据类型"])
     dictionary.append(["FIELD_A", "评估基准日"])
 
     mappings = workbook.create_sheet("03_字段映射")
