@@ -654,3 +654,37 @@ def test_standard_package_versions_increment_per_owner_and_not_across_owners(
         assert other_owner["version_number"] == 1
     finally:
         pool.close()
+
+
+
+def test_standard_package_comparison_uses_role_and_stable_item_identity(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-compare-base")
+        _package(pool, "pkg-compare-target")
+        with pool.connect() as conn:
+            conn.executemany(
+                "INSERT INTO asset_review_standard_items "
+                "(item_id, package_id, sheet_name, sheet_role, canonical_field_code, "
+                "row_number, item_key, payload_json, source_status, review_state, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1)",
+                [
+                    ("base-unchanged", "pkg-compare-base", "02_数据字典", "dictionary", "FIELD_A", 2, "FIELD_A", '{"name":"A"}', "pending"),
+                    ("base-changed", "pkg-compare-base", "02_数据字典", "dictionary", "FIELD_B", 3, "FIELD_B", '{"name":"B"}', "pending"),
+                    ("base-removed", "pkg-compare-base", "03_字段映射", "", "", 4, "MAP_OLD", '{"target":"FIELD_A"}', "pending"),
+                    ("target-unchanged", "pkg-compare-target", "02_数据字典", "dictionary", "FIELD_A", 2, "FIELD_A", '{"name":"A"}', "pending"),
+                    ("target-changed", "pkg-compare-target", "02_数据字典", "dictionary", "FIELD_B", 3, "FIELD_B", '{"name":"B2"}', "pending"),
+                    ("target-added", "pkg-compare-target", "03_字段映射", "", "", 5, "MAP_NEW", '{"target":"FIELD_A"}', "pending"),
+                ],
+            )
+        result = repo.compare_standard_packages("pkg-compare-base", "pkg-compare-target")
+        assert result["added_count"] == 1
+        assert result["removed_count"] == 1
+        assert result["changed_count"] == 1
+        assert result["unchanged_count"] == 1
+        assert result["added"][0]["item_key"] == "MAP_NEW"
+        assert result["removed"][0]["item_key"] == "MAP_OLD"
+        assert result["changed"][0]["before"]["item_key"] == "FIELD_B"
+        assert result["changed"][0]["after"]["payload"] == {"name": "B2"}
+    finally:
+        pool.close()
