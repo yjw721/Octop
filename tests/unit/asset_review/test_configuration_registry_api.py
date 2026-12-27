@@ -265,6 +265,12 @@ async def test_project_owner_cannot_bind_another_owners_configuration(
             target_status="published",
             actor_user_id=other_owner_id,
         )
+        with pytest.raises(ValueError, match="configuration owner must match project owner"):
+            repo.bind_project_configuration(
+                project_id=project["project_id"],
+                revision_id=revision["revision_id"],
+                bound_by=owner_id,
+            )
         server = SimpleNamespace(
             services=SimpleNamespace(db=pool),
             asset_review_configuration_schemas=ConfigurationSchemaRegistry(),
