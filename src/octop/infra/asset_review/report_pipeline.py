@@ -710,8 +710,8 @@ def infer_document_scope(
         ),
     }
     currency_label = re.compile(
-        r"(?:币种|货币|计价币种|currency)\s*[:：=]\s*"
-        r"(人民币|RMB|CNY|美元|USD|US\$|港币|港元|HKD|欧元|EUR)",
+        r"(?:币种|货币单位|货币|计价币种|金额单位|currency)\s*[:：=]\s*"
+        r"(人民币万元|人民币元|人民币亿元|万元人民币|人民币|RMB|CNY|美元|USD|US\$|港币|港元|HKD|欧元|EUR)",
         re.IGNORECASE,
     )
     currency_amount = re.compile(
