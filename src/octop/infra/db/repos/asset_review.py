@@ -805,6 +805,205 @@ class AssetReviewRepo:
                 bindings.append(binding)
         return bindings
 
+    def get_project_standard_package_binding(
+        self, binding_id: str
+    ) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT b.*, p.name AS package_name, p.status AS package_status, "
+                "p.owner_user_id AS package_owner_user_id "
+                "FROM asset_review_project_standard_bindings b "
+                "JOIN asset_review_standard_packages p ON p.package_id = b.package_id "
+                "WHERE b.binding_id = ?",
+                (binding_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        snapshot = _decode_json_value(result.pop("snapshot_json"), {})
+        if not verify_configuration_snapshot(snapshot):
+            raise ValueError("project standard package binding snapshot integrity check failed")
+        configuration = snapshot["configuration"]
+        if (
+            configuration.get("project_id") != result["project_id"]
+            or configuration.get("package_id") != result["package_id"]
+            or configuration.get("package_version_number") != result["package_version_number"]
+            or configuration.get("source_sha256") != result["source_sha256"]
+            or configuration.get("profile_sha256") != result["profile_sha256"]
+        ):
+            raise ValueError("project standard package binding snapshot metadata is inconsistent")
+        result["package_snapshot"] = configuration
+        result["snapshot_schema_version"] = snapshot["schema_version"]
+        return result
+
+    def get_current_project_standard_package_binding(
+        self, project_id: str
+    ) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT binding_id FROM asset_review_project_standard_bindings "
+                "WHERE project_id = ? ORDER BY bound_at DESC, binding_id DESC LIMIT 1",
+                (project_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return self.get_project_standard_package_binding(str(row["binding_id"]))
+
+    def list_project_standard_package_bindings(
+        self, project_id: str, *, limit: int = 100, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("project standard binding limit must be between 1 and 500")
+        if type(offset) is not int or offset < 0:
+            raise ValueError("project standard binding offset cannot be negative")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT binding_id FROM asset_review_project_standard_bindings "
+                "WHERE project_id = ? ORDER BY bound_at DESC, binding_id DESC "
+                "LIMIT ? OFFSET ?",
+                (project_id, limit, offset),
+            ).fetchall()
+        bindings = []
+        for row in rows:
+            binding = self.get_project_standard_package_binding(str(row["binding_id"]))
+            if binding is not None:
+                bindings.append(binding)
+        return bindings
+
+    def count_project_standard_package_bindings(self, project_id: str) -> int:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_project_standard_bindings "
+                "WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+        return int(row["total"])
+
+    def _create_project_standard_package_binding(
+        self,
+        project_id: str,
+        package_id: str,
+        *,
+        bound_by: int,
+        binding_action: str,
+        rollback_target_binding_id: str | None,
+        allow_archived: bool,
+    ) -> dict[str, Any]:
+        if binding_action not in {"bind", "rollback"}:
+            raise ValueError("invalid project standard package binding action")
+        if (binding_action == "rollback") != (rollback_target_binding_id is not None):
+            raise ValueError("project standard package rollback target is invalid")
+
+        binding_id = new_ulid()
+        bound_at = now_ts()
+        existing_binding_id: str | None = None
+        with self._db.transaction() as conn:
+            lock_suffix = " FOR UPDATE" if self._db.dialect == "postgresql" else ""
+            project = conn.execute(
+                "SELECT project_id, owner_user_id FROM asset_review_projects "
+                "WHERE project_id = ?" + lock_suffix,
+                (project_id,),
+            ).fetchone()
+            if project is None:
+                raise ValueError("project not found")
+            package = conn.execute(
+                "SELECT package_id, owner_user_id, name, source_filename, source_sha256, "
+                "version_number, status, summary_json FROM asset_review_standard_packages "
+                "WHERE package_id = ?" + lock_suffix,
+                (package_id,),
+            ).fetchone()
+            if package is None:
+                raise ValueError("standard package not found")
+            if int(package["owner_user_id"]) != int(project["owner_user_id"]):
+                raise ValueError("standard package belongs to a different institution")
+            if not allow_archived and package["status"] != "active":
+                raise ValueError("only an active standard package can be bound to a project")
+
+            current = conn.execute(
+                "SELECT binding_id, package_id FROM asset_review_project_standard_bindings "
+                "WHERE project_id = ? ORDER BY bound_at DESC, binding_id DESC LIMIT 1",
+                (project_id,),
+            ).fetchone()
+            if current is not None and current["package_id"] == package_id:
+                existing_binding_id = str(current["binding_id"])
+            else:
+                summary = _decode_json_value(package["summary_json"], {})
+                if not isinstance(summary, dict):
+                    raise ValueError("standard package summary is invalid")
+                item_count_row = conn.execute(
+                    "SELECT COUNT(*) AS total FROM asset_review_standard_items "
+                    "WHERE package_id = ?",
+                    (package_id,),
+                ).fetchone()
+                profile_sha256 = str(summary.get("profile_sha256") or "")
+                configuration = {
+                    "project_id": project_id,
+                    "package_id": package_id,
+                    "package_name": str(package["name"]),
+                    "package_version_number": int(package["version_number"]),
+                    "source_filename": str(package["source_filename"]),
+                    "source_sha256": str(package["source_sha256"]),
+                    "profile_sha256": profile_sha256,
+                    "profile_schema_version": summary.get("profile_schema_version"),
+                    "item_count": int(item_count_row["total"]),
+                    "summary": summary,
+                }
+                snapshot = build_configuration_snapshot(configuration, schema_version=1)
+                conn.execute(
+                    "INSERT INTO asset_review_project_standard_bindings "
+                    "(binding_id, project_id, package_id, package_version_number, "
+                    "source_sha256, profile_sha256, snapshot_json, snapshot_sha256, "
+                    "binding_action, rollback_target_binding_id, bound_by, bound_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        binding_id,
+                        project_id,
+                        package_id,
+                        int(package["version_number"]),
+                        str(package["source_sha256"]),
+                        profile_sha256,
+                        json.dumps(snapshot, ensure_ascii=False, sort_keys=True),
+                        snapshot["sha256"],
+                        binding_action,
+                        rollback_target_binding_id,
+                        bound_by,
+                        bound_at,
+                    ),
+                )
+                existing_binding_id = binding_id
+        return self.get_project_standard_package_binding(existing_binding_id) or {}
+
+    def bind_project_standard_package(
+        self, project_id: str, package_id: str, *, bound_by: int
+    ) -> dict[str, Any]:
+        return self._create_project_standard_package_binding(
+            project_id,
+            package_id,
+            bound_by=bound_by,
+            binding_action="bind",
+            rollback_target_binding_id=None,
+            allow_archived=False,
+        )
+
+    def rollback_project_standard_package_binding(
+        self,
+        project_id: str,
+        target_binding_id: str,
+        *,
+        rolled_back_by: int,
+    ) -> dict[str, Any]:
+        target = self.get_project_standard_package_binding(target_binding_id)
+        if target is None or target["project_id"] != project_id:
+            raise ValueError("project standard package binding history was not found")
+        return self._create_project_standard_package_binding(
+            project_id,
+            str(target["package_id"]),
+            bound_by=rolled_back_by,
+            binding_action="rollback",
+            rollback_target_binding_id=target_binding_id,
+            allow_archived=True,
+        )
+
     def create_project(
         self,
         *,
