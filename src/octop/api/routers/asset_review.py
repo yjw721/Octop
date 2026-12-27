@@ -4512,7 +4512,9 @@ async def list_configuration_revisions(
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     if not user.is_admin:
-        raise HTTPException(status_code=403, detail="administrator access required")
+        if owner_user_id is None or owner_user_id != user.id:
+            raise HTTPException(status_code=403, detail="configuration owner access required")
+        owner_user_id = user.id
     revisions = _repo(server).list_configuration_revisions(
         owner_user_id=owner_user_id,
         config_type=config_type,
@@ -4527,8 +4529,6 @@ async def get_configuration_revision(
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
-    if not user.is_admin:
-        raise HTTPException(status_code=403, detail="administrator access required")
     revision = _repo(server).get_configuration_revision(revision_id)
     if revision is None or (
         not user.is_admin and int(revision["owner_user_id"]) != user.id
