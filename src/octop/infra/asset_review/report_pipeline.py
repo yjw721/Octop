@@ -13,7 +13,10 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from octop.infra.asset_review.template_registry import validate_docx_template_container
+from octop.infra.asset_review.template_registry import (
+    DOCX_VARIABLE_RE,
+    validate_docx_template_container,
+)
 
 
 @dataclass(frozen=True)
@@ -264,7 +267,7 @@ def _replace_paragraph(
     if "{{" not in original:
         return
 
-    matches = list(re.finditer(r"\{\{\s*([^{}]+?)\s*\}\}", original))
+    matches = list(DOCX_VARIABLE_RE.finditer(original))
     replacements: list[tuple[int, int, str]] = []
     for match in matches:
         variable = match.group(1).strip()
@@ -360,7 +363,7 @@ def unresolved_docx_variables(
 
     def scan(container: Any) -> None:
         for paragraph in container.paragraphs:
-            found.update(re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", paragraph.text))
+            found.update(match.group(1) for match in DOCX_VARIABLE_RE.finditer(paragraph.text))
         for table in container.tables:
             for row in table.rows:
                 for cell in row.cells:
