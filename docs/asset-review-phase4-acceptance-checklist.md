@@ -52,7 +52,7 @@
 - XLSX 总提取字符数在遍历单元格时增量限制。
 - 加密 PDF 在文本提取前明确拒绝。
 - 文档来源事实拒绝未解析来源文件、原始文件哈希不一致及不存在的证据 locator；合法来源事实保持 pending 状态。
-- 文档解析接口通过迁移 079 增加独立 claim token/claimed_at 字段，不扩展原有 parse_status CHECK 约束；数据库事务原子认领 pending/failed 或需修复的 parsed 资料，默认 2 小时租约，过期后可重新认领；完成/失败回写必须匹配 claim token，旧请求不能覆盖新请求；每次尝试写入独立 extraction artifact，只有持有有效 token 的请求才能把 artifact 绑定为当前解析结果；解析期间禁止删除资料；并发请求不能重复执行解析；parsed 状态优先复用经 SHA-256 验证且块数/结构完整的源文件和已保存解析结果。
+- 文档解析接口通过迁移 079 增加独立 claim token/claimed_at 字段，不扩展原有 parse_status CHECK 约束；数据库事务原子认领 pending/failed 或需修复的 parsed 资料，默认 2 小时租约，过期后可重新认领；完成/失败回写必须匹配 claim token，旧请求不能覆盖新请求；每次尝试写入独立 extraction artifact，只有持有有效 token 的请求才能把 artifact 绑定为当前解析结果；解析期间禁止删除资料；工作流超时/取消时释放当前 claim，供重试节点重新认领；并发请求不能重复执行解析；parsed 状态优先复用经 SHA-256 验证且块数/结构完整的源文件和已保存解析结果。
 - 增加 `asset_review.document_parse` 持久化工作流节点及 `/documents/{document_id}/parse-async` 入队接口；队列记录存入现有 workflow_runs/nodes 表，source SHA-256 作为幂等范围，配置最多 3 次节点尝试和 2 小时节点超时；工作流 Worker 启动时注册解析 Agent，Dashboard 改为入队并轮询任务。进程异常退出后的不确定节点仍遵循现有工作流恢复审批策略，不会未经审批强制重放。
 - 字段抽取建议 API 拒绝尚未解析完成的资料文件；建议生成只读取项目绑定标准包中已确认的字段字典。
 - 提案持久化按来源内容、标准绑定、字段、候选值及 locator 计算指纹，重复生成不会重复创建提案。
