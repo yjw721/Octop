@@ -42,6 +42,7 @@ def test_standard_rule_technical_state_migrations_are_idempotent_and_indexed() -
     ).read_text(encoding="utf-8")
     for sql in (sqlite_sql, postgres_sql):
         assert "technical_state TEXT NOT NULL DEFAULT 'not_applicable'" in sql
+        assert "CHECK (technical_state IN ('not_applicable', 'pending', 'passed', 'failed'))" in sql
         assert "('cel_rule', 'calculation_rule')" in sql
         assert "idx_asset_review_standard_items_technical_state" in sql
         assert "UPDATE _schema_version SET version = 72" in sql
