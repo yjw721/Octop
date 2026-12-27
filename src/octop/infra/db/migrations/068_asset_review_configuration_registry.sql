@@ -1,5 +1,5 @@
 -- Generic, versioned configuration registry for asset-review business metadata.
-CREATE TABLE asset_review_configuration_revisions (
+CREATE TABLE IF NOT EXISTS asset_review_configuration_revisions (
   revision_id TEXT PRIMARY KEY,
   owner_user_id BIGINT NOT NULL,
   config_type TEXT NOT NULL CHECK (length(trim(config_type)) > 0),
@@ -16,11 +16,11 @@ CREATE TABLE asset_review_configuration_revisions (
   retired_at BIGINT,
   UNIQUE(owner_user_id, config_type, config_key, version)
 );
-CREATE INDEX idx_asset_review_configuration_lookup
+CREATE INDEX IF NOT EXISTS idx_asset_review_configuration_lookup
   ON asset_review_configuration_revisions(owner_user_id, config_type, config_key, version DESC);
-CREATE INDEX idx_asset_review_configuration_status
+CREATE INDEX IF NOT EXISTS idx_asset_review_configuration_status
   ON asset_review_configuration_revisions(owner_user_id, status, config_type);
-CREATE TABLE asset_review_configuration_events (
+CREATE TABLE IF NOT EXISTS asset_review_configuration_events (
   event_id TEXT PRIMARY KEY,
   revision_id TEXT NOT NULL REFERENCES asset_review_configuration_revisions(revision_id),
   event_type TEXT NOT NULL,
@@ -30,9 +30,9 @@ CREATE TABLE asset_review_configuration_events (
   actor_user_id BIGINT NOT NULL,
   created_at BIGINT NOT NULL
 );
-CREATE INDEX idx_asset_review_configuration_events_revision
+CREATE INDEX IF NOT EXISTS idx_asset_review_configuration_events_revision
   ON asset_review_configuration_events(revision_id, created_at DESC);
-CREATE TABLE asset_review_project_config_bindings (
+CREATE TABLE IF NOT EXISTS asset_review_project_config_bindings (
   binding_id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES asset_review_projects(project_id),
   revision_id TEXT NOT NULL REFERENCES asset_review_configuration_revisions(revision_id),
@@ -44,5 +44,5 @@ CREATE TABLE asset_review_project_config_bindings (
   bound_by BIGINT NOT NULL,
   bound_at BIGINT NOT NULL
 );
-CREATE INDEX idx_asset_review_project_config_bindings
+CREATE INDEX IF NOT EXISTS idx_asset_review_project_config_bindings
   ON asset_review_project_config_bindings(project_id, config_type, config_key, bound_at DESC);
