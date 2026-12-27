@@ -576,9 +576,16 @@ class AssetReviewRepo:
             schema_snapshot_json = None
             schema_sha256 = None
             if str(validation["validator_version"]).startswith("json-schema/"):
-                schema_revision_id = str(validation["validator_version"]).split("/")[1]
+                validator_parts = str(validation["validator_version"]).split("/")
+                if (
+                    len(validator_parts) != 3
+                    or not validator_parts[1]
+                    or not validator_parts[2].startswith("v")
+                ):
+                    raise ValueError("configuration schema validator evidence is malformed")
+                schema_revision_id = validator_parts[1]
                 schema_revision = conn.execute(
-                    "SELECT owner_user_id, config_type, config_key, status, schema_version, "
+                    "SELECT owner_user_id, config_type, config_key, status, version, schema_version, "
                     "configuration_json, configuration_sha256 "
                     "FROM asset_review_configuration_revisions WHERE revision_id = ?",
                     (schema_revision_id,),
@@ -589,6 +596,7 @@ class AssetReviewRepo:
                     or schema_revision["config_type"] != "configuration_schema"
                     or schema_revision["config_key"] != revision["config_type"]
                     or schema_revision["status"] not in {"published", "retired"}
+                    or validator_parts[2] != f"v{schema_revision['version']}"
                 ):
                     raise ValueError("validated configuration schema revision is unavailable")
                 schema_configuration = _decode_json_value(
