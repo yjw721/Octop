@@ -54,6 +54,10 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
   const [provenanceDraft, setProvenanceDraft] = useState<AssetReviewChapterDraft>();
   const [provenance, setProvenance] = useState<AssetReviewChapterProvenance>();
   const [loadingProvenance, setLoadingProvenance] = useState(false);
+  const [versionCompare, setVersionCompare] = useState<{
+    older: AssetReviewChapterDraft;
+    newer: AssetReviewChapterDraft;
+  }>();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -188,6 +192,11 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
   const openEditor = (draft: AssetReviewChapterDraft) => {
     setEditingDraft(draft);
     setEditContent(draft.content_markdown);
+  };
+
+  const compareLatestChapterVersions = (drafts: AssetReviewChapterDraft[]) => {
+    if (drafts.length < 2) return;
+    setVersionCompare({ older: drafts[1], newer: drafts[0] });
   };
 
   const saveRevision = async () => {
@@ -728,6 +737,15 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                         ? `；存在多范围候选、需明确币种/合并口径：${section.ambiguous_field_codes.join("、")}`
                         : ""}
                     </Typography.Text>
+                    {drafts.length > 1 ? (
+                      <Button
+                        size="small"
+                        style={{ marginTop: 8 }}
+                        onClick={() => compareLatestChapterVersions(drafts)}
+                      >
+                        对比最新两个版本
+                      </Button>
+                    ) : null}
                     {drafts.map((draft) => (
                       <Card key={draft.draft_id} size="small" style={{ marginTop: 10 }}>
                         <Space wrap>
@@ -937,6 +955,36 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
           maxLength={100000}
           showCount
         />
+      </Modal>
+      <Modal
+        title="章节版本对比"
+        open={Boolean(versionCompare)}
+        onCancel={() => setVersionCompare(undefined)}
+        footer={null}
+        width={1100}
+      >
+        {versionCompare ? (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+              gap: 16,
+              maxHeight: "65vh",
+              overflow: "auto",
+            }}
+          >
+            <Card size="small" title={`旧版本 v${versionCompare.older.version}`}>
+              <Typography.Paragraph style={{ whiteSpace: "pre-wrap" }}>
+                {versionCompare.older.content_markdown}
+              </Typography.Paragraph>
+            </Card>
+            <Card size="small" title={`新版本 v${versionCompare.newer.version}`}>
+              <Typography.Paragraph style={{ whiteSpace: "pre-wrap" }}>
+                {versionCompare.newer.content_markdown}
+              </Typography.Paragraph>
+            </Card>
+          </div>
+        ) : null}
       </Modal>
       {reports[0]?.generation_summary.unresolved_variables.length ? (
         <Typography.Text type="secondary">最近一次初稿尚有变量待补充：{reports[0].generation_summary.unresolved_variables.join("、")}</Typography.Text>
