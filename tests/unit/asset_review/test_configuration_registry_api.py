@@ -116,6 +116,65 @@ async def test_configuration_registry_api_lifecycle_and_project_binding(
         )
         assert detail["revision"]["status"] == "published"
         assert len(detail["validation_runs"]) == 1
+
+        schema_body = asset_review.ConfigurationRevisionCreate(
+            owner_user_id=owner_id,
+            config_type="configuration_schema",
+            config_key="new_valuation_type",
+            schema_version=1,
+            configuration={
+                "target_config_type": "new_valuation_type",
+                "target_schema_version": 1,
+                "json_schema": {
+                    "type": "object",
+                    "required": ["asset_name"],
+                    "properties": {"asset_name": {"type": "string", "minLength": 1}},
+                },
+            },
+        )
+        schema_draft = await asset_review.create_configuration_revision(
+            schema_body, server=server, user=admin
+        )
+        schema_id = schema_draft["revision"]["revision_id"]
+        await asset_review.start_configuration_testing(
+            schema_id, server=server, user=admin
+        )
+        schema_check = await asset_review.validate_configuration_revision(
+            schema_id, server=server, user=admin
+        )
+        assert schema_check["validation_run"]["status"] == "passed"
+        await asset_review.submit_configuration_for_approval(
+            schema_id,
+            asset_review.ConfigurationLifecycleComment(),
+            server=server,
+            user=admin,
+        )
+        await asset_review.publish_configuration_revision(
+            schema_id,
+            asset_review.ConfigurationLifecycleComment(),
+            server=server,
+            user=admin,
+        )
+
+        dynamic_draft = await asset_review.create_configuration_revision(
+            asset_review.ConfigurationRevisionCreate(
+                owner_user_id=owner_id,
+                config_type="new_valuation_type",
+                config_key="project_facts",
+                schema_version=1,
+                configuration={"asset_name": "Factory"},
+            ),
+            server=server,
+            user=admin,
+        )
+        dynamic_id = dynamic_draft["revision"]["revision_id"]
+        await asset_review.start_configuration_testing(
+            dynamic_id, server=server, user=admin
+        )
+        dynamic_check = await asset_review.validate_configuration_revision(
+            dynamic_id, server=server, user=admin
+        )
+        assert dynamic_check["validation_run"]["status"] == "passed"
     finally:
         pool.close()
 
