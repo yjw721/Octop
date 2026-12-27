@@ -112,3 +112,33 @@ API 路径：
 ## 项目绑定的验证证据快照
 
 项目绑定要求配置已经发布，并且存在针对当前配置指纹的成功校验记录。绑定时保存对应的 `validation_run_id`。若校验由动态 JSON Schema 执行，还会保存实际使用的 Schema 修订ID、Schema 内容快照及独立指纹；后续发布或退役其他 Schema 版本都不会改变项目既有绑定。若校验由注册的专业插件执行，则绑定仍保存精确校验记录和插件版本标识。
+
+示例（管理员为某机构创建一个新的资产业务类型 Schema 草稿）：
+
+```json
+{
+  "owner_user_id": 123,
+  "config_type": "configuration_schema",
+  "config_key": "machinery_equipment",
+  "schema_version": 1,
+  "configuration": {
+    "target_config_type": "machinery_equipment",
+    "target_schema_version": 1,
+    "json_schema": {
+      "type": "object",
+      "required": ["equipment_name", "valuation_date"],
+      "additionalProperties": false,
+      "properties": {
+        "equipment_name": {"type": "string", "minLength": 1},
+        "valuation_date": {
+          "type": "string",
+          "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$"
+        },
+        "original_cost": {"type": "number", "minimum": 0}
+      }
+    }
+  }
+}
+```
+
+发布 Schema 后，创建 `config_type="machinery_equipment"`、`schema_version=1` 的业务配置即可自动使用该结构校验。修改字段结构时递增 `target_schema_version`，旧版本继续保留供历史项目使用。
