@@ -1922,6 +1922,17 @@ class AssetReviewRepo:
                 raise ValueError("standard package configuration metadata is invalid") from exc
             if not isinstance(package_summary, dict):
                 raise ValueError("standard package configuration metadata is invalid")
+            try:
+                blocking_error_count = int(package_summary.get("blocking_error_count", 0))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("standard package import diagnostics are invalid") from exc
+            if blocking_error_count < 0:
+                raise ValueError("standard package import diagnostics are invalid")
+            if blocking_error_count:
+                raise ValueError(
+                    "standard package has blocking import diagnostics; correct the workbook "
+                    "and import a new package before activation"
+                )
             snapshot_keys = {
                 "profile_schema_version",
                 "profile_snapshot",
