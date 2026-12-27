@@ -77,6 +77,16 @@ def test_registry_rejects_invalid_registration_and_duplicate_keys() -> None:
         )
 
 
+def test_registry_reserves_persisted_json_schema_validator_prefix() -> None:
+    with pytest.raises(ValueError, match="prefix json-schema"):
+        ConfigurationSchemaRegistry().register(
+            config_type="custom_type",
+            schema_version=1,
+            validator_version="json-schema/fake/v1",
+            validator=lambda value: [],
+        )
+
+
 def test_registry_supports_explicit_validator_replacement_and_removal() -> None:
     registry = ConfigurationSchemaRegistry()
     registry.register(
