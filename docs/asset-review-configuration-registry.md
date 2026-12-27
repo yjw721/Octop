@@ -77,3 +77,30 @@ testing -> draft
 `ConfigurationService.rollback_to_revision` 不把旧版本状态改回已发布，也不覆盖当前版本，而是读取指定历史版本的内容，创建新的递增版本草稿。新版本必须重新经过测试、审批和发布；因此回滚过程本身也有完整审计记录。
 
 数据库层为配置修订的内容列、配置事件、校验记录和项目绑定快照建立不可变保护。生命周期状态及发布/退役时间可以按状态机更新；配置正文、版本号、指纹和项目历史快照不能通过常规 SQL 更新或删除。SQLite 使用触发器阻止变更，PostgreSQL 使用触发器函数执行同等约束。
+
+## 动态业务 Schema（无代码新增业务类型）
+
+通用校验器内置一个基础元配置类型 `configuration_schema`。管理员可以像其他配置一样创建并发布 Schema 定义：
+
+- `config_type`: `configuration_schema`
+- `config_key`: 目标业务配置类型编码
+- `schema_version`: Schema 定义自身的版本
+- 配置正文：`target_config_type`、`target_schema_version`、`json_schema`
+
+当某个业务配置类型没有专用 Python 校验插件时，服务自动查找同一机构已发布、目标类型和目标 Schema 版本匹配的 JSON Schema。由此新增一个业务类型、字段结构和基础校验约束时，只需新增并发布 Schema 数据，不需要修改通用业务代码。专用校验器仍可用于复杂跨字段、跨文件或专业计算校验。
+
+当前支持的 JSON Schema 子集包括：`type`、`properties`、`required`、`additionalProperties`、`items`、`enum`、字符串长度和正则、数值上下限、数组长度和唯一性。未支持的关键字在 Schema 发布前拒绝，不会静默忽略。
+
+API 路径：
+
+- `POST /asset-review/configurations`：创建草稿。
+- `GET /asset-review/configurations`：按配置类型、配置键和所有者查询版本。
+- `POST /asset-review/configurations/{revision_id}/testing`：进入测试。
+- `POST /asset-review/configurations/{revision_id}/validate`：执行已注册校验器或已发布 JSON Schema 校验。
+- `POST /asset-review/configurations/{revision_id}/submit`：通过校验后送审。
+- `POST /asset-review/configurations/{revision_id}/publish`：发布。
+- `POST /asset-review/configurations/{revision_id}/rollback`：从历史版本创建新草稿。
+- `POST /asset-review/configurations/{revision_id}/retire`：退役。
+- `POST /asset-review/projects/{project_id}/configurations/{revision_id}/bind`：将已发布版本绑定到项目。
+
+配置管理和发布接口当前限管理员使用；项目绑定还会检查项目管理权限和配置所有者范围。项目绑定保存独立快照，后续版本发布不改变历史项目。
