@@ -587,7 +587,10 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
         <Input.TextArea
           rows={8}
           value={testValuesText}
-          onChange={(event) => setTestValuesText(event.target.value)}
+          onChange={(event) => {
+            setTestValuesText(event.target.value);
+            setTestResult(null);
+          }}
           placeholder={'例如：{\n  "VALUATION_DATE": "2026-12-31"\n}'}
         />
         {testResult?.test_passed ? (
