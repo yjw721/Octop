@@ -1837,7 +1837,9 @@ class AssetReviewRepo:
             or isinstance(lease_seconds, bool)
             or not 60 <= lease_seconds <= 86400
         ):
-            raise ValueError("document parse lease must be between 60 and 86400 seconds")
+            raise ValueError(
+                "document parse lease must be between 60 and 86400 seconds"
+            )
         now = now_ts()
         with self._db.transaction() as conn:
             select_sql = (
