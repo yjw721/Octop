@@ -187,7 +187,7 @@ export default function StandardPackagesPanel() {
       link.href = url;
       link.download = selected.source_filename;
       link.click();
-      window.URL.revokeObjectURL(url);
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "原始工作簿下载失败");
     }
