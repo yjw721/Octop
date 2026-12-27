@@ -13,6 +13,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from octop.infra.asset_review.template_registry import validate_docx_template_container
+
 
 @dataclass(frozen=True)
 class SourceBlock:
@@ -331,6 +333,7 @@ def render_docx_template(
     variable_mapping: Mapping[str, str],
 ) -> bytes:
     """Render configured variables in DOCX body, tables, headers and footers."""
+    validate_docx_template_container(template_bytes)
     from docx import Document
 
     document = Document(io.BytesIO(template_bytes))
@@ -349,6 +352,7 @@ def unresolved_docx_variables(
     field_values: Mapping[str, Any],
 ) -> list[str]:
     """Return placeholders that could not be resolved before rendering."""
+    validate_docx_template_container(template_bytes)
     from docx import Document
 
     document = Document(io.BytesIO(template_bytes))
