@@ -60,6 +60,7 @@ from octop.infra.asset_review.report_generation import (
 )
 from octop.infra.asset_review.report_pipeline import (
     extract_source_blocks,
+    propose_field_matches,
     render_docx_template,
     unresolved_docx_variables,
 )
@@ -1013,6 +1014,120 @@ async def create_project_fact(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"fact": fact}
+
+
+@router.post("/projects/{project_id}/documents/{document_id}/fact-proposals")
+async def propose_document_facts(
+    project_id: str,
+    document_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    """Build evidence-linked, pending field proposals from parsed project documents."""
+    repo = _repo(server)
+    _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
+    try:
+        _validate_fact_source_provenance(
+            repo,
+            project_id=project_id,
+            source_document_id=document_id,
+            source_locator={"__proposal_preflight__": True},
+        )
+    except ValueError as exc:
+        # A proposal request validates the document itself; an individual
+        # locator is checked again when a professional accepts a proposal.
+        if "locator" not in str(exc):
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    document = repo.get_document(document_id)
+    if document is None or str(document.get("project_id")) != project_id:
+        raise HTTPException(status_code=404, detail="document not found")
+    if document.get("parse_status") != "parsed" or not document.get("extracted_key"):
+        raise HTTPException(status_code=409, detail="document parsing is not complete")
+    try:
+        source = read_source(document_id)
+        if hashlib.sha256(source).hexdigest() != str(document.get("sha256") or ""):
+            raise ValueError("source document integrity check failed")
+        blocks = read_extracted(document_id)
+        binding = repo.get_current_project_standard_package_binding(project_id)
+        if binding is None:
+            raise ValueError("project has no bound institution standard package")
+        package_id = str(binding["package_id"])
+        dictionary_items = repo.list_standard_package_items(
+            package_id, sheet_role="dictionary", limit=500
+        )
+        dictionary = []
+        for item in dictionary_items:
+            if item.get("review_state") != "confirmed":
+                continue
+            payload = item.get("payload") or {}
+            if not isinstance(payload, dict):
+                continue
+            code = str(item.get("canonical_field_code") or "").strip()
+            if not code:
+                continue
+            aliases = []
+            for key, value in payload.items():
+                key_text = str(key).casefold()
+                if any(token in key_text for token in ("名称", "name", "别名", "alias")):
+                    if isinstance(value, str):
+                        aliases.extend(
+                            part.strip()
+                            for part in value.replace("；", ";").replace("，", ";").split(";")
+                            if part.strip()
+                        )
+            dictionary.append({
+                "field_code": code,
+                "field_name": next(iter(aliases), code),
+                "aliases": aliases,
+            })
+        proposals = propose_field_matches(
+            [
+                __import__(
+                    "octop.infra.asset_review.report_pipeline",
+                    fromlist=["SourceBlock"],
+                ).SourceBlock(
+                    str(block.get("text") or ""),
+                    dict(block.get("locator") or {}),
+                    str(block.get("block_type") or "text"),
+                )
+                for block in blocks
+                if isinstance(block, dict)
+            ],
+            dictionary,
+        )
+    except (OSError, ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return {
+        "document_id": document_id,
+        "standard_binding_id": binding["binding_id"],
+        "dictionary_count": len(dictionary),
+        "proposal_count": len(proposals),
+        "items": [
+            {
+                "field_code": item.field_code,
+                "candidate_value": item.value,
+                "matched_alias": item.matched_alias,
+                "confidence": item.confidence,
+                "status": "pending",
+                "source_document_id": document_id,
+                "source_locator": item.source_locator,
+                "source_text": next(
+                    (
+                        str(block.get("text") or "")
+                        for block in blocks
+                        if isinstance(block, dict)
+                        and dict(block.get("locator") or {}) == item.source_locator
+                    ),
+                    "",
+                ),
+                "review_required": True,
+            }
+            for item in proposals
+        ],
+        "confirmation_policy": "proposals are not facts; confirm individually before report use",
+    }
 
 
 @router.post("/facts/{fact_version_id}/review")
