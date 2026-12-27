@@ -2042,3 +2042,71 @@ def test_configuration_audit_events_and_validation_runs_are_immutable(
                 "WHERE validation_id = ?",
                 (run["validation_id"],),
             )
+
+
+def test_published_schema_enables_new_business_type_without_code_changes(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    service = ConfigurationService(repo, ConfigurationSchemaRegistry())
+    schema_revision = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="configuration_schema",
+        config_key="custom_valuation_type",
+        configuration={
+            "target_config_type": "custom_valuation_type",
+            "target_schema_version": 1,
+            "json_schema": {
+                "type": "object",
+                "required": ["asset_name", "valuation_date"],
+                "additionalProperties": False,
+                "properties": {
+                    "asset_name": {"type": "string", "minLength": 1},
+                    "valuation_date": {"type": "string", "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$"},
+                },
+            },
+        },
+        schema_version=1,
+        created_by=owner_id,
+    )
+    service.start_testing(schema_revision["revision_id"], actor_user_id=owner_id)
+    schema_validation = service.validate_revision(
+        schema_revision["revision_id"], executed_by=owner_id
+    )
+    assert schema_validation["status"] == "passed"
+    service.submit_for_approval(
+        schema_revision["revision_id"], actor_user_id=owner_id
+    )
+    service.publish(schema_revision["revision_id"], approver_user_id=owner_id)
+
+    invalid = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="custom_valuation_type",
+        config_key="project_facts",
+        configuration={"asset_name": "", "valuation_date": "not-a-date"},
+        schema_version=1,
+        created_by=owner_id,
+    )
+    service.start_testing(invalid["revision_id"], actor_user_id=owner_id)
+    failed = service.validate_revision(invalid["revision_id"], executed_by=owner_id)
+    assert failed["status"] == "failed"
+    assert {item["code"] for item in failed["diagnostics"]} >= {
+        "minLength_violated",
+        "pattern_violated",
+    }
+
+    valid = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="custom_valuation_type",
+        config_key="project_facts",
+        configuration={
+            "asset_name": "Industrial property",
+            "valuation_date": "2026-12-27",
+        },
+        schema_version=1,
+        created_by=owner_id,
+    )
+    service.start_testing(valid["revision_id"], actor_user_id=owner_id)
+    passed = service.validate_revision(valid["revision_id"], executed_by=owner_id)
+    assert passed["status"] == "passed"
+    assert passed["validator_version"].startswith("json-schema/")
