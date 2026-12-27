@@ -461,6 +461,10 @@ export interface AssetReviewFact {
   period_key: string;
   value: unknown;
   unit: string;
+  currency: string;
+  consolidation_scope: string;
+  source_priority: number;
+  scope_metadata: Record<string, unknown>;
   source_locator: Record<string, unknown>;
   status: "pending" | "confirmed" | "rejected";
   review_comment?: string | null;
@@ -1046,6 +1050,10 @@ export const assetReviewApi = {
       period_key: string;
       value: unknown;
       unit: string;
+      currency?: string;
+      consolidation_scope?: string;
+      source_priority?: number;
+      scope_metadata?: Record<string, unknown>;
       source_document_id?: string;
       source_locator?: Record<string, unknown>;
     },
