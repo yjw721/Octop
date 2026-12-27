@@ -62,6 +62,9 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_workflow_recovery_approval_events",
         "asset_review_workflow_side_effects",
         "asset_review_workflow_side_effect_events",
+        "asset_review_configuration_revisions",
+        "asset_review_configuration_events",
+        "asset_review_project_config_bindings",
     }.issubset(tables)
     assert version == 50
     with db.connect() as conn:
@@ -83,7 +86,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     # Re-running startup migrations must be idempotent.
     run_migrations(db)
     with db.connect() as conn:
-        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 49
+        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 50
 
     # Simulate a database restored at v39 and verify both later upgrades.
     with db.connect() as conn:
@@ -1690,7 +1693,10 @@ def test_configuration_revision_lifecycle_and_project_snapshot_are_immutable(
         owner_user_id=owner_id,
         config_type="report_template",
         config_key="goodwill_impairment",
-        configuration={"sections": ["overview", "valuation"], "field_codes": ["FIELD_A", "FIELD_B"]},
+        configuration={
+            "sections": ["overview", "valuation"],
+            "field_codes": ["FIELD_A", "FIELD_B"],
+        },
         schema_version=1,
         created_by=owner_id,
     )
