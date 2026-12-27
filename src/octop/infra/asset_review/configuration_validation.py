@@ -551,18 +551,39 @@ class ConfigurationSchemaRegistry:
                     "message": "The registered configuration validator failed unexpectedly.",
                 }
             ]
-        if not isinstance(diagnostics, list) or any(
-            not isinstance(item, dict) for item in diagnostics
+        contract_error = {
+            "code": "configuration_validator_contract_error",
+            "severity": "error",
+            "message": (
+                "The validator must return at most 500 JSON-compatible diagnostic "
+                "objects with a severity of error, warning, or info."
+            ),
+        }
+        if not isinstance(diagnostics, list) or len(diagnostics) > 500 or any(
+            not isinstance(item, dict)
+            or any(not isinstance(key, str) for key in item)
+            or not isinstance(item.get("code"), str)
+            or not item.get("code", "").strip()
+            or str(item.get("severity", "error")).casefold()
+            not in {"error", "warning", "info"}
+            for item in diagnostics
         ):
-            diagnostics = [
-                {
-                    "code": "configuration_validator_contract_error",
-                    "severity": "error",
-                    "message": "The validator must return a list of diagnostic objects.",
-                }
-            ]
+            diagnostics = [contract_error]
+        else:
+            try:
+                serialized_diagnostics = json.dumps(
+                    diagnostics,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    allow_nan=False,
+                )
+                if len(serialized_diagnostics.encode("utf-8")) > 262144:
+                    raise ValueError("diagnostic payload is too large")
+                diagnostics = json.loads(serialized_diagnostics)
+            except (TypeError, ValueError):
+                diagnostics = [contract_error]
         has_errors = any(
-            str(item.get("severity", "error")).casefold() not in {"warning", "info"}
+            str(item.get("severity", "error")).casefold() == "error"
             for item in diagnostics
         )
         return ConfigurationValidationResult(
