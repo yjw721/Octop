@@ -207,3 +207,22 @@ def test_schema_definition_validator_accepts_dynamic_business_schema() -> None:
 
     assert result.passed
     assert result.validator_version == "configuration-schema-validator/1"
+
+
+def test_schema_definition_rejects_unsupported_keywords_before_publication() -> None:
+    registry = ConfigurationSchemaRegistry()
+    result = registry.validate(
+        config_type="configuration_schema",
+        schema_version=1,
+        configuration={
+            "target_config_type": "custom_type",
+            "target_schema_version": 1,
+            "json_schema": {
+                "type": "object",
+                "properties": {"field": {"type": "string", "format": "date"}},
+            },
+        },
+    )
+
+    assert not result.passed
+    assert result.diagnostics[0]["code"] == "unsupported_schema_keyword"
