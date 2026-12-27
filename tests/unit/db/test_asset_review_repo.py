@@ -2331,3 +2331,89 @@ def test_configuration_revision_pagination_rejects_invalid_bounds(
         "pagination-1",
         "pagination-0",
     ]
+
+def test_configuration_revision_filters_and_project_binding_pagination(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Configuration pagination",
+        project_type="configurable",
+    )
+    published_ids: list[str] = []
+    for index in range(3):
+        revision = repo.create_configuration_revision(
+            owner_user_id=owner_id,
+            config_type="field_dictionary",
+            config_key=f"published-{index}",
+            configuration={"index": index},
+            schema_version=1,
+            created_by=owner_id,
+        )
+        repo.transition_configuration_revision(
+            revision["revision_id"], target_status="testing", actor_user_id=owner_id
+        )
+        repo.record_configuration_validation(
+            revision["revision_id"],
+            validator_version="test-validator/1",
+            passed=True,
+            diagnostics=[],
+            executed_by=owner_id,
+        )
+        repo.transition_configuration_revision(
+            revision["revision_id"],
+            target_status="pending_approval",
+            actor_user_id=owner_id,
+        )
+        repo.transition_configuration_revision(
+            revision["revision_id"],
+            target_status="published",
+            actor_user_id=owner_id,
+        )
+        repo.bind_project_configuration(
+            project_id=project["project_id"],
+            revision_id=revision["revision_id"],
+            bound_by=owner_id,
+        )
+        published_ids.append(revision["revision_id"])
+
+    repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="configuration_schema",
+        config_key="schema_only",
+        configuration={
+            "target_config_type": "custom_type",
+            "target_schema_version": 1,
+            "json_schema": {"type": "object"},
+        },
+        schema_version=1,
+        created_by=owner_id,
+    )
+    filtered = repo.list_configuration_revisions(
+        owner_user_id=owner_id,
+        status="published",
+        exclude_config_type="configuration_schema",
+        limit=10,
+    )
+    assert len(filtered) == 3
+    assert all(item["status"] == "published" for item in filtered)
+    assert all(item["config_type"] != "configuration_schema" for item in filtered)
+
+    first_page = repo.list_project_configuration_bindings(
+        project["project_id"], limit=2, offset=0
+    )
+    second_page = repo.list_project_configuration_bindings(
+        project["project_id"], limit=2, offset=2
+    )
+    assert len(first_page) == 2
+    assert len(second_page) == 1
+    assert {
+        item["binding_id"] for item in first_page + second_page
+    } == {item["binding_id"] for item in repo.list_project_configuration_bindings(
+        project["project_id"]
+    )}
+    with pytest.raises(ValueError, match="limit must be between 1 and 501"):
+        repo.list_project_configuration_bindings(project["project_id"], limit=0)
+    with pytest.raises(ValueError, match="offset cannot be negative"):
+        repo.list_project_configuration_bindings(project["project_id"], limit=2, offset=-1)
