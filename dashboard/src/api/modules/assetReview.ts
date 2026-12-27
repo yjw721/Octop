@@ -1160,6 +1160,11 @@ export const assetReviewApi = {
       `/asset-review/documents/${encodeURIComponent(documentId)}/parse`,
       { method: "POST" },
     ),
+  enqueueDocumentParse: (documentId: string) =>
+    request<{ run: AssetReviewWorkflowRun; queued: boolean }>(
+      `/asset-review/documents/${encodeURIComponent(documentId)}/parse-async`,
+      { method: "POST" },
+    ),
   getDocumentText: (documentId: string) =>
     request<{ document_id: string; items: AssetReviewSourceBlock[] }>(
       `/asset-review/documents/${encodeURIComponent(documentId)}/text`,
