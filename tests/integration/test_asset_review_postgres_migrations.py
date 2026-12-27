@@ -301,6 +301,21 @@ def test_asset_review_postgres_migrations_033_through_069() -> None:
             assert "asset_review_configuration_events" in workflow_tables
             assert "asset_review_project_config_bindings" in workflow_tables
             assert "asset_review_configuration_validation_runs" in workflow_tables
+            configuration_triggers = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT tgname FROM pg_trigger "
+                    "WHERE NOT tgisinternal AND tgrelid IN ("
+                    "'asset_review_configuration_events'::regclass, "
+                    "'asset_review_project_config_bindings'::regclass, "
+                    "'asset_review_configuration_validation_runs'::regclass)"
+                ).fetchall()
+            }
+            assert {
+                "trg_asset_review_configuration_events_immutable",
+                "trg_asset_review_project_config_bindings_immutable",
+                "trg_asset_review_configuration_validation_runs_immutable",
+            }.issubset(configuration_triggers)
             assert "asset_review_billing_mapping_events" in workflow_tables
             assert "asset_review_billing_mapping_validations" in workflow_tables
             assert "asset_review_billing_import_batches" in workflow_tables
