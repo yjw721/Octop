@@ -436,6 +436,10 @@ export interface AssetReviewFactProposal {
   subject_key: string;
   period_key: string;
   unit: string;
+  currency: string;
+  consolidation_scope: string;
+  source_priority: number;
+  scope_metadata: Record<string, unknown>;
   matched_alias: string;
   confidence: number;
   source_locator: Record<string, unknown>;
@@ -994,7 +998,18 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/fact-proposals${query}`,
     );
   },
-  generateFactProposals: (projectId: string, documentId: string) =>
+  generateFactProposals: (
+    projectId: string,
+    documentId: string,
+    scope: {
+      subject_key?: string;
+      period_key?: string;
+      currency?: string;
+      consolidation_scope?: string;
+      source_priority?: number;
+      scope_metadata?: Record<string, unknown>;
+    } = {},
+  ) =>
     request<{
       document_id: string;
       standard_binding_id: string;
@@ -1004,7 +1019,7 @@ export const assetReviewApi = {
       confirmation_policy: string;
     }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/documents/${encodeURIComponent(documentId)}/fact-proposals`,
-      { method: "POST" },
+      { method: "POST", body: JSON.stringify(scope) },
     ),
   reviewFactProposal: (
     proposalId: string,
