@@ -10,6 +10,8 @@
 
 - 支持 TXT、Markdown、JSON、XML、CSV、XLSX/XLSM、DOCX 和可提取文本的 PDF 文档解析。当前 PDF 仅做文本层提取，扫描件 OCR 尚未接入，不能把无文本页视为已完成识别。
 - 解析结果保留文本行、CSV 行、工作表/单元格、DOCX 段落/表格行及 PDF 页码定位信息。
+- 创建带来源文件的事实时，必须确认来源文件属于当前项目且解析状态为 parsed；证据定位必须与已持久化解析块中的 locator 完全匹配。
+- 文件来源事实在证据校验后仍以 pending 状态创建，不会因来源定位有效而自动确认为专业事实。
 - 基于机构字段字典及别名提出字段匹配建议；所有建议默认为 pending，不自动确认。
 - 对同一字段、主体和期间的当前事实进行冲突识别。
 - 报告章节上下文按模板编码、业务类型、字段编码及项目事实构建。
@@ -38,11 +40,14 @@
 - 不支持的文件类型拒绝。
 - 超过 100 MiB 的输入在解析前拒绝。
 - XLSX 工作表、行号和单元格坐标定位。
+- XLSX 总提取字符数在遍历单元格时增量限制。
+- 加密 PDF 在文本提取前明确拒绝。
+- 文档来源事实拒绝未解析来源文件及不存在的证据 locator；合法来源事实保持 pending 状态。
 
 ## 后续必须完成的第四阶段工作
 
 - 对接项目资料库与文档解析任务状态，补齐解析失败重试、幂等和重复文件处理。
-- 将字段抽取建议持久化为待确认事实，提供专业人员确认/拒绝/修订操作。
+- 从解析文本块生成字段抽取建议，持久化为待确认事实，提供专业人员确认/拒绝/修订操作；当前事实创建 API 仍由调用方提供字段和值，尚未完成自动抽取建议工作流。
 - 完善多主体、多期间、币种、单位、合并口径及来源优先级的冲突处理。
 - 将已确认事实与模板章节配置绑定，形成报告章节输入快照。
 - 实现章节生成、人工编辑、版本对比、重新生成及证据引用追溯闭环。
@@ -55,7 +60,7 @@
 本轮新增测试代码已提交，但当前执行环境未挂载仓库，GitHub Actions 对最新提交没有可核验的运行记录。因此不能将新增测试描述为已运行通过。需在具备仓库源码和依赖的 CI/开发环境中执行：
 
 ```bash
-pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_chapter_writer.py
+pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_fact_source_provenance_api.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_chapter_writer.py
 ```
 
 同时执行完整后端测试、Dashboard TypeScript 检查及生产构建，并使用机构原始 DOCX/XLSX/PDF 样本开展端到端回归。
