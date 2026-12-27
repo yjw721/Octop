@@ -1597,6 +1597,66 @@ async def test_report_template_render(
     }
 
 
+@router.post("/templates/{template_id}/test/preview")
+async def download_report_template_preview(
+    template_id: str,
+    body: TemplateRenderTest,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> StreamingResponse:
+    """Return a non-persistent DOCX preview after the normal template test passes."""
+    repo = _repo(server)
+    template = _report_template_or_404(repo, template_id, user)
+    test_result = await test_report_template_render(
+        template_id, body, server=server, user=user
+    )
+    if not test_result["test_passed"]:
+        raise HTTPException(status_code=409, detail=test_result)
+
+    # Re-read the template after preflight so a concurrent mapping edit cannot
+    # cause the downloaded preview to use stale variable decisions.
+    template = _report_template_or_404(repo, template_id, user)
+    document = repo.get_document(str(template["source_document_id"]))
+    if document is None:
+        raise HTTPException(status_code=404, detail="template source document not found")
+    try:
+        content = read_source(str(template["source_document_id"]))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="template source file not found") from exc
+    if hashlib.sha256(content).hexdigest() != template["source_sha256"]:
+        raise HTTPException(status_code=500, detail="template source integrity check failed")
+
+    variables = template["variables"]
+    if any(item["mapping_status"] == "pending" for item in variables):
+        raise HTTPException(status_code=409, detail="template mappings changed; run the test again")
+    variable_mapping = {
+        str(item["variable_name"]): (
+            str(item["field_code"])
+            if item["mapping_status"] == "mapped"
+            else "__ASSET_REVIEW_IGNORED__"
+        )
+        for item in variables
+    }
+    field_values = dict(body.field_values)
+    if any(item["mapping_status"] == "ignored" for item in variables):
+        field_values["__ASSET_REVIEW_IGNORED__"] = ""
+    unresolved = unresolved_docx_variables(content, variable_mapping, field_values)
+    if unresolved:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "template mappings changed; run the test again", "unresolved_variables": unresolved},
+        )
+    try:
+        rendered = render_docx_template(content, field_values, variable_mapping)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="DOCX preview rendering failed") from exc
+    return StreamingResponse(
+        BytesIO(rendered),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": 'attachment; filename="template-preview.docx"'},
+    )
+
+
 @router.post("/projects/{project_id}/workflow-runs", status_code=201)
 async def create_project_workflow_run(
     project_id: str,
