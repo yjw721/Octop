@@ -881,6 +881,23 @@ export interface AssetReviewConfigurationValidationRun {
   executed_at: number;
 }
 
+export interface AssetReviewProjectConfigurationBinding {
+  binding_id: string;
+  project_id: string;
+  revision_id: string;
+  config_type: string;
+  config_key: string;
+  schema_version: number;
+  configuration_snapshot: Record<string, unknown>;
+  configuration_sha256: string;
+  schema_revision_id?: string | null;
+  schema_snapshot?: Record<string, unknown> | null;
+  schema_sha256?: string | null;
+  validation_run_id?: string | null;
+  bound_by: number;
+  bound_at: number;
+}
+
 export const assetReviewApi = {
   listProjects: () =>
     request<{ items: AssetReviewProject[] }>("/asset-review/projects"),
@@ -1965,6 +1982,15 @@ export const assetReviewApi = {
     request<{ revision: AssetReviewConfigurationRevision }>(
       `/asset-review/configurations/${encodeURIComponent(revisionId)}/retire`,
       { method: "POST", body: JSON.stringify({ comment }) },
+    ),
+  listProjectConfigurationBindings: (projectId: string) =>
+    request<{ bindings: AssetReviewProjectConfigurationBinding[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/configurations`,
+    ),
+  bindConfigurationToProject: (projectId: string, revisionId: string) =>
+    request<{ binding: AssetReviewProjectConfigurationBinding }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/configurations/${encodeURIComponent(revisionId)}/bind`,
+      { method: "POST" },
     ),
   reviewFact: (
     factVersionId: string,
