@@ -426,7 +426,9 @@ def propose_field_matches(
                         continue
                     if alias not in (config.get("aliases") or []):
                         continue
-                    source_scope = str(config.get("source_sheet_or_section") or "").strip()
+                    source_scope = str(
+                        config.get("source_sheet_or_section") or ""
+                    ).strip()
                     if (
                         source_scope
                         and sheet_name
@@ -435,7 +437,11 @@ def propose_field_matches(
                     ):
                         continue
                     alias_configs.append(config)
-                if alias not in dictionary_aliases and mapping_configs and not alias_configs:
+                if (
+                    alias not in dictionary_aliases
+                    and mapping_configs
+                    and not alias_configs
+                ):
                     continue
                 extraction_methods = [
                     str(config.get("extraction_method") or "")
