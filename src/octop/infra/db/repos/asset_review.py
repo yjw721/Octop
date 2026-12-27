@@ -243,6 +243,8 @@ class AssetReviewRepo:
         owner_user_id: int | None = None,
         config_type: str | None = None,
         config_key: str | None = None,
+        status: str | None = None,
+        exclude_config_type: str | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
@@ -257,6 +259,12 @@ class AssetReviewRepo:
         if config_key is not None:
             sql += " AND config_key = ?"
             params.append(config_key)
+        if status is not None:
+            sql += " AND status = ?"
+            params.append(status)
+        if exclude_config_type is not None:
+            sql += " AND config_type != ?"
+            params.append(exclude_config_type)
         sql += " ORDER BY owner_user_id, config_type, config_key, version DESC"
         if limit is not None:
             if type(limit) is not int or limit < 1 or limit > 501:
@@ -759,6 +767,8 @@ class AssetReviewRepo:
         project_id: str,
         *,
         config_type: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         sql = (
             "SELECT binding_id FROM asset_review_project_config_bindings "
@@ -769,6 +779,15 @@ class AssetReviewRepo:
             sql += " AND config_type = ?"
             params.append(config_type)
         sql += " ORDER BY bound_at DESC, binding_id DESC"
+        if limit is not None:
+            if type(limit) is not int or limit < 1 or limit > 501:
+                raise ValueError("project configuration binding limit must be between 1 and 501")
+            if type(offset) is not int or offset < 0:
+                raise ValueError("project configuration binding offset cannot be negative")
+            sql += " LIMIT ? OFFSET ?"
+            params.extend((limit, offset))
+        elif type(offset) is not int or offset < 0:
+            raise ValueError("project configuration binding offset cannot be negative")
         with self._db.connect() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()
         bindings = []
