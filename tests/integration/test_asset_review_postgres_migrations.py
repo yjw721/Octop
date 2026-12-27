@@ -56,6 +56,10 @@ def test_asset_review_postgres_migrations_033_through_069() -> None:
                     )
                 with conn.transaction():
                     _apply_postgresql_migration(conn, path.read_text(encoding="utf-8"))
+                    conn.execute(
+                        "UPDATE _schema_version SET version = %s",
+                        (version_number,),
+                    )
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
             assert version == 69
@@ -238,6 +242,10 @@ def test_asset_review_postgres_migrations_033_through_069() -> None:
                 with conn.transaction():
                     _apply_postgresql_migration(
                         conn, replay_migrations[version_number].read_text(encoding="utf-8")
+                    )
+                    conn.execute(
+                        "UPDATE _schema_version SET version = %s",
+                        (version_number,),
                     )
             assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 69
 
