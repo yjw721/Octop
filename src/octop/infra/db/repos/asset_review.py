@@ -243,6 +243,8 @@ class AssetReviewRepo:
         owner_user_id: int | None = None,
         config_type: str | None = None,
         config_key: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         sql = "SELECT * FROM asset_review_configuration_revisions WHERE 1 = 1"
         params: list[Any] = []
@@ -256,6 +258,15 @@ class AssetReviewRepo:
             sql += " AND config_key = ?"
             params.append(config_key)
         sql += " ORDER BY owner_user_id, config_type, config_key, version DESC"
+        if limit is not None:
+            if type(limit) is not int or limit < 1 or limit > 501:
+                raise ValueError("configuration revision limit must be between 1 and 501")
+            if type(offset) is not int or offset < 0:
+                raise ValueError("configuration revision offset cannot be negative")
+            sql += " LIMIT ? OFFSET ?"
+            params.extend((limit, offset))
+        elif type(offset) is not int or offset < 0:
+            raise ValueError("configuration revision offset cannot be negative")
         with self._db.connect() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()
         return [self._configuration_revision_from_row(row) for row in rows]
