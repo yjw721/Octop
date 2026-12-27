@@ -18,7 +18,7 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import now_ts
 from octop.infra.utils.ulid import new_ulid
 
-_DOCUMENT_PARSE_CLAIM_LEASE_SECONDS = 3600
+_DOCUMENT_PARSE_CLAIM_LEASE_SECONDS = 7200
 
 
 def _decode_json_value(value: Any, default: Any) -> Any:
