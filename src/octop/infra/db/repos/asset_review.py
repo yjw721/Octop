@@ -675,6 +675,7 @@ class AssetReviewRepo:
             raise ValueError("project configuration snapshot integrity check failed")
         result["configuration_snapshot"] = configuration
         validation_run_id = result.get("validation_run_id")
+        validation_run = None
         if validation_run_id is not None:
             with self._db.connect() as conn:
                 validation_run = conn.execute(
@@ -700,12 +701,12 @@ class AssetReviewRepo:
             if schema_sha256 is not None or schema_revision_id is not None:
                 raise ValueError("project configuration schema snapshot metadata is incomplete")
             if (
-                validation_run_id is not None
+                validation_run is not None
                 and str(validation_run["validator_version"]).startswith("json-schema/")
             ):
                 raise ValueError("project configuration schema revision evidence is missing")
         else:
-            if validation_run_id is not None and not str(
+            if validation_run is not None and not str(
                 validation_run["validator_version"]
             ).startswith(f"json-schema/{schema_revision_id}/v"):
                 raise ValueError("project configuration schema revision evidence is inconsistent")
