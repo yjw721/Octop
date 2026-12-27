@@ -541,3 +541,40 @@ def test_final_docx_renderer_skips_earlier_unstyled_toc_heading() -> None:
     texts = [paragraph.text for paragraph in result.paragraphs]
     assert texts.index("正文章节内容") > texts.index("目录后正文")
     assert texts.index("正文章节内容") < texts.index("正文原有内容")
+
+
+def test_final_docx_renderer_matches_real_appraisal_template_heading_patterns() -> None:
+    from io import BytesIO
+
+    from docx import Document
+
+    template = Document()
+    first = template.add_paragraph("一、委托人、产权持有人及其他资产评估报告使用人概况")
+    first.style = "Heading 1"
+    second = template.add_paragraph("说明一 评估对象与评估范围说明")
+    second.style = "Heading 1"
+    output = BytesIO()
+    template.save(output)
+    rendered = render_docx_with_chapter_sections(
+        output.getvalue(),
+        {},
+        {},
+        [
+            {
+                "section_code": "CH-01",
+                "section_name": "委托人、产权持有人及其他资产评估报告使用人概况",
+                "ordinal": 1,
+                "content_markdown": "委托人与产权持有人信息已经核实。",
+            },
+            {
+                "section_code": "NOTE-01",
+                "section_name": "评估对象与评估范围说明",
+                "ordinal": 2,
+                "content_markdown": "评估对象和评估范围已按委托资料确认。",
+            },
+        ],
+    )
+    result = Document(BytesIO(rendered))
+    texts = [paragraph.text for paragraph in result.paragraphs]
+    assert "委托人与产权持有人信息已经核实。" in texts
+    assert "评估对象和评估范围已按委托资料确认。" in texts
