@@ -4912,6 +4912,13 @@ async def finalize_project_report(
         if hashlib.sha256(template_bytes).hexdigest() != str(template["source_sha256"]):
             raise ValueError("report template source integrity check failed")
         facts_snapshot = report.get("facts_snapshot") or []
+        allowed_fact_fields = {
+            str(fact["fact_version_id"]): str(fact["field_code"])
+            for fact in facts_snapshot
+            if fact.get("status") == "confirmed"
+            and fact.get("fact_version_id")
+            and fact.get("field_code")
+        }
         variable_mapping, field_values, ambiguous = resolve_template_values(
             template["variables"],
             facts_snapshot,
@@ -4948,6 +4955,14 @@ async def finalize_project_report(
                     f"section {section['section_code']} has no latest accepted chapter draft"
                 )
             draft = drafts[0]
+            for citation in draft.get("citations") or []:
+                fact_id = str(citation.get("fact_version_id") or "")
+                field_code = str(citation.get("field_code") or "")
+                if not fact_id or allowed_fact_fields.get(fact_id) != field_code:
+                    raise ValueError(
+                        f"section {section['section_code']} contains a citation "
+                        "outside the report's confirmed fact snapshot"
+                    )
             if draft.get("missing_data") or draft.get("warnings"):
                 # These can only be accepted with a review comment; retain the
                 # accepted content but do not silently suppress the warnings.
