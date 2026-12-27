@@ -889,9 +889,9 @@ def test_chapter_docx_render_inserts_markdown_table_after_page_break_heading() -
                 "section_name": "评估结论",
                 "ordinal": 1,
                 "content_markdown": (
-                    "经专业人员复核，形成如下事实汇总。\\n\\n"
-                    "| 项目 | 金额（万元） |\\n"
-                    "| --- | --- |\\n"
+                    "经专业人员复核，形成如下事实汇总。\n\n"
+                    "| 项目 | 金额（万元） |\n"
+                    "| --- | --- |\n"
                     "| 账面价值 | 100.00 |"
                 ),
             }
