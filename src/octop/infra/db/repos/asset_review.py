@@ -1265,6 +1265,17 @@ class AssetReviewRepo:
         member = self.get_project_member(project_id, user_id)
         return str(member["role"]) if member is not None else None
 
+    @staticmethod
+    def _mark_project_reports_stale(
+        conn: Any, *, project_id: str, reason: str, changed_at: int
+    ) -> None:
+        conn.execute(
+            "UPDATE asset_review_reports SET is_stale = TRUE, stale_reason = ?, "
+            "stale_at = ? WHERE project_id = ? AND workflow_status IN "
+            "('drafting', 'rectification', 'submitted', 'in_review', 'approved')",
+            (reason, changed_at, project_id),
+        )
+
     def create_fact_proposal(
         self,
         *,
@@ -1573,6 +1584,12 @@ class AssetReviewRepo:
                     "VALUES (?, ?, 'confirmed', ?, ?, ?)",
                     (new_ulid(), fact_version_id, comment, reviewed_by, ts),
                 )
+                self._mark_project_reports_stale(
+                    conn,
+                    project_id=str(proposal["project_id"]),
+                    reason="抽取提案确认产生新事实，报告事实快照需重新核验",
+                    changed_at=ts,
+                )
             conn.execute(
                 "UPDATE asset_review_fact_proposals SET status = ?, fact_version_id = ?, "
                 "reviewed_by = ?, review_comment = ?, reviewed_at = ? "
@@ -1696,6 +1713,12 @@ class AssetReviewRepo:
                     created_by,
                     ts,
                 ),
+            )
+            self._mark_project_reports_stale(
+                conn,
+                project_id=project_id,
+                reason="事实版本新增，报告事实快照需重新核验",
+                changed_at=ts,
             )
         return self.get_fact_version(version_id) or {}
 
@@ -1873,6 +1896,12 @@ class AssetReviewRepo:
                 "(review_id, fact_version_id, decision, comment, reviewed_by, reviewed_at) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (new_ulid(), fact_version_id, decision, comment, reviewed_by, ts),
+            )
+            self._mark_project_reports_stale(
+                conn,
+                project_id=str(fact["project_id"]),
+                reason="事实确认状态变更，报告事实快照需重新核验",
+                changed_at=ts,
             )
         return self.get_fact_version(fact_version_id)
 
