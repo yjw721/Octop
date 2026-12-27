@@ -113,3 +113,71 @@ def test_chapter_context_rejects_duplicate_section_codes() -> None:
 
     with pytest.raises(ValueError, match="章节编码重复"):
         build_chapter_context(template=template, standard_items=items, facts=[])
+
+
+def test_report_values_are_partitioned_by_currency_and_consolidation_scope() -> None:
+    variables = [
+        {"variable_name": "revenue", "mapping_status": "mapped", "field_code": "REV"}
+    ]
+    facts = [
+        {
+            "field_code": "REV",
+            "value": "1200",
+            "status": "confirmed",
+            "subject_key": "GROUP_A",
+            "period_key": "FY2025",
+            "currency": "CNY",
+            "consolidation_scope": "合并",
+        },
+        {
+            "field_code": "REV",
+            "value": "900",
+            "status": "confirmed",
+            "subject_key": "GROUP_A",
+            "period_key": "FY2025",
+            "currency": "CNY",
+            "consolidation_scope": "母公司",
+        },
+        {
+            "field_code": "REV",
+            "value": "180",
+            "status": "confirmed",
+            "subject_key": "GROUP_A",
+            "period_key": "FY2025",
+            "currency": "USD",
+            "consolidation_scope": "合并",
+        },
+    ]
+    mapping, values, ambiguous = resolve_template_values(
+        variables,
+        facts,
+        subject_key="GROUP_A",
+        period_key="FY2025",
+        currency="CNY",
+        consolidation_scope="合并",
+    )
+    assert mapping == {"revenue": "REV"}
+    assert values["REV"] == "1200"
+    assert ambiguous == []
+
+    sections = build_chapter_context(
+        template={"template_code": "T1", "business_type": "EV", "structure": {}},
+        standard_items=[
+            {
+                "review_state": "confirmed",
+                "payload": {
+                    "模板ID": "T1",
+                    "业务类型": "EV",
+                    "章节编码": "C1",
+                    "章节名称": "财务分析",
+                    "所需统一字段编码": "REV",
+                },
+            }
+        ],
+        facts=facts,
+        subject_key="GROUP_A",
+        period_key="FY2025",
+        currency="CNY",
+        consolidation_scope="合并",
+    )
+    assert sections[0]["available_field_codes"] == ["REV"]
