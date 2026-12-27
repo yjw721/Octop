@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from octop.api.routers.asset_review import (
     FactCreate,
     _parse_document_artifact,
+    _public_document_metadata,
     create_project_fact,
     parse_project_document,
     propose_document_facts,
@@ -362,3 +363,18 @@ async def test_document_parse_repairs_incomplete_persisted_extraction(
         ]
     finally:
         pool.close()
+
+
+def test_public_document_metadata_hides_internal_parse_claim_fields() -> None:
+    payload = _public_document_metadata(
+        {
+            "document_id": "document-a",
+            "parse_status": "pending",
+            "parse_claim_token": "internal-fencing-token",
+            "parse_claimed_at": 123,
+        }
+    )
+    assert payload == {
+        "document_id": "document-a",
+        "parse_status": "pending",
+    }
