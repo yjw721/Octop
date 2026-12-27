@@ -69,6 +69,65 @@ def test_asset_review_postgres_migrations_033_through_070() -> None:
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
             assert version == 70
 
+            template_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s AND table_name = 'asset_review_report_templates'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {
+                "template_id",
+                "project_id",
+                "source_document_id",
+                "standard_package_id",
+                "template_code",
+                "business_type",
+                "report_type",
+                "version",
+                "source_sha256",
+                "structure_json",
+                "status",
+                "published_at",
+            }.issubset(template_columns)
+            variable_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s AND table_name = 'asset_review_template_variables'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {
+                "variable_id",
+                "template_id",
+                "variable_name",
+                "mapping_status",
+                "field_code",
+                "mapping_comment",
+                "reviewed_by",
+                "reviewed_at",
+            }.issubset(variable_columns)
+            template_indexes = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT indexdef FROM pg_indexes "
+                    "WHERE schemaname = %s AND tablename = 'asset_review_report_templates'",
+                    (schema,),
+                ).fetchall()
+            ]
+            assert any(
+                "UNIQUE" in definition.upper()
+                and "project_id, template_code, version" in definition
+                for definition in template_indexes
+            )
+            template_foreign_keys = conn.execute(
+                "SELECT COUNT(*) FROM pg_constraint "
+                "WHERE conrelid = 'asset_review_report_templates'::regclass AND contype = 'f'"
+            ).fetchone()[0]
+            assert template_foreign_keys >= 4
+
 
             policy_revision_columns = {
                 row[0]
