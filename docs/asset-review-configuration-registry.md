@@ -142,3 +142,5 @@ API 路径：
 ```
 
 发布 Schema 后，创建 `config_type="machinery_equipment"`、`schema_version=1` 的业务配置即可自动使用该结构校验。修改字段结构时递增 `target_schema_version`，旧版本继续保留供历史项目使用。
+
+- `GET /asset-review/projects/{project_id}/configurations/{config_type}/{config_key}`：解析项目当前绑定的最新不可变修订快照。
