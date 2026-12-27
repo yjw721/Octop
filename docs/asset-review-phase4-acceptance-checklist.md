@@ -20,6 +20,7 @@
 - 专业人员可在待确认状态下修订候选值、主体、期间、单位、币种、合并口径及来源优先级；修订记录采用独立 append-only 版本表保存，确认时只使用最新修订值，原始候选及历史版本保留。
 - 事实冲突按字段、主体、期间、币种、合并口径及单位分组；来源优先级仅作为专业人员比较依据，不自动覆盖或裁决冲突。
 - 报告初稿生成可明确指定主体、期间、币种和合并口径，事实筛选、模板变量解析、章节可用字段判断及报告数据库快照使用同一范围；报告记录保留币种与合并口径。
+- 项目事实新增或审核状态变化时，所有未定稿报告快照自动标记过期；过期报告禁止报送、审核通过或正式定稿，必须重新生成。已出具报告作为历史版本保留。
 - 报告章节上下文按模板编码、业务类型、字段编码及项目事实构建。
 - 模板变量只从已确认事实解析；存在多条候选事实时标记歧义，不任意挑选。
 - 章节写作提示词要求只使用输入的已确认事实和配置，禁止补造数字、日期、主体信息、专业判断、评估结论、法规条文和来源。
@@ -71,11 +72,11 @@
 本轮新增测试代码已提交，但当前执行环境未挂载仓库，GitHub Actions 对最新提交没有可核验的运行记录。因此不能将新增测试描述为已运行通过。需在具备仓库源码和依赖的 CI/开发环境中执行：
 
 ```bash
-pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_fact_source_provenance_api.py tests/unit/asset_review/test_fact_proposals.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_report_workflow_api.py tests/unit/asset_review/test_chapter_writer.py
+pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_fact_source_provenance_api.py tests/unit/asset_review/test_fact_proposals.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_report_workflow_api.py tests/unit/asset_review/test_report_finalization_api.py tests/unit/asset_review/test_chapter_writer.py
 ```
 
 同时执行完整后端测试、Dashboard TypeScript 检查及生产构建，并使用机构原始 DOCX/XLSX/PDF 样本开展端到端回归。
 
 ## 阶段退出标准
 
-只有资料解析、事实抽取与人工确认、冲突处理、章节生成、报告渲染、版本追溯及人工修改形成完整闭环，且自动化测试和机构样本验收通过后，第四阶段方可关闭。当前已推进资料解析安全、证据来源校验、字段抽取提案持久化与审核、结构化事实作用域、报告范围筛选及 Dashboard 交互；仍缺提案修订版本、自动作用域继承、章节全链路校验、完整 DOCX 样本验收及真实测试运行，因此第四阶段尚未完成。
+只有资料解析、事实抽取与人工确认、冲突处理、章节生成、报告渲染、版本追溯及人工修改形成完整闭环，且自动化测试和机构样本验收通过后，第四阶段方可关闭。当前已推进资料解析安全、证据来源校验、字段抽取提案持久化与审核、结构化事实作用域、报告范围筛选及 Dashboard 交互；仍缺自动作用域继承、章节证据一致性最终校验、完整 DOCX 样本验收及真实测试运行，因此第四阶段尚未完成。
