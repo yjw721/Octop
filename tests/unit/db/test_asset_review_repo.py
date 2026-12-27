@@ -2110,3 +2110,55 @@ def test_published_schema_enables_new_business_type_without_code_changes(
     passed = service.validate_revision(valid["revision_id"], executed_by=owner_id)
     assert passed["status"] == "passed"
     assert passed["validator_version"].startswith("json-schema/")
+
+
+def test_dynamic_schema_contract_requires_target_schema_version_increment(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    base = {
+        "target_config_type": "custom_business_type",
+        "target_schema_version": 1,
+        "json_schema": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+        },
+    }
+    repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="configuration_schema",
+        config_key="custom_business_type",
+        configuration=base,
+        schema_version=1,
+        created_by=owner_id,
+    )
+    changed = {
+        **base,
+        "json_schema": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {"name": {"type": "string"}},
+        },
+    }
+    with pytest.raises(ValueError, match="requires a new target_schema_version"):
+        repo.create_configuration_revision(
+            owner_user_id=owner_id,
+            config_type="configuration_schema",
+            config_key="custom_business_type",
+            configuration=changed,
+            schema_version=1,
+            created_by=owner_id,
+        )
+    next_version = {
+        **changed,
+        "target_schema_version": 2,
+    }
+    revision = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="configuration_schema",
+        config_key="custom_business_type",
+        configuration=next_version,
+        schema_version=1,
+        created_by=owner_id,
+    )
+    assert revision["version"] == 2
