@@ -1992,6 +1992,77 @@ class AssetReviewRepo:
             )
         return self.get_standard_item(item_id)
 
+    def review_standard_items(
+        self,
+        *,
+        package_id: str,
+        item_ids: list[str],
+        decision: str,
+        comment: str,
+        reviewed_by: int,
+    ) -> list[dict[str, Any]]:
+        if decision not in {"confirmed", "rejected"}:
+            raise ValueError("review decision must be confirmed or rejected")
+        if decision == "rejected" and not comment.strip():
+            raise ValueError("a rejection comment is required")
+        normalized_ids = [str(item_id).strip() for item_id in item_ids]
+        if not normalized_ids or len(normalized_ids) > 200:
+            raise ValueError("batch review must include between 1 and 200 item IDs")
+        if any(not item_id for item_id in normalized_ids):
+            raise ValueError("batch review item IDs must be non-empty")
+        if len(set(normalized_ids)) != len(normalized_ids):
+            raise ValueError("batch review item IDs must be unique")
+        placeholders = ", ".join("?" for _ in normalized_ids)
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            package_sql = (
+                "SELECT status FROM asset_review_standard_packages WHERE package_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                package_sql += " FOR UPDATE"
+            package = conn.execute(package_sql, (package_id,)).fetchone()
+            if package is None:
+                raise LookupError("standard package not found")
+            if package["status"] != "draft":
+                raise ValueError("only draft standard packages can be reviewed")
+            item_sql = (
+                "SELECT item_id, review_state FROM asset_review_standard_items "
+                f"WHERE package_id = ? AND item_id IN ({placeholders})"
+            )
+            if self._db.dialect == "postgresql":
+                item_sql += " FOR UPDATE"
+            rows = conn.execute(item_sql, (package_id, *normalized_ids)).fetchall()
+            if len(rows) != len(normalized_ids):
+                raise LookupError("one or more standard items were not found in this package")
+            for row in rows:
+                previous = str(row["review_state"])
+                if previous == decision:
+                    continue
+                conn.execute(
+                    "UPDATE asset_review_standard_items SET review_state = ?, "
+                    "review_comment = ?, reviewed_by = ?, reviewed_at = ? WHERE item_id = ?",
+                    (decision, comment, reviewed_by, ts, row["item_id"]),
+                )
+                conn.execute(
+                    "INSERT INTO asset_review_standard_events "
+                    "(event_id, item_id, from_state, to_state, comment, actor_user_id, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        new_ulid(),
+                        row["item_id"],
+                        previous,
+                        decision,
+                        comment,
+                        reviewed_by,
+                        ts,
+                    ),
+                )
+        return [
+            item
+            for item_id in normalized_ids
+            if (item := self.get_standard_item(item_id)) is not None
+        ]
+
     def activate_standard_package(
         self, package_id: str, *, activated_by: int
     ) -> dict[str, Any] | None:
