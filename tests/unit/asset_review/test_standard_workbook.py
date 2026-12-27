@@ -134,11 +134,73 @@ def test_parser_persists_deterministic_import_profile_snapshot() -> None:
         profile={"status_column_priority": ["确认状态"]},
     )["summary"]
 
-    assert first["profile_schema_version"] == 1
+    assert first["profile_schema_version"] == 2
     assert isinstance(first["profile_snapshot"]["sheet_roles"]["dictionary"], list)
     assert first["profile_snapshot"]["max_workbook_bytes"] == 20 * 1024 * 1024
     assert first["profile_sha256"] == second["profile_sha256"]
     assert first["profile_sha256"] != changed["profile_sha256"]
+
+
+def test_parser_validates_v22_cross_sheet_references() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    dictionary.append(["标准字段编码（Field Code）", "字段中文名称", "数据类型"])
+    dictionary.append(["FIELD_A", "评估基准日", "日期"])
+
+    rules = workbook.create_sheet("05_CEL审核规则")
+    rules.append(["规则ID", "输入字段编码", "金标准案例ID"])
+    rules.append(["RULE_001", "FIELD_MISSING", "CASE_MISSING"])
+
+    cases = workbook.create_sheet("07_金标准项目")
+    cases.append(["case_id", "项目类型"])
+    cases.append(["CASE_001", "企业价值评估"])
+
+    mappings = workbook.create_sheet("06_计算校验规则")
+    mappings.append(["计算规则ID", "输入字段编码"])
+    mappings.append(["CALC_001", "FIELD_A;FIELD_MISSING"])
+
+    output = BytesIO()
+    workbook.save(output)
+    result = parse_standard_workbook(output.getvalue(), "institution-v2.2.xlsx")
+
+    diagnostics = [
+        item
+        for item in result["summary"]["warnings"]
+        if item["code"] == "unknown_cross_sheet_reference"
+    ]
+    assert {
+        (item["target_role"], item["reference"]) for item in diagnostics
+    } == {
+        ("dictionary", "FIELD_MISSING"),
+        ("gold_standard_project", "CASE_MISSING"),
+    }
+    assert result["summary"]["blocking_error_count"] == 2
+    assert result["summary"]["error_count"] == 2
+
+
+def test_profile_reference_columns_are_configurable_and_validated() -> None:
+    profile = WorkbookImportProfile.from_mapping(
+        {
+            "reference_columns": {
+                "field_mapping": {
+                    "dictionary": ["Target Field", "Canonical Field"],
+                }
+            }
+        }
+    )
+    assert profile.reference_columns["field_mapping"]["dictionary"] == (
+        "Target Field",
+        "Canonical Field",
+    )
+    with pytest.raises(ValueError, match="unknown target role"):
+        WorkbookImportProfile.from_mapping(
+            {
+                "reference_columns": {
+                    "field_mapping": {"unknown_role": ["Target Field"]},
+                }
+            }
+        )
 
 
 def test_parser_rejects_missing_required_dictionary_sheet() -> None:
