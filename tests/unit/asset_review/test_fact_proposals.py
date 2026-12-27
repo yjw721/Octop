@@ -209,3 +209,50 @@ def test_rejected_fact_proposal_never_creates_a_fact(tmp_path, monkeypatch):
         assert repo.list_current_facts(project_id) == []
     finally:
         pool.close()
+
+
+def test_fact_proposal_revision_is_immutable_and_confirmation_uses_latest_value(
+    tmp_path, monkeypatch
+):
+    pool, repo, user_id, project_id, document_id, binding = _proposal_context(
+        tmp_path, monkeypatch
+    )
+    try:
+        proposal = _create_proposal(repo, user_id, project_id, document_id, binding)
+        revised = repo.revise_fact_proposal(
+            proposal["proposal_id"],
+            candidate_value="2026-07-01",
+            subject_key="SUBSIDIARY_A",
+            period_key="FY2026",
+            unit="",
+            currency="CNY",
+            consolidation_scope="合并口径",
+            source_priority=90,
+            scope_metadata={"source_note": "按专业人员复核修订"},
+            rationale="原候选日期与证据段落的最终日期不一致，复核后修订",
+            actor_user_id=user_id,
+        )
+        assert revised is not None
+        assert revised["revision_number"] == 1
+        assert revised["candidate_value"] == "2026-07-01"
+        assert revised["subject_key"] == "SUBSIDIARY_A"
+        history = repo.list_fact_proposal_revisions(proposal["proposal_id"])
+        assert len(history) == 1
+        assert history[0]["rationale"].startswith("原候选日期")
+
+        confirmed = repo.review_fact_proposal(
+            proposal["proposal_id"],
+            decision="confirmed",
+            comment="复核修订值后确认",
+            reviewed_by=user_id,
+        )
+        assert confirmed is not None
+        fact = repo.get_fact_version(confirmed["fact_version_id"])
+        assert fact is not None
+        assert fact["value"] == "2026-07-01"
+        assert fact["subject_key"] == "SUBSIDIARY_A"
+        assert fact["period_key"] == "FY2026"
+        assert fact["currency"] == "CNY"
+        assert fact["consolidation_scope"] == "合并口径"
+    finally:
+        pool.close()
