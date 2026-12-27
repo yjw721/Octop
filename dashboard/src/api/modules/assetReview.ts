@@ -995,6 +995,10 @@ export const assetReviewApi = {
     request<void>(`/asset-review/documents/${encodeURIComponent(documentId)}`, {
       method: "DELETE",
     }),
+  downloadStandardWorkbook: (packageId: string) =>
+    requestBlob(
+      `/asset-review/standards/packages/${encodeURIComponent(packageId)}/source`,
+    ),
   importStandardWorkbook: (file: File) =>
     request<{ package: AssetReviewStandardPackage; duplicate: boolean }>(
       "/asset-review/standards/packages/import",
