@@ -227,6 +227,8 @@ def test_parser_uses_actual_v22_rule_and_chapter_reference_columns() -> None:
         and item["reference"] in {"STD-008", "RULE-001", "report.purpose", "待确认"}
         for item in result["summary"]["warnings"]
     )
+    assert result["summary"]["technical_rule_count"] == 1
+    assert result["summary"]["technical_rule_pending_count"] == 1
 
 
 def test_parser_validates_v22_cross_sheet_references() -> None:
@@ -265,6 +267,8 @@ def test_parser_validates_v22_cross_sheet_references() -> None:
     }
     assert result["summary"]["blocking_error_count"] == 2
     assert result["summary"]["error_count"] == 2
+    assert result["summary"]["technical_rule_count"] == 2
+    assert result["summary"]["technical_rule_pending_count"] == 2
 
 
 def test_default_reference_columns_respect_custom_role_subset() -> None:
