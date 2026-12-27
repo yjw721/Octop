@@ -1026,6 +1026,12 @@ class StandardItemReview(BaseModel):
     decision: str = Field(pattern="^(confirmed|rejected)$")
     comment: str = Field(default="", max_length=4000)
 
+class StandardItemsReview(BaseModel):
+    item_ids: list[str] = Field(min_length=1, max_length=200)
+    decision: str = Field(pattern="^(confirmed|rejected)$")
+    comment: str = Field(default="", max_length=4000)
+
+
 
 def _validate_standard_workbook(filename: str, content: bytes) -> None:
     if Path(filename).suffix.lower() != ".xlsx":
@@ -1222,6 +1228,30 @@ async def review_standard_item(
     if reviewed is None:
         raise HTTPException(status_code=404, detail="standard item not found")
     return {"item": reviewed}
+
+
+@router.post("/standards/packages/{package_id}/review")
+async def review_standard_items(
+    package_id: str,
+    body: StandardItemsReview,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _standard_package_or_404(repo, package_id, user)
+    try:
+        items = repo.review_standard_items(
+            package_id=package_id,
+            item_ids=body.item_ids,
+            decision=body.decision,
+            comment=body.comment,
+            reviewed_by=user.id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="standard package or item not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"items": items, "reviewed_count": len(items)}
 
 
 @router.post("/standards/packages/{package_id}/activate")
