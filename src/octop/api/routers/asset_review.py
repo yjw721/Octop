@@ -798,6 +798,21 @@ def _parse_document_artifact(
     raise RuntimeError("document parsing retry loop exited unexpectedly")
 
 
+def _is_complete_document_extraction(
+    extracted: Any,
+    expected_block_count: int,
+) -> bool:
+    if not isinstance(extracted, list) or len(extracted) != expected_block_count:
+        return False
+    return all(
+        isinstance(block, dict)
+        and isinstance(block.get("text"), str)
+        and isinstance(block.get("locator"), dict)
+        and isinstance(block.get("block_type"), str)
+        for block in extracted
+    )
+
+
 @router.post("/documents/{document_id}/parse")
 async def parse_project_document(
     document_id: str,
@@ -830,13 +845,19 @@ async def parse_project_document(
                     detail="source document integrity check failed",
                 )
             extracted = read_extracted(document_id)
-            return {
-                "document_id": document_id,
-                "parse_status": "parsed",
-                "block_count": len(extracted),
-                "reused": True,
-            }
-        except FileNotFoundError:
+            if _is_complete_document_extraction(
+                extracted, int(document.get("block_count") or 0)
+            ):
+                return {
+                    "document_id": document_id,
+                    "parse_status": "parsed",
+                    "block_count": len(extracted),
+                    "reused": True,
+                }
+            claim_result = repo.claim_document_parse(
+                document_id, retry_parsed=True
+            )
+        except (FileNotFoundError, ValueError):
             claim_result = repo.claim_document_parse(
                 document_id, retry_parsed=True
             )
@@ -860,12 +881,27 @@ async def parse_project_document(
         )
     if claim_state == "parsed":
         try:
+            content = read_source(document_id)
+            if hashlib.sha256(content).hexdigest() != document["sha256"]:
+                raise HTTPException(
+                    status_code=422,
+                    detail="source document integrity check failed",
+                )
             extracted = read_extracted(document_id)
-        except FileNotFoundError as exc:
+        except HTTPException:
+            raise
+        except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(
                 status_code=409,
                 detail="document extraction is being repaired",
             ) from exc
+        if not _is_complete_document_extraction(
+            extracted, int(document.get("block_count") or 0)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="document extraction is being repaired",
+            )
         return {
             "document_id": document_id,
             "parse_status": "parsed",
