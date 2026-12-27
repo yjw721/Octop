@@ -261,7 +261,10 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
     }
     setSaving(true);
     try {
-      const blob = await assetReviewApi.downloadReportTemplatePreview(detail.template_id, values);
+      const blob = await assetReviewApi.downloadReportTemplatePreview(
+        detail.template_id,
+        values,
+      );
       if (requestId !== detailRequestId.current) return;
       saveBlobAsFile(blob, `${detail.template_code}-preview.docx`);
     } catch (error) {
