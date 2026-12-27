@@ -58,6 +58,9 @@ def _repo(tmp_path: Path) -> tuple[SqlitePool, AssetReviewRepo]:
                 WHERE import_fingerprint <> '';
             CREATE UNIQUE INDEX idx_standard_package_owner_version
                 ON asset_review_standard_packages(owner_user_id, version_number);
+            CREATE UNIQUE INDEX idx_standard_package_single_active
+                ON asset_review_standard_packages(owner_user_id)
+                WHERE status = 'active';
             CREATE TABLE asset_review_standard_items (
                 item_id TEXT PRIMARY KEY,
                 package_id TEXT NOT NULL,
@@ -686,5 +689,42 @@ def test_standard_package_comparison_uses_role_and_stable_item_identity(tmp_path
         assert result["removed"][0]["item_key"] == "MAP_OLD"
         assert result["changed"][0]["before"]["item_key"] == "FIELD_B"
         assert result["changed"][0]["after"]["payload"] == {"name": "B2"}
+    finally:
+        pool.close()
+
+
+
+def test_concurrent_standard_package_activation_keeps_one_active_version(
+    tmp_path: Path,
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-active-a")
+        _package(pool, "pkg-active-b")
+        _dictionary_item(pool, "pkg-active-a", "item-active-a", 1, "FIELD_A")
+        _dictionary_item(pool, "pkg-active-b", "item-active-b", 1, "FIELD_B")
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(
+                executor.map(
+                    lambda package_id: repo.activate_standard_package(
+                        package_id, activated_by=7
+                    ),
+                    ["pkg-active-a", "pkg-active-b"],
+                )
+            )
+
+        assert all(result is not None for result in results)
+        with pool.connect() as conn:
+            rows = conn.execute(
+                "SELECT package_id, status FROM asset_review_standard_packages "
+                "WHERE owner_user_id = ? ORDER BY package_id",
+                (7,),
+            ).fetchall()
+        states = {row["package_id"]: row["status"] for row in rows}
+        assert list(states.values()).count("active") == 1
+        assert list(states.values()).count("archived") == 1
     finally:
         pool.close()
