@@ -1875,6 +1875,8 @@ def test_configuration_service_validates_publishes_and_rolls_back_as_new_revisio
     assert rollback["version"] == 2
     assert rollback["status"] == "draft"
     assert rollback["configuration"] == revision["configuration"]
+    rollback_event = repo.list_configuration_events(rollback["revision_id"])[0]
+    assert rollback_event["payload"]["derived_from_revision_id"] == revision["revision_id"]
 
 
 def test_configuration_service_does_not_allow_unregistered_schema_to_pass(
