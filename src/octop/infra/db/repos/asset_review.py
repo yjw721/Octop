@@ -1676,12 +1676,12 @@ class AssetReviewRepo:
                     "source_storage_key, status, summary_json, created_by, created_at, "
                     "import_fingerprint) "
                     "VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)",
-                (
-                    package_id,
-                    owner_user_id,
-                    name,
-                    source_filename,
-                    source_sha256,
+                    (
+                        package_id,
+                        owner_user_id,
+                        name,
+                        source_filename,
+                        source_sha256,
                         source_storage_key,
                         json.dumps(summary, ensure_ascii=False),
                         created_by,
@@ -1690,18 +1690,18 @@ class AssetReviewRepo:
                     ),
                 )
                 self._insert_standard_package_event(
-                conn,
-                package_id=package_id,
-                event_type="imported",
-                from_status=None,
-                to_status="draft",
-                payload={"source_filename": source_filename, "source_sha256": source_sha256},
-                actor_user_id=created_by,
-                created_at=ts,
-            )
+                    conn,
+                    package_id=package_id,
+                    event_type="imported",
+                    from_status=None,
+                    to_status="draft",
+                    payload={"source_filename": source_filename, "source_sha256": source_sha256},
+                    actor_user_id=created_by,
+                    created_at=ts,
+                )
                 for item in items:
-                        conn.execute(
-                            "INSERT INTO asset_review_standard_items "
+                    conn.execute(
+                        "INSERT INTO asset_review_standard_items "
                         "(item_id, package_id, sheet_name, sheet_role, canonical_field_code, "
                         "row_number, item_key, payload_json, responsibility_json, source_status, "
                         "review_state, created_at) "
