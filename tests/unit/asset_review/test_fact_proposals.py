@@ -19,7 +19,7 @@ from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.db.repos.users import UserRepo
 
 
-def _proposal_context(tmp_path, monkeypatch):
+def _proposal_context(tmp_path, monkeypatch, *, source_file_type=""):
     monkeypatch.setenv("OCTOP_ASSET_REVIEW_STORAGE_DIR", str(tmp_path / "private"))
     pool = SqlitePool(tmp_path / "fact-proposals.sqlite3")
     run_migrations(pool)
@@ -74,6 +74,7 @@ def _proposal_context(tmp_path, monkeypatch):
                 "item_key": "字段映射编码=MAP-VAL-DATE",
                 "payload": {
                     "字段映射编码（Mapping Code）": "MAP-VAL-DATE",
+                    "源文件类型": source_file_type,
                     "目标标准字段编码（Field Code）": "VALUATION_DATE",
                     "源字段名称/表头": "评估基准日",
                     "别名/同义词": "评估时点",
@@ -342,5 +343,37 @@ async def test_document_proposal_api_uses_confirmed_dictionary_and_persists_scop
         assert proposal["source_priority"] == 90
         persisted = repo.list_fact_proposals(project_id, status="pending")
         assert len(persisted) == 1
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_required_mapping_source_type_mismatch_is_reported_and_not_applied(
+    tmp_path, monkeypatch
+):
+    pool, repo, user_id, project_id, document_id, _binding = _proposal_context(
+        tmp_path, monkeypatch, source_file_type="Excel"
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    user = User(
+        id=user_id,
+        username="fact-proposal-owner",
+        role="user",
+        display_name=None,
+    )
+    try:
+        result = await propose_document_facts(
+            project_id,
+            document_id,
+            body=FactProposalGenerate(),
+            server=server,
+            user=user,
+        )
+        assert result["proposal_count"] == 1
+        assert len(result["unmatched_required_mappings"]) == 1
+        assert result["unmatched_required_mappings"][0]["source_type_match"] is False
+        proposal = result["items"][0]
+        assert "institution_mapping" not in proposal["scope_metadata"]
+        assert proposal["status"] == "pending"
     finally:
         pool.close()
