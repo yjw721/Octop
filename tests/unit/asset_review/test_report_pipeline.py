@@ -3,6 +3,7 @@ from __future__ import annotations
 from io import BytesIO
 
 from docx import Document
+from openpyxl import Workbook
 
 from octop.infra.asset_review.report_pipeline import (
     SourceBlock,
@@ -219,3 +220,22 @@ def test_source_extraction_rejects_oversized_input_before_parsing() -> None:
 
     with pytest.raises(ValueError, match="100 MiB parsing limit"):
         extract_source_blocks("source.txt", b"x" * (100 * 1024 * 1024 + 1))
+
+
+
+def test_source_extraction_preserves_xlsx_sheet_and_cell_coordinates() -> None:
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "财务数据"
+    worksheet.append(["科目", "金额"])
+    worksheet.append(["营业收入", 1200])
+    output = BytesIO()
+    workbook.save(output)
+
+    blocks = extract_source_blocks("financial.xlsx", output.getvalue())
+    assert blocks[1].text == "营业收入 | 1200"
+    assert blocks[1].locator == {
+        "sheet": "财务数据",
+        "row": 2,
+        "cells": ["A2", "B2"],
+    }
