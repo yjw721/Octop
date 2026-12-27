@@ -1086,6 +1086,7 @@ async def preview_standard_workbook(
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
+    _ = user  # Enforce authenticated access even though preview does not persist user-owned data.
     max_bytes = _asset_review_max_upload_bytes(server)
     try:
         import_profile = WorkbookImportProfile.from_mapping(
