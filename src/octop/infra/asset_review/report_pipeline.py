@@ -351,8 +351,17 @@ def propose_field_matches(
     """Suggest pending facts from configured text labels and confirmed table mappings."""
     proposals: list[ExtractionProposal] = []
     table_rows: dict[str, list[tuple[SourceBlock, list[str], list[str]]]] = defaultdict(list)
+    docx_table_rows: dict[int, list[tuple[SourceBlock, list[str]]]] = defaultdict(list)
     for block in blocks:
         locator = block.locator
+        if block.block_type == "table_row" and locator.get("table") is not None:
+            try:
+                table_id = int(locator["table"])
+            except (TypeError, ValueError):
+                table_id = 0
+            row_values = [part.strip() for part in block.text.split(" | ")]
+            if table_id > 0 and row_values:
+                docx_table_rows[table_id].append((block, row_values))
         sheet = str(locator.get("sheet") or "")
         cells = locator.get("cells")
         if not sheet or not isinstance(cells, list) or not cells:
@@ -361,6 +370,8 @@ def propose_field_matches(
         if len(values) == len(cells):
             table_rows[sheet].append((block, values, [str(cell) for cell in cells]))
     for rows in table_rows.values():
+        rows.sort(key=lambda item: int(item[0].locator.get("row") or 0))
+    for rows in docx_table_rows.values():
         rows.sort(key=lambda item: int(item[0].locator.get("row") or 0))
 
     def excel_column_number(coordinate: str) -> int | None:
@@ -425,6 +436,69 @@ def propose_field_matches(
                         )
                         seen.add(key)
                     break
+
+                if block.block_type == "table_row" and block.locator.get("table") is not None:
+                    try:
+                        table_id = int(block.locator["table"])
+                    except (TypeError, ValueError):
+                        table_id = 0
+                    current_values = block.text.split(" | ")
+                    alias_indexes = [
+                        index
+                        for index, value in enumerate(current_values)
+                        if alias.casefold() in value.strip().casefold()
+                    ]
+                    if table_id > 0 and alias_indexes:
+                        if header_mode:
+                            row_number = int(block.locator.get("row") or 0)
+                            for alias_index in alias_indexes:
+                                for value_block, value_cells in docx_table_rows.get(table_id, []):
+                                    if int(value_block.locator.get("row") or 0) <= row_number:
+                                        continue
+                                    if alias_index >= len(value_cells):
+                                        continue
+                                    candidate = value_cells[alias_index].strip()
+                                    if not candidate:
+                                        continue
+                                    key = (code, str(value_block.locator), alias)
+                                    if key in seen:
+                                        continue
+                                    proposals.append(
+                                        ExtractionProposal(
+                                            code,
+                                            candidate,
+                                            dict(value_block.locator),
+                                            alias,
+                                            confidence=0.82,
+                                            context_locator=dict(block.locator),
+                                            context_text=block.text,
+                                        )
+                                    )
+                                    seen.add(key)
+                            break
+                        if row_label_mode:
+                            for alias_index in alias_indexes:
+                                if alias_index + 1 >= len(current_values):
+                                    continue
+                                candidate = current_values[alias_index + 1].strip()
+                                if not candidate:
+                                    continue
+                                key = (code, str(block.locator), alias)
+                                if key in seen:
+                                    continue
+                                proposals.append(
+                                    ExtractionProposal(
+                                        code,
+                                        candidate,
+                                        dict(block.locator),
+                                        alias,
+                                        confidence=0.84,
+                                        context_locator=dict(block.locator),
+                                        context_text=block.text,
+                                    )
+                                )
+                                seen.add(key)
+                            break
 
                 sheet = str(block.locator.get("sheet") or "")
                 cells = block.locator.get("cells")
