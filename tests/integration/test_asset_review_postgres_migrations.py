@@ -16,7 +16,7 @@ from octop.infra.db.pool import PostgresPool
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 
 
-def test_asset_review_postgres_migrations_033_through_070() -> None:
+def test_asset_review_postgres_migrations_033_through_079() -> None:
     dsn = os.getenv("OCTOP_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("OCTOP_TEST_POSTGRES_DSN is not configured")
@@ -32,9 +32,9 @@ def test_asset_review_postgres_migrations_033_through_070() -> None:
             conn.execute("INSERT INTO users (id) VALUES (1)")
 
             migrations = [
-                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 70
+                (version, path) for version, path in _discover("postgresql") if 33 <= version <= 79
             ]
-            assert [version for version, _ in migrations] == list(range(33, 71))
+            assert [version for version, _ in migrations] == list(range(33, 80))
 
             for version_number, path in migrations:
                 if version_number == 44:
@@ -67,7 +67,21 @@ def test_asset_review_postgres_migrations_033_through_070() -> None:
                     )
 
             version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-            assert version == 70
+            assert version == 79
+
+            document_columns = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = %s AND table_name = 'asset_review_documents'",
+                    (schema,),
+                ).fetchall()
+            }
+            assert {
+                "parse_status",
+                "parse_claim_token",
+                "parse_claimed_at",
+            }.issubset(document_columns)
 
             template_columns = {
                 row[0]
