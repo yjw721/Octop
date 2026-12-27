@@ -1026,6 +1026,14 @@ class StandardItemReview(BaseModel):
     decision: str = Field(pattern="^(confirmed|rejected)$")
     comment: str = Field(default="", max_length=4000)
 
+class ProjectStandardPackageBind(BaseModel):
+    package_id: str = Field(min_length=1, max_length=128)
+
+
+class ProjectStandardPackageRollback(BaseModel):
+    binding_id: str = Field(min_length=1, max_length=128)
+
+
 class StandardItemsReview(BaseModel):
     item_ids: list[str] = Field(min_length=1, max_length=200)
     decision: str = Field(pattern="^(confirmed|rejected)$")
@@ -4905,6 +4913,99 @@ async def get_project_configuration_binding(
     )
     if binding is None:
         raise HTTPException(status_code=404, detail="project configuration binding not found")
+    return {"binding": binding}
+
+
+@router.get("/projects/{project_id}/available-standard-packages")
+async def list_project_available_standard_packages(
+    project_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    project = _project_or_404(repo, project_id, user)
+    result = repo.list_standard_packages_page(
+        user_id=int(project["owner_user_id"]),
+        limit=limit,
+        offset=offset,
+        status="active",
+    )
+    return result
+
+
+@router.get("/projects/{project_id}/standard-package-binding")
+async def get_project_standard_package_binding(
+    project_id: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {
+        "binding": repo.get_current_project_standard_package_binding(project_id)
+    }
+
+
+@router.get("/projects/{project_id}/standard-package-bindings")
+async def list_project_standard_package_bindings(
+    project_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    bindings = repo.list_project_standard_package_bindings(
+        project_id, limit=limit + 1, offset=offset
+    )
+    total = repo.count_project_standard_package_bindings(project_id)
+    return {
+        "bindings": bindings[:limit],
+        "total": total,
+        "has_more": len(bindings) > limit,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.post("/projects/{project_id}/standard-package-binding", status_code=201)
+async def bind_standard_package_to_project(
+    project_id: str,
+    payload: ProjectStandardPackageBind,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        binding = repo.bind_project_standard_package(
+            project_id, payload.package_id, bound_by=user.id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"binding": binding}
+
+
+@router.post("/projects/{project_id}/standard-package-binding/rollback", status_code=201)
+async def rollback_project_standard_package_binding(
+    project_id: str,
+    payload: ProjectStandardPackageRollback,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _require_project_manager(repo, project_id, user)
+    try:
+        binding = repo.rollback_project_standard_package_binding(
+            project_id,
+            payload.binding_id,
+            rolled_back_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"binding": binding}
 
 
