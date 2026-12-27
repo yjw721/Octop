@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 from collections import Counter, defaultdict
@@ -614,8 +615,15 @@ def parse_standard_workbook(
                     )
 
         counts = Counter(item["sheet_name"] for item in items)
+        profile_configuration = json.loads(
+            json.dumps(
+                asdict(import_profile),
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+        )
         profile_snapshot = build_configuration_snapshot(
-            asdict(import_profile),
+            profile_configuration,
             schema_version=PROFILE_SCHEMA_VERSION,
         )
         summary = {
