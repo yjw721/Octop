@@ -1,5 +1,7 @@
 # 资产评估 AI 第四阶段开发验收记录
 
+- XLSX source parsing now enforces the aggregate extracted-text ceiling while iterating cells, rather than after building the complete block list; encrypted PDFs are explicitly rejected before page extraction. Regression tests cover both boundaries. These tests are committed but have not yet been executed in CI or locally.
+
 ## 阶段范围
 
 第四阶段为“报告自动编写闭环”。目标是把项目原始资料、机构确认的字段标准、已确认事实、已发布报告模板和报告章节配置串联起来，形成可追溯的报告初稿；AI 生成内容必须受到证据约束，不能把推测、未确认事实或缺失数据写成已核实结论。
