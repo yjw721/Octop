@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 from io import BytesIO
 from typing import Any
 
-_VARIABLE_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+_VARIABLE_RE = re.compile(r"\{\{\s*([^\r\n{}]+?)\s*\}\}")
 _MAX_VARIABLES = 5000
 _MAX_VARIABLE_NAME_LENGTH = 128
 _MAX_PARAGRAPHS = 100_000
