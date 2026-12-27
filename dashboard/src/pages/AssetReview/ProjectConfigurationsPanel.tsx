@@ -5,6 +5,7 @@ import {
   Card,
   Descriptions,
   Empty,
+  Modal,
   Select,
   Space,
   Table,
@@ -215,7 +216,15 @@ export default function ProjectConfigurationsPanel({
             icon={<Link2 size={14} />}
             disabled={!selectedRevisionId}
             loading={saving}
-            onClick={() => void bindSelected()}
+            onClick={() =>
+              Modal.confirm({
+                title: "确认绑定配置版本",
+                content: "系统将新增一条不可变绑定记录，并将其作为该配置键的当前绑定；历史项目快照不会被覆盖。",
+                okText: "确认绑定",
+                cancelText: "取消",
+                onOk: bindSelected,
+              })
+            }
           >
             绑定到项目
           </Button>
