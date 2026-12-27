@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from octop.api.routers.asset_review import (
     FactCreate,
     create_project_fact,
+    parse_project_document,
     propose_document_facts,
 )
 from octop.infra.asset_review.storage import write_extracted, write_source
@@ -203,5 +204,71 @@ async def test_fact_proposals_require_parsed_project_document(
             )
         assert pending.value.status_code == 409
         assert "parsing is not complete" in str(pending.value.detail)
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_document_parse_endpoint_reuses_verified_extraction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool, repo, server, user_id, project_id, document_id = _fact_context(
+        tmp_path, monkeypatch
+    )
+    try:
+        extracted_key = write_extracted(
+            document_id,
+            [{"text": "项目名称：甲公司", "locator": {"line": 1}, "block_type": "text"}],
+        )
+        repo.update_document_parse(
+            document_id=document_id,
+            status="parsed",
+            block_count=1,
+            extracted_key=extracted_key,
+        )
+        result = await parse_project_document(
+            document_id, server=server, user=_user(user_id)
+        )
+        assert result["parse_status"] == "parsed"
+        assert result["reused"] is True
+        assert result["block_count"] == 1
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_document_parse_endpoint_marks_success_and_retries_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool, repo, server, user_id, project_id, document_id = _fact_context(
+        tmp_path, monkeypatch
+    )
+    try:
+        import octop.api.routers.asset_review as asset_review_api
+
+        original_extract = asset_review_api.extract_source_blocks
+        attempts = {"count": 0}
+
+        def fail_once(filename: str, content: bytes):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise ValueError("temporary parser failure")
+            return original_extract(filename, content)
+
+        monkeypatch.setattr(asset_review_api, "extract_source_blocks", fail_once)
+        with pytest.raises(HTTPException) as failed:
+            await parse_project_document(
+                document_id, server=server, user=_user(user_id)
+            )
+        assert failed.value.status_code == 422
+        assert repo.get_document(document_id)["parse_status"] == "failed"
+
+        result = await parse_project_document(
+            document_id, server=server, user=_user(user_id)
+        )
+        assert result["parse_status"] == "parsed"
+        assert result["reused"] is False
+        assert repo.get_document(document_id)["parse_status"] == "parsed"
+        assert attempts["count"] == 2
     finally:
         pool.close()
