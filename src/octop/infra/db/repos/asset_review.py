@@ -533,7 +533,7 @@ class AssetReviewRepo:
         ts = now_ts()
         with self._db.transaction() as conn:
             project = conn.execute(
-                "SELECT project_id FROM asset_review_projects WHERE project_id = ?",
+                "SELECT project_id, owner_user_id FROM asset_review_projects WHERE project_id = ?",
                 (project_id,),
             ).fetchone()
             if project is None:
@@ -548,6 +548,8 @@ class AssetReviewRepo:
             revision = conn.execute(revision_sql, (revision_id,)).fetchone()
             if revision is None or revision["status"] != "published":
                 raise ValueError("only published configuration revisions can be bound")
+            if int(revision["owner_user_id"]) != int(project["owner_user_id"]):
+                raise ValueError("configuration owner must match project owner")
             try:
                 configuration = _decode_json_value(revision["configuration_json"], {})
             except (TypeError, ValueError) as exc:
