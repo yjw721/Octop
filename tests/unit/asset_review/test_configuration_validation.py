@@ -296,6 +296,7 @@ def test_schema_definition_cannot_replace_its_own_meta_schema() -> None:
         (0, {"enum": [False]}, False),
         (True, {"enum": [True]}, True),
         (1, {"enum": [1]}, True),
+        (1.0, {"enum": [1]}, True),
         ({"value": True}, {"enum": [{"value": 1}]}, False),
     ],
 )
