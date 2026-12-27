@@ -381,7 +381,7 @@ export default function ProjectConfigurationsPanel({
           showIcon
           style={{ marginBottom: 12 }}
           message="项目固定使用明确的机构标准版本"
-          description="新绑定仅允许选择本机构已启用的标准包。后续机构发布新版本不会改变本项目既有绑定；回滚会新增一条绑定记录并引用历史版本快照。CEL/计算规则即使已专业确认，也必须技术验证通过后才能执行。"
+          description="新绑定固定项目标准版本；机构升级不会自动改变项目。回滚会追加历史版本快照。未通过技术验证的规则不得执行。"
         />
         {standardBinding ? (
           <Descriptions bordered size="small" column={2} style={{ marginBottom: 12 }}>
