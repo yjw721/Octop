@@ -106,3 +106,6 @@
 - CEL/计算规则导入后必须为 `technical_state=pending`，不得因系统专业复核通过而自动变成技术通过。
 - 非规则标准数据为 `not_applicable`。
 - 后续规则执行引擎只允许消费 `technical_state=passed` 的规则；pending/failed 必须跳过并记录原因。
+
+
+- 技术状态隔离使用迁移 072；执行查询必须同时满足标准包 active、规则角色为 CEL/计算、`technical_state=passed`。
