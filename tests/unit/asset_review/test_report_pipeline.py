@@ -270,3 +270,34 @@ def test_csv_extraction_stops_at_total_text_limit(monkeypatch) -> None:
     )
     with pytest.raises(ValueError, match="20-million-character limit"):
         extract_source_blocks("source.csv", b"field,value\nname,abcdef")
+
+def test_xlsx_extraction_enforces_total_text_limit_incrementally(monkeypatch) -> None:
+    import pytest
+
+    monkeypatch.setattr(
+        "octop.infra.asset_review.report_pipeline._MAX_TOTAL_EXTRACTED_CHARS",
+        5,
+    )
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.append(["字段", "较长的字段值"])
+    output = BytesIO()
+    workbook.save(output)
+
+    with pytest.raises(ValueError, match="20-million-character limit"):
+        extract_source_blocks("oversized-text.xlsx", output.getvalue())
+
+
+def test_source_extraction_rejects_encrypted_pdf() -> None:
+    import pytest
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.encrypt("test-password")
+    output = BytesIO()
+    writer.write(output)
+
+    with pytest.raises(ValueError, match="encrypted source PDF"):
+        extract_source_blocks("encrypted.pdf", output.getvalue())
+
