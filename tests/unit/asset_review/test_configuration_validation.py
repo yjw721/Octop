@@ -270,3 +270,18 @@ def test_schema_definition_rejects_contradictory_constraints(schema: dict[str, o
     )
 
     assert not result.passed
+
+
+def test_schema_definition_cannot_replace_its_own_meta_schema() -> None:
+    result = ConfigurationSchemaRegistry().validate(
+        config_type="configuration_schema",
+        schema_version=1,
+        configuration={
+            "target_config_type": "configuration_schema",
+            "target_schema_version": 2,
+            "json_schema": {"type": "object"},
+        },
+    )
+
+    assert not result.passed
+    assert result.diagnostics[0]["code"] == "target_config_type_reserved"
