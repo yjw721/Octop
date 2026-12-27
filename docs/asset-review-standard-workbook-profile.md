@@ -62,6 +62,8 @@ asset_review_workbook:
     dictionary:
       - "Canonical Code"
     field_mapping:
+      - "字段映射编码（Mapping Code）"
+      - "映射ID"
       - "Mapping ID"
   metadata_sheet_tokens:
     - "Readme"
