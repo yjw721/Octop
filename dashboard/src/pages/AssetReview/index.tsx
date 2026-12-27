@@ -764,6 +764,14 @@ export default function AssetReviewPage() {
                 {section.missing_field_codes.length ? (
                   <Alert type="warning" showIcon message={"缺失字段：" + section.missing_field_codes.join("、")} style={{ marginTop: 8 }} />
                 ) : null}
+                {section.ambiguous_field_codes?.length ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    message={"多范围候选字段，需明确币种/合并口径：" + section.ambiguous_field_codes.join("、")}
+                    style={{ marginTop: 8 }}
+                  />
+                ) : null}
                 {(reviewDetailChapters[section.section_code] ?? []).map((draft) => (
                   <Card key={draft.draft_id} size="small" style={{ marginTop: 8 }}>
                     <Space wrap>
