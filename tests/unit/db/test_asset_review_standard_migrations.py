@@ -33,7 +33,6 @@ def test_standard_import_fingerprint_migrations_match_across_dialects() -> None:
         assert "UPDATE _schema_version SET version = 71" in sql
 
 
-
 def test_standard_rule_technical_state_migrations_are_idempotent_and_indexed() -> None:
     sqlite_sql = (
         _MIGRATIONS / "072_asset_review_standard_rule_technical_state.sql"
