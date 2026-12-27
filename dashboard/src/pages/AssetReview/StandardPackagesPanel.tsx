@@ -285,6 +285,9 @@ export default function StandardPackagesPanel() {
         >)
       : {};
   const blockingDiagnostics = diagnostics.filter((item) => item.blocking === true);
+  const blockingDiagnosticCount = Number(
+    selected?.summary.blocking_error_count ?? blockingDiagnostics.length,
+  );
 
   const columns: ColumnsType<AssetReviewStandardItem> = [
     { title: "工作表", dataIndex: "sheet_name", width: 150, fixed: "left" },
@@ -504,6 +507,14 @@ export default function StandardPackagesPanel() {
                 },
               ]}
             />
+            {preview.summary.diagnostics_truncated === true ? (
+              <Alert
+                type="error"
+                showIcon
+                message="诊断数量超过展示上限"
+                description="系统保留了完整错误数量统计，但只返回前 4,999 条诊断明细及一条截断提示；该批次不能启用。"
+              />
+            ) : null}
             {Array.isArray(preview.summary.warnings) &&
             preview.summary.warnings.length > 0 ? (
               <Alert
@@ -684,7 +695,7 @@ export default function StandardPackagesPanel() {
                     type={blockingDiagnostics.length > 0 ? "error" : "warning"}
                     showIcon
                     style={{ marginBottom: 12 }}
-                    message={`导入诊断：${Number(selected.summary.warning_count ?? diagnostics.length)} 条，其中阻断 ${blockingDiagnostics.length} 条`}
+                    message={`导入诊断：${Number(selected.summary.warning_count ?? diagnostics.length)} 条，其中阻断 ${blockingDiagnosticCount} 条`}
                     description={
                       <Space direction="vertical" size={2}>
                         {diagnostics.slice(0, 20).map((item, index) => (
