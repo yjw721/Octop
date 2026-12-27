@@ -126,6 +126,8 @@ def _report_context(tmp_path: Path):
             }
         ],
         created_by=owner_id,
+        currency="CNY",
+        consolidation_scope="合并口径",
     )
     server = SimpleNamespace(services=SimpleNamespace(db=pool))
     return pool, server, repo, report, owner_id, reviewer_id, outsider_id
@@ -138,6 +140,8 @@ async def test_report_workflow_api_enforces_reviewer_and_owner_boundaries(
     pool, server, repo, report, owner_id, reviewer_id, outsider_id = _report_context(tmp_path)
     report_id = report["report_id"]
     try:
+        assert report["currency"] == "CNY"
+        assert report["consolidation_scope"] == "合并口径"
         submitted = await submit_report_for_review(
             report_id,
             ReportSubmit(reviewer_user_id=reviewer_id, comment="申请独立审核"),
