@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from typing import Any
 
 import pytest
 
@@ -84,7 +85,7 @@ def test_configuration_snapshot_verification_rejects_malformed_input(
     ],
 )
 def test_configuration_snapshot_rejects_non_json_python_values(
-    configuration: dict[object, object],
+    configuration: Any,
 ) -> None:
     with pytest.raises(ValueError, match="JSON data|key"):
         build_configuration_snapshot(configuration, schema_version=1)
