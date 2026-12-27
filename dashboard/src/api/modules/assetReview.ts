@@ -2403,6 +2403,7 @@ export interface AssetReviewReportSection {
   generation_mode: string;
   required_field_codes: string[];
   available_field_codes: string[];
+  ambiguous_field_codes?: string[];
   missing_field_codes: string[];
   status: "pending_content" | "drafted" | "reviewed";
 }
