@@ -377,3 +377,45 @@ async def test_required_mapping_source_type_mismatch_is_reported_and_not_applied
         assert proposal["status"] == "pending"
     finally:
         pool.close()
+
+
+def test_document_parse_claim_is_atomic_and_failed_parses_are_retryable(
+    tmp_path, monkeypatch
+) -> None:
+    _, repo, _, _, document_id, _ = _proposal_context(tmp_path, monkeypatch)
+
+    assert repo.claim_document_parse(document_id) == "parsed"
+    assert repo.claim_document_parse(document_id, retry_parsed=True) == "claimed"
+    assert repo.claim_document_parse(document_id) == "parsing"
+
+    repo.update_document_parse(
+        document_id=document_id,
+        status="failed",
+        error="temporary parser failure",
+    )
+    assert repo.claim_document_parse(document_id) == "claimed"
+    assert repo.claim_document_parse(document_id) == "parsing"
+
+    repo.update_document_parse(
+        document_id=document_id,
+        status="parsed",
+        block_count=1,
+        extracted_key=f"{document_id}/extracted.json",
+    )
+    assert repo.claim_document_parse(document_id) == "parsed"
+
+
+def test_document_parse_claim_rejects_unknown_document_and_invalid_state(
+    tmp_path, monkeypatch
+) -> None:
+    _, repo, _, _, document_id, _ = _proposal_context(tmp_path, monkeypatch)
+
+    assert repo.claim_document_parse("missing-document") is None
+    with repo._db.transaction() as conn:
+        conn.execute(
+            "UPDATE asset_review_documents SET parse_status = 'unexpected' "
+            "WHERE document_id = ?",
+            (document_id,),
+        )
+    with pytest.raises(ValueError, match="unsupported document parse state"):
+        repo.claim_document_parse(document_id)
