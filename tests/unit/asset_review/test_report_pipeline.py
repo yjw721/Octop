@@ -199,6 +199,8 @@ def test_source_extraction_validates_docx_container_and_extracts_table_locations
     with pytest.raises(ValueError, match="不是有效的 OOXML"):
         extract_source_blocks("malformed.docx", b"not a docx")
     document = Document()
+    heading = document.add_paragraph("第三部分 资产评估说明")
+    heading.style = "Heading 1"
     document.add_paragraph("评估基准日：2026-06-30")
     table = document.add_table(rows=1, cols=2)
     table.cell(0, 0).text = "营业收入"
@@ -208,7 +210,15 @@ def test_source_extraction_validates_docx_container_and_extracts_table_locations
 
     blocks = extract_source_blocks("source.docx", output.getvalue())
     assert blocks[0].locator == {"paragraph": 1, "section": ""}
-    assert blocks[1].locator == {"table": 1, "row": 1, "section": ""}
+    assert blocks[1].locator == {
+        "paragraph": 2,
+        "section": "第三部分 资产评估说明",
+    }
+    assert blocks[2].locator == {
+        "table": 1,
+        "row": 1,
+        "section": "第三部分 资产评估说明",
+    }
     assert blocks[1].text == "营业收入 | 1200"
 
 
