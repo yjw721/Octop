@@ -815,11 +815,16 @@ async def parse_project_document(
             content = read_source(document_id)
             actual_hash = hashlib.sha256(content).hexdigest()
             if actual_hash != document["sha256"]:
-                repo.update_document_parse(
-                    document_id=document_id,
-                    status="failed",
-                    error="source SHA-256 integrity check failed",
+                claim_result = repo.claim_document_parse(
+                    document_id, retry_parsed=True
                 )
+                if claim_result and claim_result["state"] == "claimed":
+                    repo.update_document_parse(
+                        document_id=document_id,
+                        status="failed",
+                        error="source SHA-256 integrity check failed",
+                        claim_token=claim_result["token"],
+                    )
                 raise HTTPException(
                     status_code=422,
                     detail="source document integrity check failed",
@@ -832,7 +837,7 @@ async def parse_project_document(
                 "reused": True,
             }
         except FileNotFoundError:
-            claim_state = repo.claim_document_parse(
+            claim_result = repo.claim_document_parse(
                 document_id, retry_parsed=True
             )
         except HTTPException:
@@ -843,17 +848,17 @@ async def parse_project_document(
                 detail="stored extraction could not be verified",
             ) from exc
     else:
-        claim_state = repo.claim_document_parse(document_id)
+        claim_result = repo.claim_document_parse(document_id)
 
-    if claim_state is None:
+    if claim_result is None:
         raise HTTPException(status_code=404, detail="document not found")
+    claim_state = claim_result["state"]
     if claim_state == "parsing":
         raise HTTPException(
             status_code=409,
             detail="document parsing is already in progress",
         )
     if claim_state == "parsed":
-        # Another request completed parsing after the initial document read.
         try:
             extracted = read_extracted(document_id)
         except FileNotFoundError as exc:
@@ -867,6 +872,9 @@ async def parse_project_document(
             "block_count": len(extracted),
             "reused": True,
         }
+    claim_token = claim_result.get("token")
+    if not claim_token:
+        raise HTTPException(status_code=409, detail="document parse claim is invalid")
 
     try:
         serialized, extracted_key = await asyncio.to_thread(
@@ -875,12 +883,18 @@ async def parse_project_document(
             str(document["filename"]),
             str(document["sha256"]),
         )
-        repo.update_document_parse(
+        completed = repo.update_document_parse(
             document_id=document_id,
             status="parsed",
             block_count=len(serialized),
             extracted_key=extracted_key,
+            claim_token=claim_token,
         )
+        if not completed:
+            raise HTTPException(
+                status_code=409,
+                detail="document parse claim expired before completion",
+            )
         return {
             "document_id": document_id,
             "parse_status": "parsed",
@@ -888,11 +902,17 @@ async def parse_project_document(
             "reused": False,
         }
     except Exception as exc:
-        repo.update_document_parse(
+        failed = repo.update_document_parse(
             document_id=document_id,
             status="failed",
             error=str(exc)[:1000],
+            claim_token=claim_token,
         )
+        if not failed:
+            raise HTTPException(
+                status_code=409,
+                detail="document parse claim expired; a newer attempt owns the document",
+            ) from exc
         if isinstance(exc, HTTPException):
             raise
         raise HTTPException(
