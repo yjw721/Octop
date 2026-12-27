@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import re
+from datetime import date
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -132,8 +133,10 @@ def apply_confirmed_field_mapping(
             match = re.fullmatch(pattern, result_value)
             if match:
                 year, month, day = (int(part) for part in match.groups())
-                if 1 <= month <= 12 and 1 <= day <= 31:
-                    normalized_date = f"{year:04d}-{month:02d}-{day:02d}"
+                try:
+                    normalized_date = date(year, month, day).isoformat()
+                except ValueError:
+                    audit["warnings"].append("来源日期不是有效日历日期，保留原值")
                 break
         if normalized_date:
             result_value = normalized_date
