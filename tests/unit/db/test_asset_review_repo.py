@@ -2263,6 +2263,12 @@ def test_project_binding_pins_exact_schema_revision_and_validation_run(
     assert binding["schema_snapshot"]["required"] == ["asset_name"]
     assert binding["schema_sha256"]
     assert binding["validation_run_id"] == validation["validation_id"]
+    current_binding = repo.get_project_configuration_binding_by_key(
+        project["project_id"],
+        config_type="dynamic_asset",
+        config_key="asset_record",
+    )
+    assert current_binding["binding_id"] == binding["binding_id"]
 
     schema_v2 = repo.create_configuration_revision(
         owner_user_id=owner_id,
