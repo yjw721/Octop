@@ -91,6 +91,8 @@ testing -> draft
 
 当前支持的 JSON Schema 子集包括：`type`、`properties`、`required`、`additionalProperties`、`items`、`enum`、字符串长度和正则、数值上下限、数组长度和唯一性。未支持的关键字在 Schema 发布前拒绝，不会静默忽略。
 
+类型与相等性遵循 JSON 数据语义：`integer` 接受数学意义上的整数数值（例如 `1` 和 `1.0`），但不把布尔值当作数字；`enum` 与 `uniqueItems` 将布尔值和数值区分，同时将数值 `1` 与 `1.0` 视为相等。
+
 API 路径：
 
 - `POST /asset-review/configurations`：创建草稿。
