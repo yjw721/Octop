@@ -543,6 +543,9 @@ export default function StandardPackagesPanel() {
             <Typography.Text strong>{preview.filename}</Typography.Text>
             <Space wrap>
               <Tag>识别数据行 {preview.item_count}</Tag>
+              <Tag color="warning">
+                技术待验证规则 {Number(preview.summary.technical_rule_pending_count ?? 0)}
+              </Tag>
               <Tag>工作表 {Object.keys(
                 (preview.summary.sheet_roles ?? {}) as Record<string, string>,
               ).length}</Tag>
