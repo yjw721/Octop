@@ -369,7 +369,11 @@ export default function ConfigurationRegistryPanel() {
         showIcon
         style={{ marginBottom: 12 }}
         message="元数据驱动配置管理"
-        description="可创建业务类型、字段标准、模板和规则配置。新增业务结构时，先发布 config_type=configuration_schema 的 Schema 定义，再创建对应业务配置；无需为每个新业务类型修改通用程序。"
+        description={(
+          "可创建业务类型、字段标准、模板和规则配置。新增业务结构时，先发布 "
+          "config_type=configuration_schema 的 Schema 定义，再创建对应业务配置；"
+          "无需为每个新业务类型修改通用程序。"
+        )}
       />
       <Table
         rowKey="revision_id"
@@ -405,7 +409,15 @@ export default function ConfigurationRegistryPanel() {
             </Descriptions>
             <div>
               <Typography.Title level={5}>配置正文</Typography.Title>
-              <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", background: "var(--ant-color-fill-tertiary)", padding: 12, borderRadius: 8 }}>
+              <pre
+                style={{
+                  whiteSpace: "pre-wrap",
+                  overflowWrap: "anywhere",
+                  background: "var(--ant-color-fill-tertiary)",
+                  padding: 12,
+                  borderRadius: 8,
+                }}
+              >
                 {JSON.stringify(selected.configuration, null, 2)}
               </pre>
             </div>
@@ -431,7 +443,13 @@ export default function ConfigurationRegistryPanel() {
             <div>
               <Typography.Title level={5}>版本事件</Typography.Title>
               {events.length ? events.map((event) => (
-                <div key={event.event_id} style={{ borderBottom: "1px solid var(--ant-color-border-secondary)", padding: "8px 0" }}>
+                <div
+                  key={event.event_id}
+                  style={{
+                    borderBottom: "1px solid var(--ant-color-border-secondary)",
+                    padding: "8px 0",
+                  }}
+                >
                   <Space wrap>
                     <Tag>{event.event_type}</Tag>
                     <Typography.Text type="secondary">{formatTime(event.created_at)}</Typography.Text>
