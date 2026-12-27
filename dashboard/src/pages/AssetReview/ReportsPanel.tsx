@@ -304,6 +304,13 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
     { title: "版本", dataIndex: "version", width: 80, render: (value: number) => `v${value}` },
     { title: "币种", dataIndex: "currency", width: 80 },
     { title: "合并口径", dataIndex: "consolidation_scope", width: 120 },
+    {
+      title: "快照状态",
+      dataIndex: "is_stale",
+      width: 100,
+      render: (value: boolean) =>
+        value ? <Tag color="warning">已过期</Tag> : <Tag color="success">有效</Tag>,
+    },
     { title: "已确认事实", dataIndex: ["generation_summary", "confirmed_fact_count"], width: 110 },
     {
       title: "变量填充",
