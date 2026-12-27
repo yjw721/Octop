@@ -232,6 +232,26 @@ export default function FactProposalsPanel({
       },
     },
     {
+      title: "来源优先级规则",
+      width: 260,
+      render: (_, row) => {
+        const mapping = row.scope_metadata?.institution_mapping as
+          | Record<string, unknown>
+          | undefined;
+        return String(mapping?.source_priority_rule ?? "未配置");
+      },
+    },
+    {
+      title: "适用条件",
+      width: 240,
+      render: (_, row) => {
+        const mapping = row.scope_metadata?.institution_mapping as
+          | Record<string, unknown>
+          | undefined;
+        return String(mapping?.applicable_conditions ?? "未配置");
+      },
+    },
+    {
       title: "表格上下文",
       width: 240,
       render: (_, row) => {
