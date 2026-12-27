@@ -542,32 +542,32 @@ def _cross_reference_diagnostics(
                 str(key).casefold(): value for key, value in payload.items()
             }
             for target_role, columns in target_roles.items():
-                raw_value = next(
-                    (
-                        normalized_payload.get(column.casefold())
-                        for column in columns
-                        if normalized_payload.get(column.casefold()) not in (None, "")
-                    ),
-                    None,
-                )
-                for reference in _split_reference_values(raw_value):
-                    if reference.casefold() in identities.get(target_role, set()):
-                        continue
-                    diagnostics.append(
-                        {
-                            "sheet_name": item["sheet_name"],
-                            "row_number": item["row_number"],
-                            "code": "unknown_cross_sheet_reference",
-                            "severity": "error",
-                            "blocking": True,
-                            "target_role": target_role,
-                            "reference": reference,
-                            "message": (
-                                f"{source_role} 引用的 {target_role} 标识 "
-                                f"{reference} 不存在"
-                            ),
-                        }
-                    )
+                seen_references: set[str] = set()
+                for column in columns:
+                    raw_value = normalized_payload.get(column.casefold())
+                    for reference in _split_reference_values(raw_value):
+                        normalized_reference = reference.casefold()
+                        if normalized_reference in seen_references:
+                            continue
+                        seen_references.add(normalized_reference)
+                        if normalized_reference in identities.get(target_role, set()):
+                            continue
+                        diagnostics.append(
+                            {
+                                "sheet_name": item["sheet_name"],
+                                "row_number": item["row_number"],
+                                "code": "unknown_cross_sheet_reference",
+                                "severity": "error",
+                                "blocking": True,
+                                "target_role": target_role,
+                                "reference": reference,
+                                "reference_column": column,
+                                "message": (
+                                    f"{source_role} 引用的 {target_role} 标识 "
+                                    f"{reference} 不存在"
+                                ),
+                            }
+                        )
     return diagnostics
 
 
