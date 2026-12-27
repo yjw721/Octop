@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from octop.infra.asset_review.configuration_validation import ConfigurationSchemaRegistry
+from octop.infra.asset_review.configuration_validation import (
+    ConfigurationSchemaRegistry,
+    validate_json_schema,
+)
 
 
 def test_registry_resolves_validator_by_type_and_schema_version() -> None:
@@ -146,8 +149,6 @@ def test_registry_converts_validator_failures_to_safe_diagnostics() -> None:
 
 
 def test_data_driven_json_schema_validates_nested_business_configuration() -> None:
-    from octop.infra.asset_review.configuration_validation import validate_json_schema
-
     schema = {
         "type": "object",
         "required": ["title", "sections"],
