@@ -1017,8 +1017,14 @@ export const assetReviewApi = {
       offset: number;
     }>(`/asset-review/standards/packages?${query.toString()}`);
   },
-  getStandardPackage: (packageId: string, limit = 100, offset = 0) => {
+  getStandardPackage: (
+    packageId: string,
+    limit = 100,
+    offset = 0,
+    sheetRole?: string,
+  ) => {
     const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (sheetRole) query.set("sheet_role", sheetRole);
     return request<{
       package: AssetReviewStandardPackage;
       items: AssetReviewStandardItem[];
