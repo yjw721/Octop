@@ -135,3 +135,43 @@ def test_inspect_docx_enforces_compressed_size_limit(monkeypatch) -> None:
 
     with pytest.raises(ValueError, match="50 MiB 安全上限"):
         inspect_docx_template(output.getvalue())
+
+
+
+def test_inspect_docx_bounds_total_placeholder_occurrences(monkeypatch) -> None:
+    import pytest
+
+    document = Document()
+    document.add_paragraph("{{first}} {{second}}")
+    output = BytesIO()
+    document.save(output)
+    monkeypatch.setattr(template_registry, "_MAX_VARIABLE_OCCURRENCES", 1)
+
+    with pytest.raises(ValueError, match="变量出现次数超过安全限制"):
+        inspect_docx_template(output.getvalue())
+
+
+def test_inspect_docx_bounds_table_cell_inspection(monkeypatch) -> None:
+    import pytest
+
+    document = Document()
+    document.add_table(rows=1, cols=1)
+    output = BytesIO()
+    document.save(output)
+    monkeypatch.setattr(template_registry, "_MAX_TABLE_CELLS", 0)
+
+    with pytest.raises(ValueError, match="表格单元格数量超过安全限制"):
+        inspect_docx_template(output.getvalue())
+
+
+def test_inspect_docx_rejects_duplicate_archive_member_paths() -> None:
+    import pytest
+
+    output = BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<document/>")
+        archive.writestr("word/document.xml", "<document/>")
+
+    with pytest.raises(ValueError, match="重复的 ZIP 成员路径"):
+        inspect_docx_template(output.getvalue())
