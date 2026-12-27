@@ -245,6 +245,34 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
     }
   };
 
+  const downloadTemplatePreview = async () => {
+    if (!detail) return;
+    const requestId = detailRequestId.current;
+    let values: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(testValuesText);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("测试值必须是 JSON 对象");
+      }
+      values = parsed as Record<string, unknown>;
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "测试值 JSON 格式错误");
+      return;
+    }
+    setSaving(true);
+    try {
+      const blob = await assetReviewApi.downloadReportTemplatePreview(detail.template_id, values);
+      if (requestId !== detailRequestId.current) return;
+      saveBlobAsFile(blob, `${detail.template_code}-preview.docx`);
+    } catch (error) {
+      if (requestId === detailRequestId.current) {
+        message.error(error instanceof Error ? error.message : "模板预览下载失败");
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const publishTemplate = () => {
     if (!detail) return;
     const requestId = detailRequestId.current;
@@ -548,6 +576,16 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
           onChange={(event) => setTestValuesText(event.target.value)}
           placeholder={'例如：{\n  "VALUATION_DATE": "2026-12-31"\n}'}
         />
+        {testResult?.test_passed ? (
+          <Button
+            type="primary"
+            style={{ marginTop: 12 }}
+            loading={saving}
+            onClick={() => void downloadTemplatePreview()}
+          >
+            下载试渲染 DOCX
+          </Button>
+        ) : null}
         {testResult ? (
           <Alert
             style={{ marginTop: 12 }}
