@@ -46,14 +46,10 @@ export default function ProjectConfigurationsPanel({
     setLoading(true);
     try {
       const [revisionResult, bindingResult] = await Promise.all([
-        assetReviewApi.listConfigurationRevisions({ ownerUserId }),
+        assetReviewApi.listProjectAvailableConfigurationRevisions(projectId),
         assetReviewApi.listProjectConfigurationBindings(projectId),
       ]);
-      const published = revisionResult.revisions.filter(
-        (revision) =>
-          revision.status === "published" &&
-          revision.config_type !== "configuration_schema",
-      );
+      const published = revisionResult.revisions;
       setRevisions(published);
       setBindings(bindingResult.bindings);
       setSelectedRevisionId((current) =>
