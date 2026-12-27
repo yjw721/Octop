@@ -1,5 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Drawer, Empty, Input, Modal, Select, Space, Table, Tag, Typography, message } from "antd";
+import {
+  Alert,
+  Button,
+  Card,
+  Drawer,
+  Empty,
+  Input,
+  Modal,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+  message,
+} from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Check, Download, FileSpreadsheet, RefreshCw, UploadCloud, X } from "lucide-react";
 import {
@@ -558,7 +572,13 @@ export default function StandardPackagesPanel() {
                 )}
                 {preview.summary.diagnostics_truncated === true ? "（已截断）" : ""}
               </Tag>
-              <Tag color={Number(preview.summary.blocking_error_count ?? 0) > 0 ? "error" : "success"}>
+              <Tag
+                color={
+                  Number(preview.summary.blocking_error_count ?? 0) > 0
+                    ? "error"
+                    : "success"
+                }
+              >
                 阻断错误 {Number(preview.summary.blocking_error_count ?? 0)}
               </Tag>
             </Space>
