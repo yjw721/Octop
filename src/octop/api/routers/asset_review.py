@@ -4655,7 +4655,9 @@ async def rollback_configuration_revision(
         raise HTTPException(status_code=403, detail="administrator access required")
     repo = _repo(server)
     source = repo.get_configuration_revision(revision_id)
-    if source is None or int(source["owner_user_id"]) != user.id:
+    if source is None or (
+        not user.is_admin and int(source["owner_user_id"]) != user.id
+    ):
         raise HTTPException(status_code=404, detail="configuration revision not found")
     from octop.infra.asset_review.configuration_service import (  # noqa: PLC0415
         ConfigurationService,
