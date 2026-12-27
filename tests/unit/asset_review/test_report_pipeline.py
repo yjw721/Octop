@@ -13,6 +13,7 @@ from octop.infra.asset_review.report_pipeline import (
     extract_source_blocks,
     propose_field_matches,
     render_docx_template,
+    render_docx_with_chapter_sections,
     split_candidate_value_and_unit,
     unresolved_docx_variables,
 )
@@ -363,3 +364,66 @@ def test_conflict_detection_separates_currency_consolidation_and_units() -> None
     assert conflicts[0]["consolidation_scope"] == "合并"
     assert conflicts[0]["unit"] == "万元"
     assert conflicts[0]["source_priority_ceiling"] == 90
+
+
+def test_final_docx_renderer_inserts_accepted_chapter_content_after_heading() -> None:
+    from io import BytesIO
+
+    from docx import Document
+
+    template = Document()
+    heading = template.add_paragraph("一、基本事项")
+    heading.style = "Heading 1"
+    template.add_paragraph("评估对象：{{SUBJECT_NAME}}")
+    output = BytesIO()
+    template.save(output)
+
+    rendered = render_docx_with_chapter_sections(
+        output.getvalue(),
+        {"SUBJECT_NAME": "测试企业"},
+        {"SUBJECT_NAME": "SUBJECT_NAME"},
+        [
+            {
+                "section_code": "C1",
+                "section_name": "基本事项",
+                "ordinal": 1,
+                "content_markdown": "本次评估对象为测试企业。\\n- 评估范围已核实。",
+            }
+        ],
+    )
+    result = Document(BytesIO(rendered))
+    texts = [paragraph.text for paragraph in result.paragraphs]
+    assert texts == [
+        "一、基本事项",
+        "本次评估对象为测试企业。",
+        "评估范围已核实。",
+        "评估对象：测试企业",
+    ]
+    assert result.paragraphs[1].style.name == "Normal"
+    assert result.paragraphs[2].style.name == "List Bullet"
+
+
+def test_final_docx_renderer_rejects_unmapped_chapter_heading() -> None:
+    from io import BytesIO
+
+    from docx import Document
+
+    template = Document()
+    template.add_paragraph("模板中不存在的章节")
+    output = BytesIO()
+    template.save(output)
+
+    with pytest.raises(ValueError, match="report template heading not found"):
+        render_docx_with_chapter_sections(
+            output.getvalue(),
+            {},
+            {},
+            [
+                {
+                    "section_code": "C2",
+                    "section_name": "资产基础法评估说明",
+                    "ordinal": 1,
+                    "content_markdown": "内容",
+                }
+            ],
+        )
