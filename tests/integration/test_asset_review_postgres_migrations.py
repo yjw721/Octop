@@ -7,8 +7,13 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from psycopg.conninfo import make_conninfo
 
+from octop.infra.asset_review.configuration_service import ConfigurationService
+from octop.infra.asset_review.configuration_validation import ConfigurationSchemaRegistry
 from octop.infra.db.migrate import _apply_postgresql_migration, _discover
+from octop.infra.db.pool import PostgresPool
+from octop.infra.db.repos.asset_review import AssetReviewRepo
 
 
 def test_asset_review_postgres_migrations_033_through_070() -> None:
@@ -518,5 +523,84 @@ def test_asset_review_postgres_migrations_033_through_070() -> None:
                 "SELECT COUNT(*) FROM asset_review_standard_events WHERE item_id = 'item-a'"
             ).fetchone()[0]
             assert event_count == 1
+
+            pg_pool = PostgresPool(
+                make_conninfo(dsn, options=f"-c search_path={schema}"),
+                min_size=1,
+                max_size=2,
+            )
+            try:
+                repository = AssetReviewRepo(pg_pool)
+                service = ConfigurationService(
+                    repository,
+                    ConfigurationSchemaRegistry(),
+                )
+                project = repository.create_project(
+                    owner_user_id=1,
+                    name="PostgreSQL configuration project",
+                    project_type="configurable",
+                )
+                schema_revision = repository.create_configuration_revision(
+                    owner_user_id=1,
+                    config_type="configuration_schema",
+                    config_key="pg_dynamic_type",
+                    configuration={
+                        "target_config_type": "pg_dynamic_type",
+                        "target_schema_version": 1,
+                        "json_schema": {
+                            "type": "object",
+                            "required": ["asset_name"],
+                            "properties": {"asset_name": {"type": "string"}},
+                        },
+                    },
+                    schema_version=1,
+                    created_by=1,
+                )
+                service.start_testing(
+                    schema_revision["revision_id"], actor_user_id=1
+                )
+                service.validate_revision(
+                    schema_revision["revision_id"], executed_by=1
+                )
+                service.submit_for_approval(
+                    schema_revision["revision_id"], actor_user_id=1
+                )
+                service.publish(
+                    schema_revision["revision_id"], approver_user_id=1
+                )
+                configuration = repository.create_configuration_revision(
+                    owner_user_id=1,
+                    config_type="pg_dynamic_type",
+                    config_key="record",
+                    configuration={"asset_name": "Factory"},
+                    schema_version=1,
+                    created_by=1,
+                )
+                service.start_testing(
+                    configuration["revision_id"], actor_user_id=1
+                )
+                validation = service.validate_revision(
+                    configuration["revision_id"], executed_by=1
+                )
+                service.submit_for_approval(
+                    configuration["revision_id"], actor_user_id=1
+                )
+                service.publish(
+                    configuration["revision_id"], approver_user_id=1
+                )
+                binding = repository.bind_project_configuration(
+                    project_id=project["project_id"],
+                    revision_id=configuration["revision_id"],
+                    bound_by=1,
+                )
+                assert binding["schema_snapshot"]["required"] == ["asset_name"]
+                assert binding["validation_run_id"] == validation["validation_id"]
+                assert repository.get_project_configuration_binding_by_key(
+                    project["project_id"],
+                    config_type="pg_dynamic_type",
+                    config_key="record",
+                )["binding_id"] == binding["binding_id"]
+            finally:
+                pg_pool.close()
         finally:
             conn.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
