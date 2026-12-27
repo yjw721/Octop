@@ -175,3 +175,26 @@ def test_inspect_docx_rejects_duplicate_archive_member_paths() -> None:
 
     with pytest.raises(ValueError, match="重复的 ZIP 成员路径"):
         inspect_docx_template(output.getvalue())
+
+
+
+def test_inspect_docx_rejects_overlong_placeholder_names() -> None:
+    import pytest
+
+    document = Document()
+    document.add_paragraph("{{" + "x" * 129 + "}}")
+    output = BytesIO()
+    document.save(output)
+
+    with pytest.raises(ValueError, match="变量名称超过 128 个字符"):
+        inspect_docx_template(output.getvalue())
+
+
+def test_inspect_docx_does_not_join_multiline_placeholder_tokens() -> None:
+    document = Document()
+    document.add_paragraph("{{first_line\nsecond_line}}")
+    output = BytesIO()
+    document.save(output)
+
+    result = inspect_docx_template(output.getvalue())
+    assert result["variable_count"] == 0
