@@ -241,6 +241,36 @@ async def test_configuration_registry_api_rejects_non_admin_management(
                 user=_user(owner_id),
             )
         assert error.value.status_code == 403
+
+        owned = AssetReviewRepo(pool).create_configuration_revision(
+            owner_user_id=owner_id,
+            config_type="field_dictionary",
+            config_key="own-fields",
+            configuration={"fields": []},
+            schema_version=1,
+            created_by=owner_id,
+        )
+        own_list = await asset_review.list_configuration_revisions(
+            owner_user_id=owner_id,
+            server=server,
+            user=_user(owner_id),
+        )
+        assert any(
+            item["revision_id"] == owned["revision_id"]
+            for item in own_list["revisions"]
+        )
+        own_detail = await asset_review.get_configuration_revision(
+            owned["revision_id"],
+            server=server,
+            user=_user(owner_id),
+        )
+        assert own_detail["revision"]["revision_id"] == owned["revision_id"]
+        with pytest.raises(HTTPException) as unscoped:
+            await asset_review.list_configuration_revisions(
+                server=server,
+                user=_user(owner_id),
+            )
+        assert unscoped.value.status_code == 403
     finally:
         pool.close()
 
