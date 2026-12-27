@@ -238,9 +238,22 @@ def validate_schema_document(
     if "required" in schema and (
         not isinstance(schema["required"], list)
         or any(not isinstance(item, str) for item in schema["required"])
+        or len(schema["required"]) != len(set(schema["required"]))
     ):
         diagnostics.append(
             {"code": "invalid_schema_required", "severity": "error", "path": path}
+        )
+    elif (
+        schema.get("additionalProperties") is False
+        and isinstance(schema.get("properties"), dict)
+        and not set(schema.get("required", [])).issubset(schema["properties"])
+    ):
+        diagnostics.append(
+            {
+                "code": "schema_required_property_not_declared",
+                "severity": "error",
+                "path": path,
+            }
         )
     if "items" in schema:
         diagnostics.extend(validate_schema_document(schema["items"], path=f"{path}.items"))
@@ -248,10 +261,27 @@ def validate_schema_document(
         diagnostics.append(
             {"code": "invalid_schema_additional_properties", "severity": "error", "path": path}
         )
-    if "enum" in schema and not isinstance(schema["enum"], list):
+    if "enum" in schema and (
+        not isinstance(schema["enum"], list) or not schema["enum"]
+    ):
         diagnostics.append(
             {"code": "invalid_schema_enum", "severity": "error", "path": path}
         )
+    for minimum_keyword, maximum_keyword in (
+        ("minLength", "maxLength"),
+        ("minItems", "maxItems"),
+        ("minimum", "maximum"),
+    ):
+        if (
+            minimum_keyword in schema
+            and maximum_keyword in schema
+            and type(schema[minimum_keyword]) in {int, float}
+            and type(schema[maximum_keyword]) in {int, float}
+            and schema[minimum_keyword] > schema[maximum_keyword]
+        ):
+            diagnostics.append(
+                {"code": "contradictory_schema_constraints", "severity": "error", "path": path}
+            )
     for keyword in ("minLength", "maxLength", "minItems", "maxItems"):
         if keyword in schema and (type(schema[keyword]) is not int or schema[keyword] < 0):
             diagnostics.append(
