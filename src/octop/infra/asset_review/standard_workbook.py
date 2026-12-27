@@ -643,6 +643,11 @@ def _source_status(
     return ""
 
 
+def validate_xlsx_container(content: bytes) -> None:
+    """Public ZIP safety preflight for all XLSX document parsing paths."""
+    _validate_xlsx_container(content)
+
+
 def _validate_xlsx_container(content: bytes) -> None:
     """Reject oversized or ambiguous ZIP containers before openpyxl expands them."""
     try:
