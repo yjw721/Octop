@@ -881,6 +881,26 @@ export interface AssetReviewConfigurationValidationRun {
   executed_at: number;
 }
 
+export interface AssetReviewProjectStandardPackageBinding {
+  binding_id: string;
+  project_id: string;
+  binding_sequence: number;
+  package_id: string;
+  package_version_number: number;
+  source_sha256: string;
+  profile_sha256: string;
+  snapshot_sha256: string;
+  snapshot_schema_version: number;
+  binding_action: "bind" | "rollback";
+  rollback_target_binding_id: string | null;
+  bound_by: number;
+  bound_at: number;
+  package_name: string;
+  package_status: "draft" | "active" | "archived";
+  package_owner_user_id: number;
+  package_snapshot: Record<string, unknown>;
+}
+
 export interface AssetReviewProjectConfigurationBinding {
   binding_id: string;
   project_id: string;
@@ -2102,6 +2122,52 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/configurations/available${query ? `?${query}` : ""}`,
     );
   },
+  listProjectAvailableStandardPackages: (
+    projectId: string,
+    filters: { limit: number; offset: number },
+  ) =>
+    request<{
+      items: AssetReviewStandardPackage[];
+      total: number;
+      has_more: boolean;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/available-standard-packages?${new URLSearchParams({
+        limit: String(filters.limit),
+        offset: String(filters.offset),
+      })}`,
+    ),
+  getCurrentProjectStandardPackageBinding: (projectId: string) =>
+    request<{ binding: AssetReviewProjectStandardPackageBinding | null }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/standard-package-binding`,
+    ),
+  listProjectStandardPackageBindings: (
+    projectId: string,
+    filters: { limit: number; offset: number },
+  ) =>
+    request<{
+      bindings: AssetReviewProjectStandardPackageBinding[];
+      total: number;
+      has_more: boolean;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/standard-package-bindings?${new URLSearchParams({
+        limit: String(filters.limit),
+        offset: String(filters.offset),
+      })}`,
+    ),
+  bindStandardPackageToProject: (projectId: string, packageId: string) =>
+    request<{ binding: AssetReviewProjectStandardPackageBinding }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/standard-package-binding`,
+      { method: "POST", body: { package_id: packageId } },
+    ),
+  rollbackProjectStandardPackageBinding: (projectId: string, bindingId: string) =>
+    request<{ binding: AssetReviewProjectStandardPackageBinding }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/standard-package-binding/rollback`,
+      { method: "POST", body: { binding_id: bindingId } },
+    ),
   bindConfigurationToProject: (projectId: string, revisionId: string) =>
     request<{ binding: AssetReviewProjectConfigurationBinding }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/configurations/${encodeURIComponent(revisionId)}/bind`,
