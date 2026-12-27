@@ -272,6 +272,17 @@ export default function FactProposalsPanel({
       },
     },
     {
+      title: "机构源字段",
+      width: 180,
+      render: (_, row) => {
+        const mapping = row.scope_metadata?.institution_mapping as
+          | Record<string, unknown>
+          | undefined;
+        const sourceNames = mapping?.source_field_names;
+        return Array.isArray(sourceNames) ? sourceNames.join("、") : "—";
+      },
+    },
+    {
       title: "提取方式",
       width: 150,
       render: (_, row) => {
