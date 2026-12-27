@@ -63,6 +63,7 @@ from octop.infra.asset_review.report_pipeline import (
     extract_source_blocks,
     propose_field_matches,
     render_docx_template,
+    split_candidate_value_and_unit,
     unresolved_docx_variables,
 )
 from octop.infra.asset_review.standard_workbook import (
@@ -1046,9 +1047,18 @@ async def propose_document_facts(
         if binding is None:
             raise ValueError("project has no bound institution standard package")
         package_id = str(binding["package_id"])
-        dictionary_items = repo.list_standard_package_items(
-            package_id, sheet_role="dictionary", limit=500
-        )
+        dictionary_items = []
+        offset = 0
+        while True:
+            page = repo.list_standard_package_items(
+                package_id, sheet_role="dictionary", limit=500, offset=offset
+            )
+            dictionary_items.extend(page)
+            if len(page) < 500:
+                break
+            offset += len(page)
+            if offset >= 10_000:
+                raise ValueError("institution field dictionary exceeds 10,000 items")
         dictionary = []
         for item in dictionary_items:
             if item.get("review_state") != "confirmed":
@@ -1100,11 +1110,13 @@ async def propose_document_facts(
             ),
             "",
         )
+        candidate_value, candidate_unit = split_candidate_value_and_unit(item.value)
         fingerprint_payload = {
             "document_sha256": document["sha256"],
             "binding_id": binding["binding_id"],
             "field_code": item.field_code,
-            "value": item.value,
+            "value": candidate_value,
+            "unit": candidate_unit,
             "locator": item.source_locator,
             "alias": item.matched_alias,
         }
@@ -1123,10 +1135,10 @@ async def propose_document_facts(
                 standard_binding_id=str(binding["binding_id"]),
                 proposal_fingerprint=fingerprint,
                 field_code=item.field_code,
-                candidate_value=item.value,
+                candidate_value=candidate_value,
                 subject_key="",
                 period_key="",
-                unit="",
+                unit=candidate_unit,
                 matched_alias=item.matched_alias,
                 confidence=item.confidence,
                 source_locator=item.source_locator,
