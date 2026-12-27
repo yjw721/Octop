@@ -981,3 +981,23 @@ def test_docx_source_extraction_preserves_textbox_evidence_locator() -> None:
     assert evidence.text == "评估基准日：2026-06-30"
     assert evidence.locator["part"] == "body_textbox"
     assert evidence.locator["section"] == "第三部分 资产评估说明"
+
+
+def test_document_scope_inference_recognizes_labeled_period_formats() -> None:
+    suggestions = infer_document_scope(
+        [
+            SourceBlock("报告期：2025", {"line": 1}),
+            SourceBlock("财务报表期间：FY2024", {"line": 2}),
+            SourceBlock("评估期间：2025年1月1日至2025年12月31日", {"line": 3}),
+        ]
+    )
+    assert [item["value"] for item in suggestions["period_candidates"]] == [
+        "2025",
+        "FY2024",
+        "2025年1月1日至2025年12月31日",
+    ]
+    assert all(
+        item["source_locator"] == {"line": index}
+        for index, item in enumerate(suggestions["period_candidates"], 1)
+    )
+    assert suggestions["requires_professional_confirmation"] is True
