@@ -309,6 +309,8 @@ def test_source_extraction_rejects_encrypted_pdf() -> None:
 
 def test_candidate_value_unit_split_is_lossless_and_conservative() -> None:
     assert split_candidate_value_and_unit("1,200.50万元") == ("1200.50", "万元")
+    assert split_candidate_value_and_unit("25人民币万元") == ("25", "人民币万元")
+    assert split_candidate_value_and_unit("3.5万美元") == ("3.5", "万美元")
     assert split_candidate_value_and_unit("-12.5%") == ("-12.5", "%")
     assert split_candidate_value_and_unit("2026-06-30") == ("2026-06-30", "")
     assert split_candidate_value_and_unit("约1200万元") == ("约1200万元", "")
