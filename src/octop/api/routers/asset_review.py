@@ -4956,6 +4956,10 @@ async def finalize_project_report(
                 )
             draft = drafts[0]
             for citation in draft.get("citations") or []:
+                if not isinstance(citation, dict):
+                    raise ValueError(
+                        f"section {section['section_code']} contains an invalid citation"
+                    )
                 fact_id = str(citation.get("fact_version_id") or "")
                 field_code = str(citation.get("field_code") or "")
                 if not fact_id or allowed_fact_fields.get(fact_id) != field_code:
