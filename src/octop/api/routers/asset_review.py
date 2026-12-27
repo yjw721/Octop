@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import errno
 import hashlib
 import ipaddress
 import json
@@ -757,6 +758,46 @@ async def download_project_document(
     return FileResponse(path, filename=document["filename"], media_type=document["media_type"])
 
 
+def _parse_document_artifact(
+    document_id: str,
+    filename: str,
+    expected_sha256: str,
+) -> tuple[list[dict[str, Any]], str]:
+    """Parse in a worker thread and retry only transient local I/O failures."""
+    for attempt in range(3):
+        try:
+            content = read_source(document_id)
+            actual_hash = hashlib.sha256(content).hexdigest()
+            if actual_hash != expected_sha256:
+                raise ValueError("source SHA-256 integrity check failed")
+            blocks = extract_source_blocks(filename, content)
+            serialized = [
+                {
+                    "text": block.text,
+                    "locator": block.locator,
+                    "block_type": block.block_type,
+                }
+                for block in blocks
+            ]
+            extracted_key = write_extracted(document_id, serialized)
+            return serialized, extracted_key
+        except OSError as exc:
+            transient_errors = {
+                errno.EAGAIN,
+                errno.EBUSY,
+                errno.EINTR,
+                errno.ETIMEDOUT,
+            }
+            if (
+                attempt == 2
+                or isinstance(exc, (FileNotFoundError, PermissionError))
+                or exc.errno not in transient_errors
+            ):
+                raise
+            time.sleep(0.1 * (attempt + 1))
+    raise RuntimeError("document parsing retry loop exited unexpectedly")
+
+
 @router.post("/documents/{document_id}/parse")
 async def parse_project_document(
     document_id: str,
@@ -828,20 +869,12 @@ async def parse_project_document(
         }
 
     try:
-        content = read_source(document_id)
-        actual_hash = hashlib.sha256(content).hexdigest()
-        if actual_hash != document["sha256"]:
-            raise ValueError("source SHA-256 integrity check failed")
-        blocks = extract_source_blocks(document["filename"], content)
-        serialized = [
-            {
-                "text": block.text,
-                "locator": block.locator,
-                "block_type": block.block_type,
-            }
-            for block in blocks
-        ]
-        extracted_key = write_extracted(document_id, serialized)
+        serialized, extracted_key = await asyncio.to_thread(
+            _parse_document_artifact,
+            document_id,
+            str(document["filename"]),
+            str(document["sha256"]),
+        )
         repo.update_document_parse(
             document_id=document_id,
             status="parsed",
