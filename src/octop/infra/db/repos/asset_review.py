@@ -1561,8 +1561,10 @@ class AssetReviewRepo:
             conn.execute(
                 "INSERT INTO asset_review_fact_versions "
                 "(fact_version_id, project_id, fact_key, version, field_code, subject_key, "
-                "period_key, value_json, unit, source_document_id, source_locator_json, "
-                "created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "period_key, value_json, unit, currency, consolidation_scope, "
+                "source_priority, scope_metadata_json, source_document_id, "
+                "source_locator_json, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     version_id,
                     project_id,
