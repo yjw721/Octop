@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from hashlib import sha256
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
+from docx import Document
 from fastapi import HTTPException
 
 from octop.api.routers.asset_review import (
@@ -15,6 +18,8 @@ from octop.api.routers.asset_review import (
     ReportReview,
     ReportSubmit,
     ReportReviewerReassignment,
+    TemplateRenderTest,
+    download_report_template_preview,
     create_report_issue,
     finalize_project_report,
     get_chapter_draft_provenance,
@@ -588,5 +593,63 @@ async def test_chapter_provenance_api_returns_only_project_member_evidence(
                 str(draft["draft_id"]), server=server, user=_user(outsider_id)
             )
         assert denied.value.status_code == 404
+    finally:
+        pool.close()
+
+
+
+@pytest.mark.asyncio
+async def test_template_preview_returns_rendered_docx_without_persisting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool, server, repo, report, owner_id, _, _ = _report_context(tmp_path)
+    source = Document()
+    source.add_paragraph("资产评估报告模板预览")
+    output = BytesIO()
+    source.save(output)
+    source_bytes = output.getvalue()
+    document_id = "01ARZ3NDEKTSV4RRFFQ69G5FB0"
+    try:
+        repo.create_document(
+            project_id=str(report["project_id"]),
+            filename="preview-template.docx",
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            byte_size=len(source_bytes),
+            sha256=sha256(source_bytes).hexdigest(),
+            storage_key="preview/template.docx",
+            created_by=owner_id,
+            document_id=document_id,
+        )
+        template = repo.create_report_template(
+            project_id=str(report["project_id"]),
+            source_document_id=document_id,
+            template_code="PREVIEW-ONLY",
+            name="Preview only",
+            business_type="goodwill_impairment",
+            report_type="valuation_report",
+            source_sha256=sha256(source_bytes).hexdigest(),
+            structure={},
+            variables=[],
+            created_by=owner_id,
+        )
+        monkeypatch.setattr(
+            "octop.api.routers.asset_review.read_source",
+            lambda requested_id: source_bytes if requested_id == document_id else b"",
+        )
+        response = await download_report_template_preview(
+            template["template_id"],
+            TemplateRenderTest(field_values={}),
+            server=server,
+            user=_user(owner_id),
+        )
+        rendered_bytes = b"".join([chunk async for chunk in response.body_iterator])
+        rendered = Document(BytesIO(rendered_bytes))
+        assert rendered.paragraphs[0].text == "资产评估报告模板预览"
+        assert response.media_type == (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        stored = repo.get_report_template(template["template_id"])
+        assert stored is not None
+        assert stored["status"] == "draft"
     finally:
         pool.close()
