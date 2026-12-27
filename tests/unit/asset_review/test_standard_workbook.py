@@ -179,6 +179,18 @@ def test_parser_validates_v22_cross_sheet_references() -> None:
     assert result["summary"]["error_count"] == 3
 
 
+def test_default_reference_columns_respect_custom_role_subset() -> None:
+    profile = WorkbookImportProfile.from_mapping(
+        {
+            "sheet_roles": {
+                "dictionary": ["Field Catalog"],
+                "cel_rule": ["Review Rules"],
+            }
+        }
+    )
+    assert profile.reference_columns == {"cel_rule": {"dictionary": ("输入字段编码",)}}
+
+
 def test_profile_reference_columns_are_configurable_and_validated() -> None:
     profile = WorkbookImportProfile.from_mapping(
         {
