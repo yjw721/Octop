@@ -1294,6 +1294,7 @@ async def propose_document_facts(
             candidate_value,
             candidate_unit,
             mapping_config,
+            currency=body.currency,
         )
         if mapping_config:
             applicability = str(
