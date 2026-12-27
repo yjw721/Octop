@@ -754,7 +754,8 @@ def infer_document_scope(
                 "",
             )
             if currency:
-                add_candidate("currency_candidates", currency, block, match.group(0).split("：")[0].split(":")[0])
+                label = re.split(r"[:：]", match.group(0), maxsplit=1)[0]
+                add_candidate("currency_candidates", currency, block, label)
 
         for match in consolidation_pattern.finditer(block.text):
             add_candidate(
