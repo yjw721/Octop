@@ -110,8 +110,8 @@ async def test_finalize_renders_latest_accepted_chapter_drafts_into_final_docx(
                 "section_name": "基本事项",
                 "ordinal": 1,
                 "generation_mode": "template",
-                "required_field_codes": ["SUBJECT_NAME"],
-                "available_field_codes": ["SUBJECT_NAME"],
+                "required_field_codes": [],
+                "available_field_codes": [],
                 "missing_field_codes": [],
                 "content": "",
                 "status": "pending_content",
@@ -128,7 +128,7 @@ async def test_finalize_renders_latest_accepted_chapter_drafts_into_final_docx(
         warnings=[],
         model_ref="local/test-model",
         prompt_version="test-prompt-v1",
-        input_snapshot={"evidence_manifest": {"fact_count": 1}},
+        input_snapshot={"evidence_manifest": {"fact_count": 0}},
         created_by=owner_id,
     )
     accepted = repo.review_chapter_draft(
