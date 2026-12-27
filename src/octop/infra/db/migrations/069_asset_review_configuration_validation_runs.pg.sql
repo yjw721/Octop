@@ -11,3 +11,9 @@ CREATE TABLE IF NOT EXISTS asset_review_configuration_validation_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_asset_review_configuration_validation_revision
   ON asset_review_configuration_validation_runs(revision_id, executed_at DESC, validation_id DESC);
+
+DROP TRIGGER IF EXISTS trg_asset_review_configuration_validation_runs_immutable
+  ON asset_review_configuration_validation_runs;
+CREATE TRIGGER trg_asset_review_configuration_validation_runs_immutable
+BEFORE UPDATE OR DELETE ON asset_review_configuration_validation_runs
+FOR EACH ROW EXECUTE FUNCTION asset_review_reject_configuration_mutation();
