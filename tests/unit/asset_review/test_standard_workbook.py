@@ -215,7 +215,9 @@ def test_parser_uses_actual_v22_rule_and_chapter_reference_columns() -> None:
     workbook.save(output)
     result = parse_standard_workbook(output.getvalue(), "institution-v2.2.xlsx")
 
-    chapter = next(item for item in result["items"] if item["sheet_role"] == "report_section_mapping")
+    chapter = next(
+        item for item in result["items"] if item["sheet_role"] == "report_section_mapping"
+    )
     assert chapter["item_key"] == "模板ID=TPL-001|章节编码=CH-01"
     assert not any(
         item["code"] == "unknown_cross_sheet_reference"
