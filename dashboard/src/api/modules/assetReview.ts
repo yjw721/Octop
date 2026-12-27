@@ -1992,14 +1992,40 @@ export const assetReviewApi = {
       `/asset-review/configurations/${encodeURIComponent(revisionId)}/retire`,
       { method: "POST", body: JSON.stringify({ comment }) },
     ),
-  listProjectConfigurationBindings: (projectId: string) =>
-    request<{ bindings: AssetReviewProjectConfigurationBinding[] }>(
-      `/asset-review/projects/${encodeURIComponent(projectId)}/configurations`,
-    ),
-  listProjectAvailableConfigurationRevisions: (projectId: string) =>
-    request<{ revisions: AssetReviewConfigurationRevision[] }>(
-      `/asset-review/projects/${encodeURIComponent(projectId)}/configurations/available`,
-    ),
+  listProjectConfigurationBindings: (projectId: string, filters: {
+    limit?: number;
+    offset?: number;
+  } = {}) => {
+    const params = new URLSearchParams();
+    if (filters.limit !== undefined) params.set("limit", String(filters.limit));
+    if (filters.offset !== undefined) params.set("offset", String(filters.offset));
+    const query = params.toString();
+    return request<{
+      bindings: AssetReviewProjectConfigurationBinding[];
+      has_more: boolean;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/configurations${query ? `?${query}` : ""}`,
+    );
+  },
+  listProjectAvailableConfigurationRevisions: (projectId: string, filters: {
+    limit?: number;
+    offset?: number;
+  } = {}) => {
+    const params = new URLSearchParams();
+    if (filters.limit !== undefined) params.set("limit", String(filters.limit));
+    if (filters.offset !== undefined) params.set("offset", String(filters.offset));
+    const query = params.toString();
+    return request<{
+      revisions: AssetReviewConfigurationRevision[];
+      has_more: boolean;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/configurations/available${query ? `?${query}` : ""}`,
+    );
+  },
   bindConfigurationToProject: (projectId: string, revisionId: string) =>
     request<{ binding: AssetReviewProjectConfigurationBinding }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/configurations/${encodeURIComponent(revisionId)}/bind`,
