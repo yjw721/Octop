@@ -2871,6 +2871,8 @@ class AssetReviewRepo:
         generation_summary: dict[str, Any],
         sections: list[dict[str, Any]],
         created_by: int,
+        currency: str = "",
+        consolidation_scope: str = "",
     ) -> dict[str, Any]:
         ts = now_ts()
         with self._db.transaction() as conn:
@@ -2886,7 +2888,11 @@ class AssetReviewRepo:
             ).fetchone()
             version = int(current["current_version"]) + 1
             conn.execute(
-                "INSERT INTO asset_review_reports (report_id, project_id, template_id, template_version, standard_package_id, version, status, subject_key, period_key, file_storage_key, file_sha256, byte_size, facts_snapshot_json, generation_summary_json, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO asset_review_reports (report_id, project_id, template_id, "
+                "template_version, standard_package_id, version, status, subject_key, "
+                "period_key, currency, consolidation_scope, file_storage_key, file_sha256, "
+                "byte_size, facts_snapshot_json, generation_summary_json, created_by, "
+                "created_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     report_id,
                     project_id,
@@ -2896,6 +2902,8 @@ class AssetReviewRepo:
                     version,
                     subject_key,
                     period_key,
+                    currency,
+                    consolidation_scope,
                     file_storage_key,
                     file_sha256,
                     byte_size,
