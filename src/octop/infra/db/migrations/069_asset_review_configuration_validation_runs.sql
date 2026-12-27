@@ -11,3 +11,10 @@ CREATE TABLE IF NOT EXISTS asset_review_configuration_validation_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_asset_review_configuration_validation_revision
   ON asset_review_configuration_validation_runs(revision_id, executed_at DESC, validation_id DESC);
+
+CREATE TRIGGER IF NOT EXISTS trg_asset_review_configuration_validation_runs_no_update
+BEFORE UPDATE ON asset_review_configuration_validation_runs
+BEGIN SELECT RAISE(ABORT, 'configuration audit records are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS trg_asset_review_configuration_validation_runs_no_delete
+BEFORE DELETE ON asset_review_configuration_validation_runs
+BEGIN SELECT RAISE(ABORT, 'configuration audit records are immutable'); END;
