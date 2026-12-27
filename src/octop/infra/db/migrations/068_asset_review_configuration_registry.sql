@@ -68,3 +68,5 @@ BEGIN SELECT RAISE(ABORT, 'configuration revision content is immutable'); END;
 CREATE TRIGGER IF NOT EXISTS trg_asset_review_configuration_revisions_no_delete
 BEFORE DELETE ON asset_review_configuration_revisions
 BEGIN SELECT RAISE(ABORT, 'configuration revision content is immutable'); END;
+
+UPDATE _schema_version SET version = 68;
