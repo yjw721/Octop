@@ -1172,6 +1172,10 @@ async def propose_document_facts(
                     )
                 ),
                 "target_field_code": target_code,
+                "source_file_type": "",
+                "source_template_version": "",
+                "source_sheet_or_section": "",
+                "source_location": "",
                 "extraction_method": "",
                 "data_type_conversion": "",
                 "unit_currency_conversion": "",
@@ -1180,6 +1184,7 @@ async def propose_document_facts(
                 "required": "",
                 "applicable_conditions": "",
                 "sample_file_id": "",
+                "confirmation_status": "confirmed",
                 "aliases": [],
             }
             for key, value in payload.items():
@@ -1194,7 +1199,15 @@ async def propose_document_facts(
                     ]
                     config["aliases"].extend(aliases)
                     target["aliases"].extend(aliases)
-                if "提取方式" in str(key) or "extraction method" in key_text:
+                if "源文件类型" in str(key) or "source file type" in key_text:
+                    config["source_file_type"] = str(value or "")
+                elif "源文件模板/版本" in str(key) or "source template" in key_text:
+                    config["source_template_version"] = str(value or "")
+                elif "源工作表/章节" in str(key) or "source sheet" in key_text:
+                    config["source_sheet_or_section"] = str(value or "")
+                elif "源位置" in str(key) or "source location" in key_text:
+                    config["source_location"] = str(value or "")
+                elif "提取方式" in str(key) or "extraction method" in key_text:
                     config["extraction_method"] = str(value or "")
                 elif "数据类型转换" in str(key) or "data type conversion" in key_text:
                     config["data_type_conversion"] = str(value or "")
@@ -1210,6 +1223,19 @@ async def propose_document_facts(
                     config["applicable_conditions"] = str(value or "")
                 elif "样本文件ID" in str(key) or "sample file id" in key_text:
                     config["sample_file_id"] = str(value or "")
+            source_type = config["source_file_type"].casefold()
+            filename = str(document.get("filename") or "").casefold()
+            extension = Path(filename).suffix
+            if source_type and any(token in source_type for token in ("excel", "表格")):
+                config["source_type_match"] = extension in {".xlsx", ".xlsm"}
+            elif source_type and any(token in source_type for token in ("word", "docx")):
+                config["source_type_match"] = extension == ".docx"
+            elif source_type and "pdf" in source_type:
+                config["source_type_match"] = extension == ".pdf"
+            else:
+                config["source_type_match"] = True
+            if not config["source_type_match"]:
+                continue
             mapping_configs_by_code[target_code].append(config)
             target.setdefault("mapping_configs", []).append(config)
         source_blocks = [
