@@ -245,8 +245,8 @@ def validate_schema_document(
         )
     elif (
         schema.get("additionalProperties") is False
-        and isinstance(schema.get("properties"), dict)
-        and not set(schema.get("required", [])).issubset(schema["properties"])
+        and isinstance(schema.get("properties", {}), dict)
+        and not set(schema.get("required", [])).issubset(schema.get("properties", {}))
     ):
         diagnostics.append(
             {
