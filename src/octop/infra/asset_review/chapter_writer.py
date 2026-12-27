@@ -248,6 +248,7 @@ def parse_chapter_response(
 _DATE_CLAIM_RE = re.compile(
     r"(?<!\d)(?:19|20)\d{2}(?:[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?|年)"
 )
+_FISCAL_YEAR_RE = re.compile(r"\bFY(20\d{2})\b", re.IGNORECASE)
 _NUMERIC_UNIT_CLAIM_RE = re.compile(
     r"(?<![A-Za-z0-9])(?P<number>[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*"
     r"(?P<unit>人民币万元|人民币亿元|人民币元|万元|亿元|千元|美元|港元|欧元|百分比|平方米|㎡|亩|吨|台|辆|股|%|元|项|个|家|人|年|月|日)"
@@ -273,6 +274,9 @@ def _extract_numeric_claim_keys(value: str) -> set[str]:
         claims.add(f"date:{digits}")
         if len(digits) >= 4:
             claims.add(f"year:{digits[:4]}")
+        masked = masked.replace(match.group(0), " ")
+    for match in _FISCAL_YEAR_RE.finditer(masked):
+        claims.add(f"year:{match.group(1)}")
         masked = masked.replace(match.group(0), " ")
     masked = re.sub(r"第\s*\d+\s*(?:章|节|条|部分)", " ", masked)
     masked = re.sub(r"(?m)^\s*\d+[.)、]\s*", "", masked)
