@@ -653,3 +653,43 @@ async def test_template_preview_returns_rendered_docx_without_persisting(
         assert stored["status"] == "draft"
     finally:
         pool.close()
+
+
+
+@pytest.mark.asyncio
+async def test_template_preview_rejects_unmapped_variables(tmp_path: Path) -> None:
+    pool, server, repo, report, owner_id, _, _ = _report_context(tmp_path)
+    document_id = "01ARZ3NDEKTSV4RRFFQ69G5FB1"
+    try:
+        repo.create_document(
+            project_id=str(report["project_id"]),
+            filename="pending-preview-template.docx",
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            byte_size=100,
+            sha256="c" * 64,
+            storage_key="preview/pending-template.docx",
+            created_by=owner_id,
+            document_id=document_id,
+        )
+        template = repo.create_report_template(
+            project_id=str(report["project_id"]),
+            source_document_id=document_id,
+            template_code="PENDING-PREVIEW",
+            name="Pending preview",
+            business_type="goodwill_impairment",
+            report_type="valuation_report",
+            source_sha256="c" * 64,
+            structure={},
+            variables=[{"name": "valuation_date", "occurrence_count": 1, "locations": []}],
+            created_by=owner_id,
+        )
+        with pytest.raises(HTTPException) as error:
+            await download_report_template_preview(
+                template["template_id"],
+                TemplateRenderTest(field_values={}),
+                server=server,
+                user=_user(owner_id),
+            )
+        assert error.value.status_code == 409
+    finally:
+        pool.close()
