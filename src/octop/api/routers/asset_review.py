@@ -4713,13 +4713,28 @@ async def revise_chapter_draft(
             status_code=409,
             detail="reviewed report sections can only be revised during rectification",
         )
+    citations = list(original.get("citations") or [])
+    evidence_manifest = snapshot.get("evidence_manifest") or {}
+    evidence_facts = evidence_manifest.get("facts") or []
+    warnings = [
+        item
+        for item in list(original.get("warnings") or [])
+        if not str(item).startswith("章节存在未能在本节已引用事实中匹配的数值或日期：")
+    ]
+    warnings.extend(
+        validate_numeric_claims(
+            body.content_markdown.strip(),
+            facts=evidence_facts,
+            citations=citations,
+        )
+    )
     draft = repo.create_chapter_draft(
         report_id=str(original["report_id"]),
         section_code=str(original["section_code"]),
         content_markdown=body.content_markdown.strip(),
-        citations=list(original.get("citations") or []),
+        citations=citations,
         missing_data=list(original.get("missing_data") or []),
-        warnings=list(original.get("warnings") or []),
+        warnings=warnings,
         model_ref="human/edited",
         prompt_version=str(original.get("prompt_version") or "manual-edit"),
         input_snapshot=snapshot,
@@ -4983,6 +4998,16 @@ async def finalize_project_report(
                 and fact.get("fact_version_id")
                 and fact.get("field_code")
             }
+            numeric_warnings = validate_numeric_claims(
+                str(draft.get("content_markdown") or ""),
+                facts=evidence_manifest.get("facts") or [],
+                citations=draft.get("citations") or [],
+            )
+            stored_warnings = set(str(item) for item in draft.get("warnings") or [])
+            if any(item not in stored_warnings for item in numeric_warnings):
+                raise ValueError(
+                    f"section {section['section_code']} has unreviewed numeric or date claims"
+                )
             for citation in draft.get("citations") or []:
                 if not isinstance(citation, dict):
                     raise ValueError(
