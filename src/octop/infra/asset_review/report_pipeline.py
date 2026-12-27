@@ -153,11 +153,16 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
 
         document = Document(io.BytesIO(content))
         blocks = []
+        total_chars = 0
         for index, paragraph in enumerate(document.paragraphs, 1):
-            if paragraph.text.strip():
+            value = paragraph.text
+            if value.strip():
                 blocks.append(
-                    SourceBlock(paragraph.text, {"paragraph": index}, "paragraph")
+                    SourceBlock(value, {"paragraph": index}, "paragraph")
                 )
+                total_chars += len(value)
+                if len(blocks) > _MAX_SOURCE_BLOCKS or total_chars > _MAX_TOTAL_EXTRACTED_CHARS:
+                    raise ValueError("DOCX extracted content exceeds parsing resource limits")
         for table_index, table in enumerate(document.tables, 1):
             for row_index, row in enumerate(table.rows, 1):
                 value = " | ".join(cell.text.strip() for cell in row.cells)
@@ -169,7 +174,12 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
                             "table_row",
                         )
                     )
-        _validate_extracted_blocks(blocks)
+                    total_chars += len(value)
+                    if (
+                        len(blocks) > _MAX_SOURCE_BLOCKS
+                        or total_chars > _MAX_TOTAL_EXTRACTED_CHARS
+                    ):
+                        raise ValueError("DOCX extracted content exceeds parsing resource limits")
         return blocks
     if suffix == ".pdf":
         from pypdf import PdfReader
