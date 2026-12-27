@@ -13,6 +13,7 @@ from octop.infra.asset_review.report_pipeline import (
     extract_source_blocks,
     propose_field_matches,
     render_docx_template,
+    split_candidate_value_and_unit,
     unresolved_docx_variables,
 )
 
@@ -301,3 +302,10 @@ def test_source_extraction_rejects_encrypted_pdf() -> None:
     with pytest.raises(ValueError, match="encrypted source PDF"):
         extract_source_blocks("encrypted.pdf", output.getvalue())
 
+
+
+def test_candidate_value_unit_split_is_lossless_and_conservative() -> None:
+    assert split_candidate_value_and_unit("1,200.50万元") == ("1200.50", "万元")
+    assert split_candidate_value_and_unit("-12.5%") == ("-12.5", "%")
+    assert split_candidate_value_and_unit("2026-06-30") == ("2026-06-30", "")
+    assert split_candidate_value_and_unit("约1200万元") == ("约1200万元", "")
