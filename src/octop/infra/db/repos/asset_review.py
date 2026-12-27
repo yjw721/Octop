@@ -273,8 +273,12 @@ class AssetReviewRepo:
                 raise ValueError("configuration revision offset cannot be negative")
             sql += " LIMIT ? OFFSET ?"
             params.extend((limit, offset))
-        elif type(offset) is not int or offset < 0:
-            raise ValueError("configuration revision offset cannot be negative")
+        else:
+            if type(offset) is not int or offset < 0:
+                raise ValueError("configuration revision offset cannot be negative")
+            if offset:
+                sql += " LIMIT 9223372036854775807 OFFSET ?"
+                params.append(offset)
         with self._db.connect() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()
         return [self._configuration_revision_from_row(row) for row in rows]
@@ -786,8 +790,12 @@ class AssetReviewRepo:
                 raise ValueError("project configuration binding offset cannot be negative")
             sql += " LIMIT ? OFFSET ?"
             params.extend((limit, offset))
-        elif type(offset) is not int or offset < 0:
-            raise ValueError("project configuration binding offset cannot be negative")
+        else:
+            if type(offset) is not int or offset < 0:
+                raise ValueError("project configuration binding offset cannot be negative")
+            if offset:
+                sql += " LIMIT 9223372036854775807 OFFSET ?"
+                params.append(offset)
         with self._db.connect() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()
         bindings = []
