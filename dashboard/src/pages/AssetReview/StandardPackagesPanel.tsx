@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Drawer, Empty, Select, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Check, FileSpreadsheet, RefreshCw, UploadCloud, X } from "lucide-react";
+import { Check, Download, FileSpreadsheet, RefreshCw, UploadCloud, X } from "lucide-react";
 import {
   assetReviewApi,
   type AssetReviewStandardItem,
@@ -146,6 +146,21 @@ export default function StandardPackagesPanel() {
       setItemEvents((current) => ({ ...current, [itemId]: result.items }));
     } catch (error) {
       message.error(error instanceof Error ? error.message : "审核事件加载失败");
+    }
+  };
+
+  const downloadSource = async () => {
+    if (!selected) return;
+    try {
+      const blob = await assetReviewApi.downloadStandardWorkbook(selected.package_id);
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = selected.source_filename;
+      link.click();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "原始工作簿下载失败");
     }
   };
 
@@ -480,6 +495,9 @@ export default function StandardPackagesPanel() {
                     阻断错误 {Number(selected.summary.blocking_error_count ?? 0)}
                   </Tag>
                   <Tag>SHA-256 {selected.source_sha256.slice(0, 12)}…</Tag>
+                  <Button size="small" icon={<Download size={13} />} onClick={() => void downloadSource()}>
+                    下载原始工作簿
+                  </Button>
                 </Space>
                 {selected.status === "draft" ? (
                   <Space wrap style={{ marginBottom: 8 }}>
