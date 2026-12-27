@@ -426,6 +426,27 @@ export interface AssetReviewProjectMemberEvent {
   created_at: number;
 }
 
+export interface AssetReviewFactProposal {
+  proposal_id: string;
+  project_id: string;
+  source_document_id: string;
+  standard_binding_id: string;
+  field_code: string;
+  candidate_value: unknown;
+  subject_key: string;
+  period_key: string;
+  unit: string;
+  matched_alias: string;
+  confidence: number;
+  source_locator: Record<string, unknown>;
+  source_text: string;
+  status: "pending" | "confirmed" | "rejected";
+  fact_version_id?: string | null;
+  review_comment: string;
+  created_at: number;
+  reviewed_at?: number | null;
+}
+
 export interface AssetReviewFact {
   fact_version_id: string;
   fact_key: string;
@@ -963,6 +984,40 @@ export const assetReviewApi = {
     request<void>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/members/${userId}`,
       { method: "DELETE" },
+    ),
+  listFactProposals: (
+    projectId: string,
+    status?: "pending" | "confirmed" | "rejected",
+  ) => {
+    const query = status ? `?status=${encodeURIComponent(status)}` : "";
+    return request<{ items: AssetReviewFactProposal[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/fact-proposals${query}`,
+    );
+  },
+  generateFactProposals: (projectId: string, documentId: string) =>
+    request<{
+      document_id: string;
+      standard_binding_id: string;
+      dictionary_count: number;
+      proposal_count: number;
+      items: AssetReviewFactProposal[];
+      confirmation_policy: string;
+    }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/documents/${encodeURIComponent(documentId)}/fact-proposals`,
+      { method: "POST" },
+    ),
+  reviewFactProposal: (
+    proposalId: string,
+    decision: "confirmed" | "rejected",
+    comment = "",
+  ) =>
+    request<{
+      proposal: AssetReviewFactProposal;
+      events: Array<Record<string, unknown>>;
+      fact: AssetReviewFact | null;
+    }>(
+      `/asset-review/fact-proposals/${encodeURIComponent(proposalId)}/review`,
+      { method: "POST", body: JSON.stringify({ decision, comment }) },
     ),
   listFacts: (projectId: string) =>
     request<{ items: AssetReviewFact[] }>(
