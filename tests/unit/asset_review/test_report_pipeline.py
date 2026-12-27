@@ -475,7 +475,7 @@ def test_final_docx_renderer_preserves_markdown_tables() -> None:
                 "section_name": "财务分析",
                 "ordinal": 2,
                 "content_markdown": (
-                    "核心数据：\\n| 指标 | 金额 |\\n| --- | --- |\\n| 营业收入 | 100万元 |"
+                    "核心数据：\n| 指标 | 金额 |\n| --- | --- |\n| 营业收入 | 100万元 |"
                 ),
             }
         ],
