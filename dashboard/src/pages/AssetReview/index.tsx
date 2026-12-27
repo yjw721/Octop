@@ -608,7 +608,6 @@ export default function AssetReviewPage() {
         <>
           <ProjectConfigurationsPanel
             projectId={selected.project_id}
-            ownerUserId={selected.owner_user_id}
             canManage={selected.member_role === "project_owner" || selected.member_role === "admin"}
           />
           <ProjectMembersPanel
