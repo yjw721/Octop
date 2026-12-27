@@ -19,9 +19,6 @@ class ConfigurationValidationResult:
     validator_version: str
 
 
-
-
-
 def validate_json_schema(
     instance: Any,
     schema: dict[str, Any],
@@ -152,7 +149,11 @@ def validate_json_schema(
             if keyword in schema:
                 limit = schema[keyword]
                 if type(limit) is not int or limit < 0:
-                    add("invalid_schema_constraint", path, f"{keyword} must be a non-negative integer.")
+                    add(
+                        "invalid_schema_constraint",
+                        path,
+                        f"{keyword} must be a non-negative integer.",
+                    )
                 elif not comparison(len(instance), limit):
                     add(f"{keyword}_violated", path, f"String violates {keyword}.")
         if "pattern" in schema:
