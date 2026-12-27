@@ -311,3 +311,55 @@ def test_candidate_value_unit_split_is_lossless_and_conservative() -> None:
     assert split_candidate_value_and_unit("-12.5%") == ("-12.5", "%")
     assert split_candidate_value_and_unit("2026-06-30") == ("2026-06-30", "")
     assert split_candidate_value_and_unit("约1200万元") == ("约1200万元", "")
+
+
+def test_conflict_detection_separates_currency_consolidation_and_units() -> None:
+    conflicts = detect_fact_conflicts(
+        [
+            {
+                "field_code": "REVENUE",
+                "subject_key": "GROUP_A",
+                "period_key": "FY2025",
+                "value": "1200",
+                "unit": "万元",
+                "currency": "CNY",
+                "consolidation_scope": "合并",
+                "source_priority": 90,
+            },
+            {
+                "field_code": "REVENUE",
+                "subject_key": "GROUP_A",
+                "period_key": "FY2025",
+                "value": "1300",
+                "unit": "万元",
+                "currency": "CNY",
+                "consolidation_scope": "合并",
+                "source_priority": 50,
+            },
+            {
+                "field_code": "REVENUE",
+                "subject_key": "GROUP_A",
+                "period_key": "FY2025",
+                "value": "900",
+                "unit": "万元",
+                "currency": "CNY",
+                "consolidation_scope": "母公司",
+                "source_priority": 100,
+            },
+            {
+                "field_code": "REVENUE",
+                "subject_key": "GROUP_A",
+                "period_key": "FY2025",
+                "value": "180",
+                "unit": "万美元",
+                "currency": "USD",
+                "consolidation_scope": "合并",
+                "source_priority": 100,
+            },
+        ]
+    )
+    assert len(conflicts) == 1
+    assert conflicts[0]["currency"] == "CNY"
+    assert conflicts[0]["consolidation_scope"] == "合并"
+    assert conflicts[0]["unit"] == "万元"
+    assert conflicts[0]["source_priority_ceiling"] == 90
