@@ -921,7 +921,7 @@ class AssetReviewRepo:
                 raise ValueError("standard package belongs to a different institution")
             current = conn.execute(
                 "SELECT binding_id, package_id FROM asset_review_project_standard_bindings "
-                "WHERE project_id = ? ORDER BY bound_at DESC, binding_id DESC LIMIT 1",
+                "WHERE project_id = ? ORDER BY binding_sequence DESC LIMIT 1",
                 (project_id,),
             ).fetchone()
             if current is not None and current["package_id"] == package_id:
