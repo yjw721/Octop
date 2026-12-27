@@ -420,6 +420,118 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
         return blocks
     raise ValueError(f"unsupported document type: {suffix or 'unknown'}")
 
+def source_location_matches(
+    locator: Mapping[str, Any],
+    source_location: Any,
+) -> bool:
+    """Match an institution's explicit cell/page/paragraph/table location."""
+    raw = str(source_location or "").strip()
+    if not raw or raw.casefold() in {"不限", "全表", "全文", "any"}:
+        return True
+    value = re.sub(r"\\s+", "", raw).upper()
+    matched = False
+
+    def column_number(column: str) -> int:
+        number = 0
+        for character in column:
+            number = number * 26 + ord(character) - 64
+        return number
+
+    cells = [
+        str(cell).replace("$", "").upper()
+        for cell in (locator.get("cells") or [])
+        if isinstance(cell, str)
+    ]
+    cell_range = re.search(
+        r"([A-Z]{1,3})(\\d+):([A-Z]{1,3})(\\d+)", value
+    )
+    if cell_range:
+        start_col, start_row, end_col, end_row = cell_range.groups()
+        start = (column_number(start_col), int(start_row))
+        end = (column_number(end_col), int(end_row))
+        if not any(
+            (match := re.fullmatch(r"([A-Z]{1,3})(\\d+)", cell))
+            and start[0] <= column_number(match.group(1)) <= end[0]
+            and start[1] <= int(match.group(2)) <= end[1]
+            for cell in cells
+        ):
+            return False
+        matched = True
+    else:
+        cell_refs = re.findall(
+            r"(?<![A-Z0-9])\\$?([A-Z]{1,3})\\$?(\\d+)(?![A-Z0-9])",
+            value,
+        )
+        if cell_refs:
+            expected = {f"{column}{row}" for column, row in cell_refs}
+            if not expected.intersection(cells):
+                return False
+            matched = True
+
+    column_labels = re.findall(
+        r"(?:第)?([A-Z]{1,3})(?:列|COL(?:UMN)?)", value
+    )
+    if column_labels:
+        actual_columns = {
+            match.group(1)
+            for cell in cells
+            if (match := re.fullmatch(r"([A-Z]{1,3})\\d+", cell))
+        }
+        if not set(column_labels).intersection(actual_columns):
+            return False
+        matched = True
+
+    numeric_columns = re.findall(r"第(\\d+)列", value)
+    if numeric_columns:
+        actual_numbers = {
+            column_number(match.group(1))
+            for cell in cells
+            if (match := re.fullmatch(r"([A-Z]{1,3})\\d+", cell))
+        }
+        if not set(map(int, numeric_columns)).intersection(actual_numbers):
+            return False
+        matched = True
+
+    table_match = re.search(
+        r"(?:表格?|TABLE)(?:序号)?(\\d+)|第(\\d+)张表", value
+    )
+    if table_match:
+        expected_table = int(next(group for group in table_match.groups() if group))
+        if int(locator.get("table") or 0) != expected_table:
+            return False
+        matched = True
+
+    row_match = re.search(r"(?:第)?(\\d+)(?:行|ROW)", value)
+    if row_match:
+        if int(locator.get("row") or 0) != int(row_match.group(1)):
+            return False
+        matched = True
+
+    paragraph_match = re.search(
+        r"(?:第)?(\\d+)(?:段落|段|PARAGRAPH)", value
+    )
+    if paragraph_match:
+        paragraph_number = int(
+            locator.get("paragraph")
+            or locator.get("textbox_paragraph")
+            or 0
+        )
+        if paragraph_number != int(paragraph_match.group(1)):
+            return False
+        matched = True
+
+    page_match = re.search(r"(?:第)?(\\d+)(?:页|PAGE)", value)
+    if page_match:
+        if int(locator.get("page") or 0) != int(page_match.group(1)):
+            return False
+        matched = True
+
+    if not matched:
+        section = str(locator.get("section") or "").replace(" ", "").upper()
+        return bool(section and value in section)
+    return True
+
+
 def propose_field_matches(
     blocks: Sequence[SourceBlock],
     dictionary: Sequence[Mapping[str, Any]],
