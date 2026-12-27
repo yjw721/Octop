@@ -258,7 +258,7 @@ def test_text_extraction_stops_at_block_limit_without_building_all_blocks(
         1,
     )
     with pytest.raises(ValueError, match="100,000-block parsing limit"):
-        extract_source_blocks("source.txt", b"first\\nsecond\\nthird")
+        extract_source_blocks("source.txt", b"first\nsecond\nthird")
 
 
 def test_csv_extraction_stops_at_total_text_limit(monkeypatch) -> None:
@@ -269,4 +269,4 @@ def test_csv_extraction_stops_at_total_text_limit(monkeypatch) -> None:
         5,
     )
     with pytest.raises(ValueError, match="20-million-character limit"):
-        extract_source_blocks("source.csv", b"field,value\\nname,abcdef")
+        extract_source_blocks("source.csv", b"field,value\nname,abcdef")
