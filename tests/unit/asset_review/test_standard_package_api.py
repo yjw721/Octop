@@ -299,3 +299,87 @@ async def test_template_event_api_returns_history_and_enforces_project_owner(
         assert error.value.status_code == 404
     finally:
         pool.close()
+
+
+
+@pytest.mark.asyncio
+async def test_standard_package_api_exposes_server_side_pagination(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "standard-package-pagination.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="standard-pagination-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        packages = []
+        for index in range(3):
+            packages.append(
+                repo.create_standard_package(
+                    package_id=f"01ARZ3NDEKTSV4RRFFQ69G5FA{index}",
+                    owner_user_id=owner_id,
+                    name=f"Pagination standards {index}",
+                    source_filename="standards.xlsx",
+                    source_sha256=str(index) * 64,
+                    source_storage_key=f"pagination/{index}.xlsx",
+                    summary={},
+                    items=[
+                        {
+                            "sheet_name": "02_数据字典",
+                            "sheet_role": "dictionary",
+                            "canonical_field_code": f"FIELD_{index}",
+                            "row_number": 2,
+                            "item_key": f"字段编码=FIELD_{index}",
+                            "payload": {"标准字段编码（Field Code）": f"FIELD_{index}"},
+                            "responsibility": [],
+                            "source_status": "",
+                        },
+                        {
+                            "sheet_name": "05_CEL审核规则",
+                            "sheet_role": "cel_rule",
+                            "row_number": 3,
+                            "item_key": f"规则ID=RULE_{index}",
+                            "payload": {"规则ID": f"RULE_{index}"},
+                            "responsibility": [],
+                            "source_status": "",
+                        },
+                    ],
+                    created_by=owner_id,
+                )
+            )
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+
+        page_one = await asset_review.list_standard_packages(
+            limit=2, offset=0, server=server, user=_user(owner_id)
+        )
+        page_two = await asset_review.list_standard_packages(
+            limit=2, offset=2, server=server, user=_user(owner_id)
+        )
+        assert len(page_one["items"]) == 2
+        assert page_one["total"] == 3
+        assert page_one["has_more"] is True
+        assert len(page_two["items"]) == 1
+        assert page_two["has_more"] is False
+
+        detail = await asset_review.get_standard_package(
+            packages[0]["package_id"],
+            limit=1,
+            offset=0,
+            server=server,
+            user=_user(owner_id),
+        )
+        assert len(detail["items"]) == 1
+        assert detail["total"] == 2
+        assert detail["has_more"] is True
+        assert detail["items"][0]["item_id"] != (
+            await asset_review.get_standard_package(
+                packages[0]["package_id"],
+                limit=1,
+                offset=1,
+                server=server,
+                user=_user(owner_id),
+            )
+        )["items"][0]["item_id"]
+    finally:
+        pool.close()
