@@ -737,41 +737,65 @@ def infer_document_scope(
         "单体口径",
         "个别报表口径",
     )
+    def add_candidate(
+        key: str,
+        value: str,
+        block: SourceBlock,
+        match_label: str,
+        source_text: str,
+    ) -> None:
+        if value and not any(
+            item["value"] == value for item in suggestions[key]
+        ):
+            suggestions[key].append(
+                {
+                    "value": value,
+                    "match_label": match_label,
+                    "source_text": source_text,
+                    "source_locator": dict(block.locator),
+                }
+            )
+
     for block in blocks:
         for key, pattern in patterns.items():
             for match in pattern.finditer(block.text):
                 value = match.group(1).strip().strip("。；;，,")
-                if value and not any(
-                    item["value"] == value for item in suggestions[key]
-                ):
-                    suggestions[key].append(
-                        {"value": value, "source_locator": dict(block.locator)}
-                    )
-        currency_values = [
-            currency_codes[match.group(1).upper()]
-            if match.group(1).upper() in currency_codes
-            else currency_codes[match.group(1)]
-            for match in currency_label.finditer(block.text)
-        ]
-        currency_values.extend(
-            currency_codes[match.group(1)]
-            for match in currency_amount.finditer(block.text)
-        )
-        for currency in dict.fromkeys(currency_values):
-            if not any(
-                item["value"] == currency
-                for item in suggestions["currency_candidates"]
-            ):
-                suggestions["currency_candidates"].append(
-                    {"value": currency, "source_locator": dict(block.locator)}
-                )
+                label_end = match.start(1) - match.start(0)
+                match_label = match.group(0)[:label_end].strip(" :：=")
+                add_candidate(key, value, block, match_label, match.group(0))
+        for match in currency_label.finditer(block.text):
+            currency_name = match.group(1)
+            currency_key = currency_name.upper()
+            currency = currency_codes.get(
+                currency_key, currency_codes.get(currency_name, "")
+            )
+            label_end = match.start(1) - match.start(0)
+            match_label = match.group(0)[:label_end].strip(" :：=")
+            add_candidate(
+                "currency_candidates",
+                currency,
+                block,
+                match_label,
+                match.group(0),
+            )
+        for match in currency_amount.finditer(block.text):
+            currency = currency_codes[match.group(1)]
+            add_candidate(
+                "currency_candidates",
+                currency,
+                block,
+                match.group(1),
+                match.group(0),
+            )
         for scope in consolidation_tokens:
-            if scope in block.text and not any(
-                item["value"] == scope
-                for item in suggestions["consolidation_scope_candidates"]
-            ):
-                suggestions["consolidation_scope_candidates"].append(
-                    {"value": scope, "source_locator": dict(block.locator)}
+            match = re.search(re.escape(scope), block.text)
+            if match:
+                add_candidate(
+                    "consolidation_scope_candidates",
+                    scope,
+                    block,
+                    scope,
+                    match.group(0),
                 )
     return {
         **suggestions,
