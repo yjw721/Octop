@@ -25,6 +25,7 @@ def _repo(tmp_path: Path) -> tuple[SqlitePool, AssetReviewRepo]:
                 source_sha256 TEXT NOT NULL,
                 source_storage_key TEXT NOT NULL,
                 import_fingerprint TEXT NOT NULL DEFAULT '',
+                version_number INTEGER NOT NULL DEFAULT 0,
                 status TEXT NOT NULL,
                 summary_json TEXT NOT NULL DEFAULT '{}',
                 created_by INTEGER NOT NULL,
@@ -55,6 +56,8 @@ def _repo(tmp_path: Path) -> tuple[SqlitePool, AssetReviewRepo]:
             CREATE UNIQUE INDEX idx_standard_package_import_fingerprint
                 ON asset_review_standard_packages(owner_user_id, import_fingerprint)
                 WHERE import_fingerprint <> '';
+            CREATE UNIQUE INDEX idx_standard_package_owner_version
+                ON asset_review_standard_packages(owner_user_id, version_number);
             CREATE TABLE asset_review_standard_items (
                 item_id TEXT PRIMARY KEY,
                 package_id TEXT NOT NULL,
@@ -81,12 +84,17 @@ def _package(
     pool: SqlitePool, package_id: str, status: str = "draft", owner_user_id: int = 7
 ) -> None:
     with pool.connect() as conn:
+        version = conn.execute(
+            "SELECT COALESCE(MAX(version_number), 0) + 1 AS next_version "
+            "FROM asset_review_standard_packages WHERE owner_user_id = ?",
+            (owner_user_id,),
+        ).fetchone()["next_version"]
         conn.execute(
             "INSERT INTO asset_review_standard_packages "
             "(package_id, owner_user_id, name, source_filename, source_sha256, "
-            "source_storage_key, status, summary_json, created_by, created_at) "
-            "VALUES (?, ?, ?, 'source.xlsx', 'hash', 'key', ?, '{}', ?, 1)",
-            (package_id, owner_user_id, package_id, status, owner_user_id),
+            "source_storage_key, status, summary_json, created_by, created_at, version_number) "
+            "VALUES (?, ?, ?, 'source.xlsx', 'hash', 'key', ?, '{}', ?, 1, ?)",
+            (package_id, owner_user_id, package_id, status, owner_user_id, version),
         )
 
 
@@ -598,5 +606,51 @@ def test_batch_review_rejects_cross_package_ids_without_partial_changes(tmp_path
             )
         assert repo.get_standard_item("item-in-package")["review_state"] == "pending"
         assert repo.list_standard_item_events("item-in-package") == []
+    finally:
+        pool.close()
+
+
+
+def test_standard_package_versions_increment_per_owner_and_not_across_owners(
+    tmp_path: Path,
+) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        first = repo.create_standard_package(
+            package_id="pkg-version-1",
+            owner_user_id=7,
+            name="Version one",
+            source_filename="one.xlsx",
+            source_sha256="1" * 64,
+            source_storage_key="version/one.xlsx",
+            summary={},
+            items=[],
+            created_by=7,
+        )
+        second = repo.create_standard_package(
+            package_id="pkg-version-2",
+            owner_user_id=7,
+            name="Version two",
+            source_filename="two.xlsx",
+            source_sha256="2" * 64,
+            source_storage_key="version/two.xlsx",
+            summary={},
+            items=[],
+            created_by=7,
+        )
+        other_owner = repo.create_standard_package(
+            package_id="pkg-version-other",
+            owner_user_id=8,
+            name="Other owner version one",
+            source_filename="other.xlsx",
+            source_sha256="3" * 64,
+            source_storage_key="version/other.xlsx",
+            summary={},
+            items=[],
+            created_by=8,
+        )
+        assert first["version_number"] == 1
+        assert second["version_number"] == 2
+        assert other_owner["version_number"] == 1
     finally:
         pool.close()
