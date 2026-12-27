@@ -534,10 +534,12 @@ class AssetReviewRepo:
         binding_id = new_ulid()
         ts = now_ts()
         with self._db.transaction() as conn:
-            project = conn.execute(
-                "SELECT project_id, owner_user_id FROM asset_review_projects WHERE project_id = ?",
-                (project_id,),
-            ).fetchone()
+            project_sql = (
+                "SELECT project_id, owner_user_id FROM asset_review_projects WHERE project_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                project_sql += " FOR SHARE"
+            project = conn.execute(project_sql, (project_id,)).fetchone()
             if project is None:
                 raise ValueError("project not found")
             revision_sql = (
