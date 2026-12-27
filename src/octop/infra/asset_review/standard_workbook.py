@@ -414,7 +414,7 @@ def _validate_xlsx_container(content: bytes) -> None:
                 total_uncompressed += entry.file_size
                 if total_uncompressed > 128 * 1024 * 1024:
                     raise ValueError("工作簿压缩包总解压体积超过安全上限（128 MiB）")
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError) as exc:
         raise ValueError("无法读取 Excel 工作簿，请检查文件是否损坏或格式是否正确") from exc
 
 
