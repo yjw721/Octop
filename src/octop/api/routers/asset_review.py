@@ -1286,11 +1286,15 @@ async def propose_document_facts(
                 if item.matched_alias in config.get("aliases", [])
                 and (
                     not config.get("source_sheet_or_section")
-                    or not source_sheet
-                    or str(config["source_sheet_or_section"]).casefold()
-                    in source_sheet.casefold()
-                    or source_sheet.casefold()
-                    in str(config["source_sheet_or_section"]).casefold()
+                    or (
+                        bool(source_sheet)
+                        and (
+                            str(config["source_sheet_or_section"]).casefold()
+                            in source_sheet.casefold()
+                            or source_sheet.casefold()
+                            in str(config["source_sheet_or_section"]).casefold()
+                        )
+                    )
                 )
             ),
             None,
@@ -1434,21 +1438,25 @@ async def propose_document_facts(
             and bool(mapping.get("source_type_match"))
             and (
                 not source_scope
-                or not (
-                    proposal.source_locator.get("sheet")
-                    or proposal.source_locator.get("section")
+                or (
+                    bool(
+                        proposal.source_locator.get("sheet")
+                        or proposal.source_locator.get("section")
+                    )
+                    and (
+                        source_scope.casefold()
+                        in str(
+                            proposal.source_locator.get("sheet")
+                            or proposal.source_locator.get("section")
+                            or ""
+                        ).casefold()
+                        or str(
+                            proposal.source_locator.get("sheet")
+                            or proposal.source_locator.get("section")
+                            or ""
+                        ).casefold() in source_scope.casefold()
+                    )
                 )
-                or source_scope.casefold()
-                in str(
-                    proposal.source_locator.get("sheet")
-                    or proposal.source_locator.get("section")
-                    or ""
-                ).casefold()
-                or str(
-                    proposal.source_locator.get("sheet")
-                    or proposal.source_locator.get("section")
-                    or ""
-                ).casefold() in source_scope.casefold()
             )
             for proposal in proposals
         )
