@@ -1068,6 +1068,14 @@ def parse_standard_workbook(
             ],
             "sheet_roles": {name: role for name, role in sheet_roles.items() if role is not None},
             "role_coverage": role_coverage,
+            "technical_rule_count": (
+                role_item_counts.get("cel_rule", 0)
+                + role_item_counts.get("calculation_rule", 0)
+            ),
+            "technical_rule_pending_count": (
+                role_item_counts.get("cel_rule", 0)
+                + role_item_counts.get("calculation_rule", 0)
+            ),
             "missing_optional_roles": [
                 role
                 for role in import_profile.sheet_roles
