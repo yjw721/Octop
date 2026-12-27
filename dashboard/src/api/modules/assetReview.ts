@@ -834,6 +834,53 @@ export interface AssetReviewBillingReviewTaskEvent {
   created_at: number;
 }
 
+export type AssetReviewConfigurationStatus =
+  | "draft"
+  | "testing"
+  | "pending_approval"
+  | "published"
+  | "retired";
+
+export interface AssetReviewConfigurationRevision {
+  revision_id: string;
+  owner_user_id: number;
+  config_type: string;
+  config_key: string;
+  version: number;
+  schema_version: number;
+  configuration: Record<string, unknown>;
+  configuration_sha256: string;
+  status: AssetReviewConfigurationStatus;
+  created_by: number;
+  created_at: number;
+  published_by?: number | null;
+  published_at?: number | null;
+  retired_at?: number | null;
+}
+
+export interface AssetReviewConfigurationEvent {
+  event_id: string;
+  revision_id: string;
+  event_type: string;
+  previous_status: string;
+  new_status: string;
+  comment: string;
+  payload: Record<string, unknown>;
+  actor_user_id: number;
+  created_at: number;
+}
+
+export interface AssetReviewConfigurationValidationRun {
+  validation_id: string;
+  revision_id: string;
+  validator_version: string;
+  configuration_sha256: string;
+  status: "passed" | "failed";
+  diagnostics: Array<Record<string, unknown>>;
+  executed_by: number;
+  executed_at: number;
+}
+
 export const assetReviewApi = {
   listProjects: () =>
     request<{ items: AssetReviewProject[] }>("/asset-review/projects"),
@@ -1856,6 +1903,69 @@ export const assetReviewApi = {
       `/asset-review/projects/${encodeURIComponent(projectId)}/billing-analytics${query ? `?${query}` : ""}`,
     );
   },
+  listConfigurationRevisions: (filters: {
+    configType?: string;
+    configKey?: string;
+    ownerUserId?: number;
+  } = {}) => {
+    const params = new URLSearchParams();
+    if (filters.configType) params.set("config_type", filters.configType);
+    if (filters.configKey) params.set("config_key", filters.configKey);
+    if (filters.ownerUserId !== undefined) params.set("owner_user_id", String(filters.ownerUserId));
+    const query = params.toString();
+    return request<{ revisions: AssetReviewConfigurationRevision[] }>(
+      `/asset-review/configurations${query ? `?${query}` : ""}`,
+    );
+  },
+  createConfigurationRevision: (body: {
+    owner_user_id?: number;
+    config_type: string;
+    config_key: string;
+    schema_version: number;
+    configuration: Record<string, unknown>;
+  }) =>
+    request<{ revision: AssetReviewConfigurationRevision }>(
+      "/asset-review/configurations",
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  getConfigurationRevision: (revisionId: string) =>
+    request<{
+      revision: AssetReviewConfigurationRevision;
+      events: AssetReviewConfigurationEvent[];
+      validation_runs: AssetReviewConfigurationValidationRun[];
+    }>(
+      `/asset-review/configurations/${encodeURIComponent(revisionId)}`,
+    ),
+  startConfigurationTesting: (revisionId: string) =>
+    request<{ revision: AssetReviewConfigurationRevision }>(
+      `/asset-review/configurations/${encodeURIComponent(revisionId)}/testing`,
+      { method: "POST" },
+    ),
+  validateConfigurationRevision: (revisionId: string) =>
+    request<{ validation_run: AssetReviewConfigurationValidationRun }>(
+      `/asset-review/configurations/${encodeURIComponent(revisionId)}/validate`,
+      { method: "POST" },
+    ),
+  submitConfigurationForApproval: (revisionId: string, comment = "") =>
+    request<{ revision: AssetReviewConfigurationRevision }>(
+      `/asset-review/configurations/${encodeURIComponent(revisionId)}/submit`,
+      { method: "POST", body: JSON.stringify({ comment }) },
+    ),
+  publishConfigurationRevision: (revisionId: string, comment = "") =>
+    request<{ revision: AssetReviewConfigurationRevision }>(
+      `/asset-review/configurations/${encodeURIComponent(revisionId)}/publish`,
+      { method: "POST", body: JSON.stringify({ comment }) },
+    ),
+  rollbackConfigurationRevision: (revisionId: string) =>
+    request<{ revision: AssetReviewConfigurationRevision }>(
+      `/asset-review/configurations/${encodeURIComponent(revisionId)}/rollback`,
+      { method: "POST" },
+    ),
+  retireConfigurationRevision: (revisionId: string, comment = "") =>
+    request<{ revision: AssetReviewConfigurationRevision }>(
+      `/asset-review/configurations/${encodeURIComponent(revisionId)}/retire`,
+      { method: "POST", body: JSON.stringify({ comment }) },
+    ),
   reviewFact: (
     factVersionId: string,
     decision: "confirmed" | "rejected",
