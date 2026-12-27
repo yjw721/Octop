@@ -781,3 +781,71 @@ def test_imported_professional_rules_start_technically_pending(tmp_path: Path) -
         assert refreshed["technical_passed_count"] == 0
     finally:
         pool.close()
+
+
+
+def test_execution_query_returns_only_active_technically_passed_rules(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        package = repo.create_standard_package(
+            package_id="pkg-executable-rules",
+            owner_user_id=7,
+            name="Executable rules",
+            source_filename="rules.xlsx",
+            source_sha256="e" * 64,
+            source_storage_key="technical/executable.xlsx",
+            summary={},
+            items=[
+                {
+                    "sheet_name": "02_数据字典",
+                    "sheet_role": "dictionary",
+                    "canonical_field_code": "FIELD_A",
+                    "row_number": 2,
+                    "item_key": "字段编码=FIELD_A",
+                    "payload": {"标准字段编码（Field Code）": "FIELD_A"},
+                },
+                {
+                    "sheet_name": "05_CEL审核规则",
+                    "sheet_role": "cel_rule",
+                    "row_number": 2,
+                    "item_key": "规则ID=RULE-001",
+                    "payload": {"规则ID": "RULE-001"},
+                },
+                {
+                    "sheet_name": "06_计算校验规则",
+                    "sheet_role": "calculation_rule",
+                    "row_number": 2,
+                    "item_key": "计算规则ID=CALC-001",
+                    "payload": {"计算规则ID": "CALC-001"},
+                },
+            ],
+            created_by=7,
+        )
+        items = repo.list_standard_package_items(package["package_id"])
+        repo.review_standard_items(
+            package_id=package["package_id"],
+            item_ids=[item["item_id"] for item in items],
+            decision="confirmed",
+            comment="专业确认",
+            reviewed_by=7,
+        )
+        repo.activate_standard_package(package["package_id"], activated_by=7)
+        assert repo.list_executable_standard_rules(package["package_id"]) == []
+
+        with pool.connect() as conn:
+            conn.execute(
+                "UPDATE asset_review_standard_items SET technical_state = 'passed' "
+                "WHERE package_id = ? AND sheet_role = 'cel_rule'",
+                (package["package_id"],),
+            )
+            conn.execute(
+                "UPDATE asset_review_standard_items SET technical_state = 'failed' "
+                "WHERE package_id = ? AND sheet_role = 'calculation_rule'",
+                (package["package_id"],),
+            )
+        executable = repo.list_executable_standard_rules(package["package_id"])
+        assert len(executable) == 1
+        assert executable[0]["sheet_role"] == "cel_rule"
+        assert executable[0]["technical_state"] == "passed"
+    finally:
+        pool.close()
