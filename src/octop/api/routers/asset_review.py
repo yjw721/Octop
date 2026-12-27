@@ -1223,6 +1223,21 @@ async def get_standard_package(
     }
 
 
+@router.get("/standards/packages/{package_id}/compare")
+async def compare_standard_packages(
+    package_id: str,
+    against_package_id: str = Query(..., min_length=1, max_length=128),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    base = _standard_package_or_404(repo, package_id, user)
+    target = _standard_package_or_404(repo, against_package_id, user)
+    if int(base["owner_user_id"]) != int(target["owner_user_id"]):
+        raise HTTPException(status_code=404, detail="standard package not found")
+    return repo.compare_standard_packages(package_id, against_package_id)
+
+
 @router.get("/standards/packages/{package_id}/events")
 async def list_standard_package_events(
     package_id: str,
