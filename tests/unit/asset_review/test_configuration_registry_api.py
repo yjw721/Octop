@@ -104,6 +104,15 @@ async def test_configuration_registry_api_lifecycle_and_project_binding(
             user=admin,
         )
         assert published["revision"]["status"] == "published"
+        project_options = await asset_review.list_project_available_configuration_revisions(
+            project["project_id"],
+            server=server,
+            user=_user(owner_id),
+        )
+        assert any(
+            item["revision_id"] == revision_id
+            for item in project_options["revisions"]
+        )
 
         binding = await asset_review.bind_configuration_to_project(
             project["project_id"],
