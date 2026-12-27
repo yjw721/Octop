@@ -664,6 +664,22 @@ class AssetReviewRepo:
         ):
             raise ValueError("project configuration snapshot integrity check failed")
         result["configuration_snapshot"] = configuration
+        validation_run_id = result.get("validation_run_id")
+        if validation_run_id is not None:
+            with self._db.connect() as conn:
+                validation_run = conn.execute(
+                    "SELECT revision_id, configuration_sha256, status "
+                    "FROM asset_review_configuration_validation_runs "
+                    "WHERE validation_id = ?",
+                    (validation_run_id,),
+                ).fetchone()
+            if (
+                validation_run is None
+                or validation_run["revision_id"] != result["revision_id"]
+                or validation_run["configuration_sha256"] != result["configuration_sha256"]
+                or validation_run["status"] != "passed"
+            ):
+                raise ValueError("project configuration validation evidence is invalid")
         schema_snapshot_value = _decode_json_value(
             result.pop("schema_snapshot_json", None),
             None,
