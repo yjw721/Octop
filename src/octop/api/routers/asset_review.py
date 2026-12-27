@@ -1084,6 +1084,52 @@ async def propose_document_facts(
                 "field_name": next(iter(aliases), code),
                 "aliases": aliases,
             })
+        dictionary_by_code = {
+            item["field_code"]: item for item in dictionary
+        }
+        mapping_items = []
+        offset = 0
+        while True:
+            page = repo.list_standard_package_items(
+                package_id, sheet_role="field_mapping", limit=500, offset=offset
+            )
+            mapping_items.extend(page)
+            if len(page) < 500:
+                break
+            offset += len(page)
+            if offset >= 10_000:
+                raise ValueError("institution field mappings exceed 10,000 items")
+        mapping_target_columns = WorkbookImportProfile().mapping_target_columns
+        source_name_tokens = (
+            "源字段", "原字段", "系统字段", "源名称", "原名称",
+            "source field", "source name", "alias",
+        )
+        for mapping in mapping_items:
+            if mapping.get("review_state") != "confirmed":
+                continue
+            payload = mapping.get("payload") or {}
+            if not isinstance(payload, dict):
+                continue
+            target_code = next(
+                (
+                    str(payload.get(column) or "").strip()
+                    for column in mapping_target_columns
+                    if str(payload.get(column) or "").strip()
+                ),
+                "",
+            )
+            target = dictionary_by_code.get(target_code)
+            if target is None:
+                continue
+            for key, value in payload.items():
+                if not any(token in str(key).casefold() for token in source_name_tokens):
+                    continue
+                if isinstance(value, str):
+                    target["aliases"].extend(
+                        part.strip()
+                        for part in value.replace("；", ";").replace("，", ";").split(";")
+                        if part.strip()
+                    )
         proposals = propose_field_matches(
             [
                 SourceBlock(
