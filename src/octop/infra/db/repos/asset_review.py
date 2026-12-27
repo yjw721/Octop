@@ -1366,6 +1366,30 @@ class AssetReviewRepo:
         if row is None:
             return None
         result = dict(row)
+        with self._db.connect() as conn:
+            revision = conn.execute(
+                "SELECT * FROM asset_review_fact_proposal_revisions "
+                "WHERE proposal_id = ? ORDER BY revision_number DESC LIMIT 1",
+                (proposal_id,),
+            ).fetchone()
+        if revision is not None:
+            revision_data = dict(revision)
+            result["revision_number"] = revision_data["revision_number"]
+            for key in (
+                "candidate_value_json",
+                "subject_key",
+                "period_key",
+                "unit",
+                "currency",
+                "consolidation_scope",
+                "source_priority",
+                "scope_metadata_json",
+            ):
+                result[key] = revision_data[key]
+            result["revision_rationale"] = revision_data["rationale"]
+        else:
+            result["revision_number"] = 0
+            result["revision_rationale"] = ""
         result["candidate_value"] = _decode_json_value(
             result.pop("candidate_value_json"), None
         )
@@ -1376,6 +1400,88 @@ class AssetReviewRepo:
             result.pop("scope_metadata_json"), {}
         )
         return result
+
+    def revise_fact_proposal(
+        self,
+        proposal_id: str,
+        *,
+        candidate_value: Any,
+        subject_key: str,
+        period_key: str,
+        unit: str,
+        currency: str,
+        consolidation_scope: str,
+        source_priority: int,
+        scope_metadata: dict[str, Any],
+        rationale: str,
+        actor_user_id: int,
+    ) -> dict[str, Any] | None:
+        """Append a professional correction while keeping the original proposal immutable."""
+        if not rationale.strip():
+            raise ValueError("proposal revision rationale is required")
+        if not 0 <= source_priority <= 1000:
+            raise ValueError("source priority must be between zero and one thousand")
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            proposal_sql = (
+                "SELECT status FROM asset_review_fact_proposals WHERE proposal_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                proposal_sql += " FOR UPDATE"
+            proposal = conn.execute(proposal_sql, (proposal_id,)).fetchone()
+            if proposal is None:
+                return None
+            if proposal["status"] != "pending":
+                raise ValueError("only pending fact proposals can be revised")
+            latest = conn.execute(
+                "SELECT COALESCE(MAX(revision_number), 0) AS current_revision "
+                "FROM asset_review_fact_proposal_revisions WHERE proposal_id = ?",
+                (proposal_id,),
+            ).fetchone()
+            revision_number = int(latest["current_revision"]) + 1
+            conn.execute(
+                "INSERT INTO asset_review_fact_proposal_revisions "
+                "(revision_id, proposal_id, revision_number, candidate_value_json, "
+                "subject_key, period_key, unit, currency, consolidation_scope, "
+                "source_priority, scope_metadata_json, rationale, actor_user_id, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    new_ulid(),
+                    proposal_id,
+                    revision_number,
+                    json.dumps(candidate_value, ensure_ascii=False, allow_nan=False),
+                    subject_key,
+                    period_key,
+                    unit,
+                    currency,
+                    consolidation_scope,
+                    source_priority,
+                    json.dumps(scope_metadata, ensure_ascii=False, sort_keys=True),
+                    rationale.strip(),
+                    actor_user_id,
+                    ts,
+                ),
+            )
+        return self.get_fact_proposal(proposal_id)
+
+    def list_fact_proposal_revisions(self, proposal_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_fact_proposal_revisions "
+                "WHERE proposal_id = ? ORDER BY revision_number DESC",
+                (proposal_id,),
+            ).fetchall()
+        revisions = []
+        for row in rows:
+            revision = dict(row)
+            revision["candidate_value"] = _decode_json_value(
+                revision.pop("candidate_value_json"), None
+            )
+            revision["scope_metadata"] = _decode_json_value(
+                revision.pop("scope_metadata_json"), {}
+            )
+            revisions.append(revision)
+        return revisions
 
     def list_fact_proposals(
         self, project_id: str, *, status: str | None = None
@@ -1422,6 +1528,12 @@ class AssetReviewRepo:
                 return None
             if proposal["status"] != "pending":
                 raise ValueError("only pending fact proposals can be reviewed")
+            revision = conn.execute(
+                "SELECT * FROM asset_review_fact_proposal_revisions "
+                "WHERE proposal_id = ? ORDER BY revision_number DESC LIMIT 1",
+                (proposal_id,),
+            ).fetchone()
+            effective = revision or proposal
             fact_version_id = None
             if decision == "confirmed":
                 source_sql = (
@@ -1436,7 +1548,7 @@ class AssetReviewRepo:
                     raise ValueError("proposal source document no longer belongs to project")
                 fact_version_id = new_ulid()
                 fact_key = new_ulid()
-                value = _decode_json_value(proposal["candidate_value_json"], None)
+                value = _decode_json_value(effective["candidate_value_json"], None)
                 conn.execute(
                     "INSERT INTO asset_review_fact_versions "
                     "(fact_version_id, project_id, fact_key, version, field_code, "
@@ -1446,12 +1558,12 @@ class AssetReviewRepo:
                     "VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         fact_version_id, proposal["project_id"], fact_key,
-                        proposal["field_code"], proposal["subject_key"],
-                        proposal["period_key"],
+                        proposal["field_code"], effective["subject_key"],
+                        effective["period_key"],
                         json.dumps(value, ensure_ascii=False, allow_nan=False),
-                        proposal["unit"], proposal["currency"],
-                        proposal["consolidation_scope"], proposal["source_priority"],
-                        proposal["scope_metadata_json"], proposal["source_document_id"],
+                        effective["unit"], effective["currency"],
+                        effective["consolidation_scope"], effective["source_priority"],
+                        effective["scope_metadata_json"], proposal["source_document_id"],
                         proposal["source_locator_json"], reviewed_by, ts,
                     ),
                 )
