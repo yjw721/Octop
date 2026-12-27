@@ -125,11 +125,11 @@ def apply_confirmed_field_mapping(
 
     if "日期" in data_type_rule and "iso8601" in data_type_rule.casefold():
         date_patterns = (
-            (r"^(\d{4})年(\d{1,2})月(\d{1,2})日?$",),
-            (r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$",),
+            r"^(\d{4})年(\d{1,2})月(\d{1,2})日?$",
+            r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$",
         )
         normalized_date = None
-        for (pattern,) in date_patterns:
+        for pattern in date_patterns:
             match = re.fullmatch(pattern, result_value)
             if match:
                 year, month, day = (int(part) for part in match.groups())
@@ -353,8 +353,12 @@ def propose_field_matches(
 ) -> list[ExtractionProposal]:
     """Suggest pending facts from configured text labels and confirmed table mappings."""
     proposals: list[ExtractionProposal] = []
-    table_rows: dict[str, list[tuple[SourceBlock, list[str], list[str]]]] = defaultdict(list)
-    docx_table_rows: dict[int, list[tuple[SourceBlock, list[str]]]] = defaultdict(list)
+    table_rows: dict[
+        str, list[tuple[SourceBlock, list[str], list[str]]]
+    ] = defaultdict(list)
+    docx_table_rows: dict[
+        int, list[tuple[SourceBlock, list[str]]]
+    ] = defaultdict(list)
     for block in blocks:
         locator = block.locator
         if block.block_type == "table_row" and locator.get("table") is not None:
@@ -399,7 +403,11 @@ def propose_field_matches(
         ]
         aliases.extend(field.get("aliases") or [])
         normalized_aliases = sorted(
-            {str(alias).strip() for alias in aliases if alias and len(str(alias).strip()) >= 2},
+            {
+                str(alias).strip()
+                for alias in aliases
+                if alias and len(str(alias).strip()) >= 2
+            },
             key=len,
             reverse=True,
         )
@@ -409,8 +417,10 @@ def propose_field_matches(
             for config in mapping_configs
             if isinstance(config, Mapping)
         ]
-        header_mode = any("表头匹配" in method or "header match" in method.casefold()
-                          for method in extraction_methods)
+        header_mode = any(
+            "表头匹配" in method or "header match" in method.casefold()
+            for method in extraction_methods
+        )
         row_label_mode = any(
             "行标签匹配" in method or "row label" in method.casefold()
             for method in extraction_methods
@@ -440,7 +450,10 @@ def propose_field_matches(
                         seen.add(key)
                     break
 
-                if block.block_type == "table_row" and block.locator.get("table") is not None:
+                if (
+                    block.block_type == "table_row"
+                    and block.locator.get("table") is not None
+                ):
                     try:
                         table_id = int(block.locator["table"])
                     except (TypeError, ValueError):
@@ -455,8 +468,13 @@ def propose_field_matches(
                         if header_mode:
                             row_number = int(block.locator.get("row") or 0)
                             for alias_index in alias_indexes:
-                                for value_block, value_cells in docx_table_rows.get(table_id, []):
-                                    if int(value_block.locator.get("row") or 0) <= row_number:
+                                for value_block, value_cells in docx_table_rows.get(
+                                    table_id, []
+                                ):
+                                    if (
+                                        int(value_block.locator.get("row") or 0)
+                                        <= row_number
+                                    ):
                                         continue
                                     if alias_index >= len(value_cells):
                                         continue
