@@ -4645,6 +4645,33 @@ async def publish_configuration_revision(
     return {"revision": result}
 
 
+@router.post("/configurations/{revision_id}/retire")
+async def retire_configuration_revision(
+    revision_id: str,
+    body: ConfigurationLifecycleComment,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="administrator access required")
+    repo = _repo(server)
+    revision = repo.get_configuration_revision(revision_id)
+    if revision is None or (
+        not user.is_admin and int(revision["owner_user_id"]) != user.id
+    ):
+        raise HTTPException(status_code=404, detail="configuration revision not found")
+    try:
+        result = repo.transition_configuration_revision(
+            revision_id,
+            target_status="retired",
+            actor_user_id=user.id,
+            comment=body.comment,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"revision": result}
+
+
 @router.post("/configurations/{revision_id}/rollback", status_code=201)
 async def rollback_configuration_revision(
     revision_id: str,
