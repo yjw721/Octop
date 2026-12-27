@@ -7,6 +7,7 @@ from openpyxl import Workbook
 
 from octop.infra.asset_review.report_pipeline import (
     SourceBlock,
+    apply_confirmed_field_mapping,
     assemble_report_context,
     build_render_values,
     detect_fact_conflicts,
