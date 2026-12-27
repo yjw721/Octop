@@ -284,10 +284,10 @@ class WorkflowRecoveryApprovalDecision(BaseModel):
 
 
 class ConfigurationRevisionCreate(BaseModel):
-    owner_user_id: int | None = Field(default=None, ge=1)
+    owner_user_id: int | None = Field(default=None, ge=1, strict=True)
     config_type: str = Field(min_length=1, max_length=128)
     config_key: str = Field(min_length=1, max_length=200)
-    schema_version: int = Field(ge=1)
+    schema_version: int = Field(ge=1, strict=True)
     configuration: dict[str, Any]
 
 
