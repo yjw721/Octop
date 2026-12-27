@@ -107,6 +107,8 @@ class ConfigurationService:
         source = self._repository.get_configuration_revision(source_revision_id)
         if source is None:
             raise ValueError("source configuration revision not found")
+        if source["status"] not in {"published", "retired"}:
+            raise ValueError("rollback source must be a published or retired revision")
         return self._repository.create_configuration_revision(
             owner_user_id=int(source["owner_user_id"]),
             config_type=str(source["config_type"]),
