@@ -633,6 +633,14 @@ def _validate_document(filename: str, content: bytes) -> None:
             ) from exc
 
 
+def _public_document_metadata(document: dict[str, Any]) -> dict[str, Any]:
+    """Exclude internal parser lease/fencing fields from API responses."""
+    payload = dict(document)
+    payload.pop("parse_claim_token", None)
+    payload.pop("parse_claimed_at", None)
+    return payload
+
+
 def _document_or_404(repo: AssetReviewRepo, document_id: str, user: User) -> dict[str, Any]:
     document = repo.get_document(document_id)
     if document is None:
@@ -726,7 +734,7 @@ async def upload_project_document(
     except Exception:
         delete_document_files(document_id)
         raise
-    return {"document": document}
+    return {"document": _public_document_metadata(document)}
 
 
 @router.get("/projects/{project_id}/documents")
@@ -737,7 +745,12 @@ async def list_project_documents(
 ) -> dict[str, Any]:
     repo = _repo(server)
     _project_or_404(repo, project_id, user)
-    return {"items": repo.list_documents(project_id)}
+    return {
+        "items": [
+            _public_document_metadata(item)
+            for item in repo.list_documents(project_id)
+        ]
+    }
 
 
 @router.get("/documents/{document_id}/download")
