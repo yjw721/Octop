@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Drawer, Empty, Modal, Select, Space, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Drawer, Empty, Input, Modal, Select, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Check, Download, FileSpreadsheet, RefreshCw, UploadCloud, X } from "lucide-react";
 import {
@@ -31,6 +31,13 @@ export default function StandardPackagesPanel() {
   const [itemEvents, setItemEvents] = useState<Record<string, AssetReviewStandardItemEvent[]>>({});
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const [bulkReviewing, setBulkReviewing] = useState(false);
+  const [rejectTarget, setRejectTarget] = useState<
+    | { kind: "single"; item: AssetReviewStandardItem }
+    | { kind: "batch"; itemIds: string[] }
+    | null
+  >(null);
+  const [rejectComment, setRejectComment] = useState("");
+  const [rejecting, setRejecting] = useState(false);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -200,11 +207,16 @@ export default function StandardPackagesPanel() {
     item: AssetReviewStandardItem,
     decision: "confirmed" | "rejected",
   ) => {
+    if (decision === "rejected") {
+      setRejectTarget({ kind: "single", item });
+      setRejectComment("");
+      return;
+    }
     try {
       await assetReviewApi.reviewStandardItem(
         item.item_id,
-        decision,
-        decision === "confirmed" ? "机构专业人员确认" : "退回机构补充或修订",
+        "confirmed",
+        "机构专业人员确认",
       );
       setItemEvents((current) => {
         const next = { ...current };
@@ -214,7 +226,7 @@ export default function StandardPackagesPanel() {
       if (selected) await loadPackage(selected.package_id);
       await loadItemEvents(item.item_id);
       await loadPackages();
-      message.success(decision === "confirmed" ? "数据项已确认" : "数据项已退回");
+      message.success("数据项已确认");
     } catch (error) {
       message.error(error instanceof Error ? error.message : "数据项审核失败");
     }
@@ -222,22 +234,62 @@ export default function StandardPackagesPanel() {
 
   const reviewSelectedItems = async (decision: "confirmed" | "rejected") => {
     if (!selected || selectedItemIds.length === 0) return;
+    if (decision === "rejected") {
+      setRejectTarget({ kind: "batch", itemIds: [...selectedItemIds] });
+      setRejectComment("");
+      return;
+    }
     setBulkReviewing(true);
     try {
       const result = await assetReviewApi.reviewStandardItems(
         selected.package_id,
         selectedItemIds,
-        decision,
-        decision === "confirmed" ? "批量专业确认" : "批量退回补充或修订",
+        "confirmed",
+        "批量专业确认",
       );
       setSelectedItemIds([]);
       await loadPackage(selected.package_id);
       await loadPackages();
-      message.success(`已${decision === "confirmed" ? "确认" : "退回"} ${result.reviewed_count} 条数据`);
+      message.success(`已确认 ${result.reviewed_count} 条数据`);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "批量审核失败");
     } finally {
       setBulkReviewing(false);
+    }
+  };
+
+  const submitRejection = async () => {
+    if (!rejectTarget || !rejectComment.trim() || !selected) return;
+    setRejecting(true);
+    try {
+      if (rejectTarget.kind === "single") {
+        const item = rejectTarget.item;
+        await assetReviewApi.reviewStandardItem(item.item_id, "rejected", rejectComment.trim());
+        setItemEvents((current) => {
+          const next = { ...current };
+          delete next[item.item_id];
+          return next;
+        });
+        await loadPackage(selected.package_id);
+        await loadItemEvents(item.item_id);
+      } else {
+        const result = await assetReviewApi.reviewStandardItems(
+          selected.package_id,
+          rejectTarget.itemIds,
+          "rejected",
+          rejectComment.trim(),
+        );
+        setSelectedItemIds([]);
+        await loadPackage(selected.package_id);
+        message.success(`已退回 ${result.reviewed_count} 条数据`);
+      }
+      await loadPackages();
+      setRejectTarget(null);
+      setRejectComment("");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "退回数据项失败");
+    } finally {
+      setRejecting(false);
     }
   };
 
@@ -349,6 +401,33 @@ export default function StandardPackagesPanel() {
 
   return (
     <>
+      <Modal
+        title="退回机构补充或修订"
+        open={rejectTarget !== null}
+        okText="确认退回"
+        cancelText="取消"
+        confirmLoading={rejecting}
+        okButtonProps={{ disabled: !rejectComment.trim() }}
+        onCancel={() => {
+          setRejectTarget(null);
+          setRejectComment("");
+        }}
+        onOk={() => void submitRejection()}
+      >
+        <Typography.Paragraph>
+          {rejectTarget?.kind === "batch"
+            ? `将退回所选 ${rejectTarget.itemIds.length} 条记录。`
+            : "请说明该数据项需要补充或修订的原因。"}
+        </Typography.Paragraph>
+        <Input.TextArea
+          rows={4}
+          maxLength={4000}
+          showCount
+          value={rejectComment}
+          onChange={(event) => setRejectComment(event.target.value)}
+          placeholder="填写具体退回原因、缺失材料或需要修订的内容"
+        />
+      </Modal>
       <Modal
         title="机构标准版本差异比较"
         open={compareOpen}
