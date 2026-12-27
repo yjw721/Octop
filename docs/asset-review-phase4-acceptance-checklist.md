@@ -76,7 +76,7 @@
 本轮新增测试代码已提交，但当前执行环境未挂载仓库，GitHub Actions 对最新提交没有可核验的运行记录。因此不能将新增测试描述为已运行通过。需在具备仓库源码和依赖的 CI/开发环境中执行：
 
 ```bash
-pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_fact_source_provenance_api.py tests/unit/asset_review/test_fact_proposals.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_report_workflow_api.py tests/unit/asset_review/test_report_finalization_api.py tests/unit/asset_review/test_chapter_writer.py
+pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_document_storage.py tests/unit/asset_review/test_fact_source_provenance_api.py tests/unit/asset_review/test_fact_proposals.py tests/unit/asset_review/test_document_parse_agent.py tests/unit/asset_review/test_template_registry.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_report_workflow_api.py tests/unit/asset_review/test_report_finalization_api.py tests/unit/asset_review/test_chapter_writer.py
 ```
 
 同时执行 `pytest tests/integration/test_asset_review_postgres_migrations.py` 验证 PostgreSQL 16 的 033–079 迁移，再执行完整后端测试、Dashboard TypeScript 检查及生产构建，并使用机构原始 DOCX/XLSX/PDF 样本开展端到端回归。新增解析幂等、并发认领、租约过期 fencing 和瞬时 I/O 重试测试必须纳入本阶段专项测试。
