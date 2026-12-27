@@ -61,3 +61,27 @@ DROP TRIGGER IF EXISTS trg_asset_review_project_config_bindings_immutable
 CREATE TRIGGER trg_asset_review_project_config_bindings_immutable
 BEFORE UPDATE OR DELETE ON asset_review_project_config_bindings
 FOR EACH ROW EXECUTE FUNCTION asset_review_reject_configuration_mutation();
+
+CREATE OR REPLACE FUNCTION asset_review_reject_configuration_revision_mutation()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$ BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'configuration revision content is immutable';
+  END IF;
+  IF NEW.owner_user_id IS DISTINCT FROM OLD.owner_user_id
+    OR NEW.config_type IS DISTINCT FROM OLD.config_type
+    OR NEW.config_key IS DISTINCT FROM OLD.config_key
+    OR NEW.version IS DISTINCT FROM OLD.version
+    OR NEW.schema_version IS DISTINCT FROM OLD.schema_version
+    OR NEW.configuration_json IS DISTINCT FROM OLD.configuration_json
+    OR NEW.configuration_sha256 IS DISTINCT FROM OLD.configuration_sha256
+    OR NEW.created_by IS DISTINCT FROM OLD.created_by
+    OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    RAISE EXCEPTION 'configuration revision content is immutable';
+  END IF;
+  RETURN NEW;
+END; $$;
+DROP TRIGGER IF EXISTS trg_asset_review_configuration_revisions_immutable
+  ON asset_review_configuration_revisions;
+CREATE TRIGGER trg_asset_review_configuration_revisions_immutable
+BEFORE UPDATE OR DELETE ON asset_review_configuration_revisions
+FOR EACH ROW EXECUTE FUNCTION asset_review_reject_configuration_revision_mutation();
