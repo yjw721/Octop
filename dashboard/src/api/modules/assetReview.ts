@@ -1044,12 +1044,6 @@ export const assetReviewApi = {
           source_text: string;
           source_locator: Record<string, unknown>;
         }>;
-        client_name_candidates: Array<{
-          value: string;
-          matched_label: string;
-          source_text: string;
-          source_locator: Record<string, unknown>;
-        }>;
         period_candidates: Array<{
           value: string;
           matched_label: string;
