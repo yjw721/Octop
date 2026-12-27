@@ -63,6 +63,7 @@ from octop.infra.asset_review.report_pipeline import (
     SourceBlock,
     apply_confirmed_field_mapping,
     extract_source_blocks,
+    infer_document_scope,
     propose_field_matches,
     render_docx_template,
     render_docx_with_chapter_sections,
@@ -1211,18 +1212,17 @@ async def propose_document_facts(
                     config["sample_file_id"] = str(value or "")
             mapping_configs_by_code[target_code].append(config)
             target.setdefault("mapping_configs", []).append(config)
-        proposals = propose_field_matches(
-            [
-                SourceBlock(
-                    str(block.get("text") or ""),
-                    dict(block.get("locator") or {}),
-                    str(block.get("block_type") or "text"),
-                )
-                for block in blocks
-                if isinstance(block, dict)
-            ],
-            dictionary,
-        )
+        source_blocks = [
+            SourceBlock(
+                str(block.get("text") or ""),
+                dict(block.get("locator") or {}),
+                str(block.get("block_type") or "text"),
+            )
+            for block in blocks
+            if isinstance(block, dict)
+        ]
+        proposals = propose_field_matches(source_blocks, dictionary)
+        scope_suggestions = infer_document_scope(source_blocks)
     except (OSError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -1345,6 +1345,7 @@ async def propose_document_facts(
         "standard_binding_id": binding["binding_id"],
         "dictionary_count": len(dictionary),
         "proposal_count": len(persisted),
+        "scope_suggestions": scope_suggestions,
         "items": persisted,
         "confirmation_policy": (
             "proposals are persisted as pending; only professional confirmation "
