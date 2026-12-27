@@ -212,7 +212,7 @@ async def test_fact_proposals_require_parsed_project_document(
 async def test_document_parse_endpoint_reuses_verified_extraction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pool, repo, server, user_id, project_id, document_id = _fact_context(
+    pool, repo, server, user_id, _project_id, document_id = _fact_context(
         tmp_path, monkeypatch
     )
     try:
@@ -240,7 +240,7 @@ async def test_document_parse_endpoint_reuses_verified_extraction(
 async def test_document_parse_endpoint_marks_success_and_retries_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pool, repo, server, user_id, project_id, document_id = _fact_context(
+    pool, repo, server, user_id, _project_id, document_id = _fact_context(
         tmp_path, monkeypatch
     )
     try:
