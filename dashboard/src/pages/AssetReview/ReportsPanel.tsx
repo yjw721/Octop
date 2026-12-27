@@ -302,6 +302,8 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
   const columns: ColumnsType<AssetReviewReport> = useMemo(() => [
     { title: "报告模板", dataIndex: "template_name" },
     { title: "版本", dataIndex: "version", width: 80, render: (value: number) => `v${value}` },
+    { title: "币种", dataIndex: "currency", width: 80 },
+    { title: "合并口径", dataIndex: "consolidation_scope", width: 120 },
     { title: "已确认事实", dataIndex: ["generation_summary", "confirmed_fact_count"], width: 110 },
     {
       title: "变量填充",
