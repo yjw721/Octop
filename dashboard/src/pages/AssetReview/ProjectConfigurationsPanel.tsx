@@ -406,7 +406,9 @@ export default function ProjectConfigurationsPanel({
               <Typography.Text code copyable>{standardBinding.source_sha256}</Typography.Text>
             </Descriptions.Item>
             <Descriptions.Item label="解析配置 SHA-256" span={2}>
-              <Typography.Text code copyable>{standardBinding.profile_sha256 || "未记录"}</Typography.Text>
+              <Typography.Text code copyable>
+                {standardBinding.profile_sha256 || "未记录"}
+              </Typography.Text>
             </Descriptions.Item>
           </Descriptions>
         ) : (
@@ -536,7 +538,14 @@ export default function ProjectConfigurationsPanel({
               ),
             },
           ]}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无标准版本绑定历史" /> }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="暂无标准版本绑定历史"
+              />
+            ),
+          }}
         />
         {hasMoreStandardBindings ? (
           <div style={{ display: "flex", justifyContent: "center", marginTop: 12 }}>
@@ -564,7 +573,9 @@ export default function ProjectConfigurationsPanel({
                 <Typography.Text code copyable>{standardBindingDetail.binding_id}</Typography.Text>
               </Descriptions.Item>
               <Descriptions.Item label="快照 SHA-256" span={2}>
-                <Typography.Text code copyable>{standardBindingDetail.snapshot_sha256}</Typography.Text>
+                <Typography.Text code copyable>
+                  {standardBindingDetail.snapshot_sha256}
+                </Typography.Text>
               </Descriptions.Item>
               <Descriptions.Item label="绑定动作">
                 {standardBindingDetail.binding_action}
