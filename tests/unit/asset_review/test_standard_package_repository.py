@@ -531,3 +531,72 @@ def test_standard_package_and_item_lists_are_server_paginated(tmp_path: Path) ->
         assert repo.count_standard_package_items("pkg-page-0", sheet_role="dictionary") == 2
     finally:
         pool.close()
+
+
+
+def test_batch_review_is_atomic_and_records_per_item_events(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-batch-review")
+        with pool.connect() as conn:
+            conn.executemany(
+                "INSERT INTO asset_review_standard_items "
+                "(item_id, package_id, sheet_name, sheet_role, row_number, item_key, "
+                "payload_json, review_state, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, '{}', 'pending', 1)",
+                [
+                    ("item-batch-a", "pkg-batch-review", "02_数据字典", "dictionary", 2, "FIELD_A"),
+                    ("item-batch-b", "pkg-batch-review", "03_字段映射", "field_mapping", 3, "MAP_A"),
+                ],
+            )
+        reviewed = repo.review_standard_items(
+            package_id="pkg-batch-review",
+            item_ids=["item-batch-a", "item-batch-b"],
+            decision="confirmed",
+            comment="批量确认",
+            reviewed_by=7,
+        )
+        assert [item["review_state"] for item in reviewed] == ["confirmed", "confirmed"]
+        assert len(repo.list_standard_item_events("item-batch-a")) == 1
+        assert len(repo.list_standard_item_events("item-batch-b")) == 1
+
+        with pytest.raises(ValueError, match="must be unique"):
+            repo.review_standard_items(
+                package_id="pkg-batch-review",
+                item_ids=["item-batch-a", "item-batch-a"],
+                decision="rejected",
+                comment="重复 ID",
+                reviewed_by=7,
+            )
+        assert repo.get_standard_item("item-batch-a")["review_state"] == "confirmed"
+    finally:
+        pool.close()
+
+
+def test_batch_review_rejects_cross_package_ids_without_partial_changes(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-batch-owner")
+        _package(pool, "pkg-batch-other", owner_user_id=8)
+        with pool.connect() as conn:
+            conn.executemany(
+                "INSERT INTO asset_review_standard_items "
+                "(item_id, package_id, sheet_name, row_number, item_key, payload_json, "
+                "review_state, created_at) VALUES (?, ?, ?, ?, ?, '{}', 'pending', 1)",
+                [
+                    ("item-in-package", "pkg-batch-owner", "dictionary", 1, "FIELD_A"),
+                    ("item-outside", "pkg-batch-other", "dictionary", 1, "FIELD_B"),
+                ],
+            )
+        with pytest.raises(LookupError, match="not found in this package"):
+            repo.review_standard_items(
+                package_id="pkg-batch-owner",
+                item_ids=["item-in-package", "item-outside"],
+                decision="confirmed",
+                comment="批量确认",
+                reviewed_by=7,
+            )
+        assert repo.get_standard_item("item-in-package")["review_state"] == "pending"
+        assert repo.list_standard_item_events("item-in-package") == []
+    finally:
+        pool.close()
