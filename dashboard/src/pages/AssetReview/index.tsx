@@ -7,6 +7,7 @@ import {
   Empty,
   Form,
   Input,
+  InputNumber,
   Modal,
   Space,
   Select,
@@ -942,7 +943,7 @@ export default function AssetReviewPage() {
             <Input maxLength={128} placeholder="例如 合并口径、母公司口径" />
           </Form.Item>
           <Form.Item name="source_priority" label="来源优先级">
-            <Input type="number" min={0} max={1000} />
+            <InputNumber min={0} max={1000} style={{ width: "100%" }} />
           </Form.Item>
           <Form.Item name="source_document_id" label="来源资料">
             <Select
