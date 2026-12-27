@@ -87,6 +87,8 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
   const [mappingForm] = Form.useForm<MappingForm>();
   const templateRequestId = useRef(0);
   const detailRequestId = useRef(0);
+  const activeProjectIdRef = useRef(projectId);
+  activeProjectIdRef.current = projectId;
 
   const docxOptions = useMemo(
     () => documents
@@ -146,18 +148,21 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
   };
 
   const registerTemplate = async (values: RegisterForm) => {
+    const requestedProjectId = projectId;
     setSaving(true);
     try {
-      const result = await assetReviewApi.registerReportTemplate(projectId, {
+      const result = await assetReviewApi.registerReportTemplate(requestedProjectId, {
         ...values,
         template_code: values.template_code.trim(),
         name: values.name.trim(),
         business_type: values.business_type.trim(),
         report_type: values.report_type.trim(),
       });
+      if (activeProjectIdRef.current !== requestedProjectId) return;
       setRegisterOpen(false);
       registerForm.resetFields();
       await loadTemplates();
+      if (activeProjectIdRef.current !== requestedProjectId) return;
       await openDetail(result.template);
       message.success("模板已登记为草稿，变量需要逐项确认");
     } catch (error) {
