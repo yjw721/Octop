@@ -39,6 +39,12 @@ export default function StandardPackagesPanel() {
   const [preview, setPreview] = useState<
     Awaited<ReturnType<typeof assetReviewApi.previewStandardWorkbook>> | null
   >(null);
+  const [compareTargetId, setCompareTargetId] = useState<string>();
+  const [comparison, setComparison] = useState<
+    Awaited<ReturnType<typeof assetReviewApi.compareStandardPackages>> | null
+  >(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const [activating, setActivating] = useState(false);
 
   const loadPackages = useCallback(async () => {
@@ -232,6 +238,23 @@ export default function StandardPackagesPanel() {
     }
   };
 
+  const compareVersions = async () => {
+    if (!selected || !compareTargetId) return;
+    setComparing(true);
+    try {
+      const result = await assetReviewApi.compareStandardPackages(
+        selected.package_id,
+        compareTargetId,
+      );
+      setComparison(result);
+      setCompareOpen(true);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "标准版本比较失败");
+    } finally {
+      setComparing(false);
+    }
+  };
+
   const activatePackage = async () => {
     if (!selected) return;
     setActivating(true);
@@ -320,6 +343,87 @@ export default function StandardPackagesPanel() {
 
   return (
     <>
+      <Modal
+        title="机构标准版本差异比较"
+        open={compareOpen}
+        width={980}
+        footer={null}
+        onCancel={() => setCompareOpen(false)}
+      >
+        {comparison ? (
+          <Space direction="vertical" size={12} style={{ width: "100%" }}>
+            <Space wrap>
+              <Tag>基准批次 {comparison.base_package_id}</Tag>
+              <Tag>目标批次 {comparison.target_package_id}</Tag>
+              <Tag color="success">新增 {comparison.added_count}</Tag>
+              <Tag color="error">删除 {comparison.removed_count}</Tag>
+              <Tag color="warning">变更 {comparison.changed_count}</Tag>
+              <Tag>未变更 {comparison.unchanged_count}</Tag>
+            </Space>
+            {comparison.truncated ? (
+              <Alert type="warning" message="差异样例超过展示上限，仅展示每类前 200 条。" />
+            ) : null}
+            <Typography.Text strong>新增记录</Typography.Text>
+            <Table
+              size="small"
+              rowKey={(item) => String(item.item_key)}
+              pagination={false}
+              dataSource={comparison.added}
+              columns={[
+                { title: "主题", dataIndex: "sheet_role" },
+                { title: "记录标识", dataIndex: "item_key" },
+                {
+                  title: "内容",
+                  dataIndex: "payload",
+                  render: (value: unknown) =>
+                    String(JSON.stringify(value ?? {})),
+                },
+              ]}
+            />
+            <Typography.Text strong>删除记录</Typography.Text>
+            <Table
+              size="small"
+              rowKey={(item) => String(item.item_key)}
+              pagination={false}
+              dataSource={comparison.removed}
+              columns={[
+                { title: "主题", dataIndex: "sheet_role" },
+                { title: "记录标识", dataIndex: "item_key" },
+                {
+                  title: "原内容",
+                  dataIndex: "payload",
+                  render: (value: unknown) => String(JSON.stringify(value ?? {})),
+                },
+              ]}
+            />
+            <Typography.Text strong>变更记录</Typography.Text>
+            <Table
+              size="small"
+              rowKey={(item) => String(item.before.item_key)}
+              pagination={false}
+              dataSource={comparison.changed}
+              columns={[
+                {
+                  title: "主题",
+                  render: (_, item) => String(item.after.sheet_role ?? ""),
+                },
+                {
+                  title: "记录标识",
+                  render: (_, item) => String(item.after.item_key ?? ""),
+                },
+                {
+                  title: "变更前",
+                  render: (_, item) => String(JSON.stringify(item.before.payload ?? {})),
+                },
+                {
+                  title: "变更后",
+                  render: (_, item) => String(JSON.stringify(item.after.payload ?? {})),
+                },
+              ]}
+            />
+          </Space>
+        ) : null}
+      </Modal>
       <Modal
         title="机构数据标准导入预览"
         open={previewOpen}
@@ -593,6 +697,28 @@ export default function StandardPackagesPanel() {
                 ) : null}
                 <Space wrap style={{ marginBottom: 12 }}>
                   <Tag>数据行 {selected.item_count}</Tag>
+                  <Select
+                    allowClear
+                    showSearch
+                    placeholder="选择对比版本"
+                    style={{ minWidth: 190 }}
+                    value={compareTargetId}
+                    options={packages
+                      .filter((item) => item.package_id !== selected.package_id)
+                      .map((item) => ({
+                        label: `V${item.version_number} · ${item.name}`,
+                        value: item.package_id,
+                      }))}
+                    onChange={(value) => setCompareTargetId(value || undefined)}
+                  />
+                  <Button
+                    size="small"
+                    disabled={!compareTargetId}
+                    loading={comparing}
+                    onClick={() => void compareVersions()}
+                  >
+                    版本差异比较
+                  </Button>
                   <Select
                     allowClear
                     showSearch
