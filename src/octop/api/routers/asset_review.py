@@ -1135,8 +1135,8 @@ async def propose_document_facts(
                 raise ValueError("institution field mappings exceed 10,000 items")
         mapping_target_columns = WorkbookImportProfile().mapping_target_columns
         source_name_tokens = (
-            "源字段", "原字段", "系统字段", "源名称", "原名称",
-            "source field", "source name", "alias",
+            "源字段", "原字段", "原始字段", "系统字段", "源名称", "原名称",
+            "原始名称", "source field", "source name", "alias",
         )
         for mapping in mapping_items:
             if mapping.get("review_state") != "confirmed":
