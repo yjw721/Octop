@@ -697,3 +697,35 @@ async def test_template_preview_rejects_unmapped_variables(tmp_path: Path) -> No
         assert error.value.status_code == 409
     finally:
         pool.close()
+
+
+def test_fact_change_marks_active_report_snapshot_stale_and_blocks_submission(
+    tmp_path: Path,
+) -> None:
+    pool, server, repo, report, owner_id, reviewer_id, outsider_id = _report_context(
+        tmp_path
+    )
+    try:
+        repo.create_fact_version(
+            project_id=str(report["project_id"]),
+            field_code="VALUATION_DATE",
+            subject_key="ENTITY_A",
+            period_key="FY2025",
+            value="2025-12-31",
+            unit="",
+            source_document_id=None,
+            source_locator={},
+            created_by=owner_id,
+        )
+        stale = repo.get_report(str(report["report_id"]))
+        assert stale is not None
+        assert stale["is_stale"] is True
+        assert "事实版本新增" in stale["stale_reason"]
+        with pytest.raises(ValueError, match="report fact snapshot is stale"):
+            repo.submit_report_for_review(
+                report_id=str(report["report_id"]),
+                reviewer_user_id=reviewer_id,
+                submitted_by=owner_id,
+            )
+    finally:
+        pool.close()
