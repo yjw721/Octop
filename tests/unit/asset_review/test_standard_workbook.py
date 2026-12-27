@@ -629,3 +629,20 @@ def test_parser_rejects_workbook_sheet_with_excessive_cell_dimension() -> None:
 
     with pytest.raises(ValueError, match="单元格规模超过安全上限"):
         parse_standard_workbook(output.getvalue(), "institution.xlsx")
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("max_workbook_bytes", 100 * 1024 * 1024 + 1),
+        ("max_sheets", 81),
+        ("max_rows_per_sheet", 20_001),
+        ("max_total_items", 50_001),
+        ("header_scan_rows", 65),
+        ("minimum_header_columns", 257),
+    ],
+)
+def test_profile_rejects_import_limits_above_hard_safety_ceilings(
+    name: str, value: int
+) -> None:
+    with pytest.raises(ValueError, match="hard safety ceilings"):
+        WorkbookImportProfile.from_mapping({name: value})
