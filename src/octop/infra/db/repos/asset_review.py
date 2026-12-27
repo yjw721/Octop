@@ -74,6 +74,7 @@ class AssetReviewRepo:
         configuration: dict[str, Any],
         schema_version: int,
         created_by: int,
+        derived_from_revision_id: str | None = None,
     ) -> dict[str, Any]:
         normalized_type = str(config_type).strip() if isinstance(config_type, str) else ""
         normalized_key = str(config_key).strip() if isinstance(config_key, str) else ""
@@ -94,6 +95,21 @@ class AssetReviewRepo:
             owner = conn.execute(owner_sql, (owner_user_id,)).fetchone()
             if owner is None:
                 raise ValueError("configuration owner does not exist")
+            if derived_from_revision_id is not None:
+                source = conn.execute(
+                    "SELECT owner_user_id, config_type, config_key "
+                    "FROM asset_review_configuration_revisions WHERE revision_id = ?",
+                    (derived_from_revision_id,),
+                ).fetchone()
+                if (
+                    source is None
+                    or int(source["owner_user_id"]) != owner_user_id
+                    or str(source["config_type"]) != normalized_type
+                    or str(source["config_key"]) != normalized_key
+                ):
+                    raise ValueError(
+                        "rollback source must belong to the same configuration object"
+                    )
             current = conn.execute(
                 "SELECT COALESCE(MAX(version), 0) AS current_version "
                 "FROM asset_review_configuration_revisions "
@@ -126,7 +142,11 @@ class AssetReviewRepo:
                 event_type="created",
                 from_status="",
                 to_status="draft",
-                payload={"version": version, "schema_version": schema_version},
+                payload={
+                    "version": version,
+                    "schema_version": schema_version,
+                    "derived_from_revision_id": derived_from_revision_id,
+                },
                 actor_user_id=created_by,
                 created_at=ts,
             )
