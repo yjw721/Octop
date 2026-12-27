@@ -428,6 +428,14 @@ def parse_standard_workbook(
                 > import_profile.max_rows_per_sheet + import_profile.header_scan_rows
             ):
                 raise ValueError(f"工作表 {title} 数据行超过限制（配置上限：{import_profile.max_rows_per_sheet}）")
+            if worksheet.max_column and worksheet.max_column > 256:
+                raise ValueError(f"工作表 {title} 列数超过安全上限（256列）")
+            if (
+                worksheet.max_row
+                and worksheet.max_column
+                and worksheet.max_row * worksheet.max_column > 250_000
+            ):
+                raise ValueError(f"工作表 {title} 单元格规模超过安全上限（250000个）")
             rows = list(worksheet.iter_rows(values_only=True))
             if not rows:
                 continue
