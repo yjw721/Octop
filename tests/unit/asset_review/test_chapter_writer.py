@@ -229,3 +229,60 @@ def test_citation_trace_resolves_source_evidence_and_flags_missing_snapshot_rows
         {"fact_version_id": "FACT-MISSING", "field_code": "AMOUNT"}
     ]
     assert trace["prompt_sha256"] == "prompt-hash"
+
+
+def test_numeric_claim_validator_matches_cited_values_units_and_dates() -> None:
+    from octop.infra.asset_review.chapter_writer import validate_numeric_claims
+
+    facts = [
+        {
+            "fact_version_id": "FACT-REVENUE",
+            "field_code": "REVENUE",
+            "value": "1200.00",
+            "unit": "万元",
+        },
+        {
+            "fact_version_id": "FACT-DATE",
+            "field_code": "VALUATION_DATE",
+            "value": "2025-12-31",
+            "unit": "",
+        },
+    ]
+    citations = [
+        {"fact_version_id": "FACT-REVENUE", "field_code": "REVENUE"},
+        {"fact_version_id": "FACT-DATE", "field_code": "VALUATION_DATE"},
+    ]
+    warnings = validate_numeric_claims(
+        "营业收入为1,200.00万元，评估基准日为2025年12月31日。",
+        facts=facts,
+        citations=citations,
+    )
+    assert warnings == []
+
+
+def test_numeric_claim_validator_warns_for_uncited_or_mismatched_numbers() -> None:
+    from octop.infra.asset_review.chapter_writer import validate_numeric_claims
+
+    facts = [
+        {
+            "fact_version_id": "FACT-REVENUE",
+            "field_code": "REVENUE",
+            "value": "1200",
+            "unit": "万元",
+        }
+    ]
+    warnings = validate_numeric_claims(
+        "营业收入为1300万元，评估基准日为2026-12-31。",
+        facts=facts,
+        citations=[{"fact_version_id": "FACT-REVENUE", "field_code": "REVENUE"}],
+    )
+    assert len(warnings) == 1
+    assert "number:1300:万元" in warnings[0]
+    assert "date:20261231" in warnings[0]
+
+    uncited = validate_numeric_claims(
+        "营业收入为1200万元。",
+        facts=facts,
+        citations=[],
+    )
+    assert uncited and "number:1200:万元" in uncited[0]
