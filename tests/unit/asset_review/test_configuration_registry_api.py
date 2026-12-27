@@ -516,3 +516,98 @@ async def test_configuration_registry_api_paginates_revision_history(
         assert len(ids) == len(set(ids)) == 5
     finally:
         pool.close()
+
+@pytest.mark.asyncio
+async def test_project_configuration_apis_paginate_available_and_bound_revisions(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "configuration-project-pagination.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="configuration-project-pagination-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        project = repo.create_project(
+            owner_user_id=owner_id,
+            name="Project configuration pagination",
+            project_type="configurable",
+        )
+        for index in range(3):
+            revision = repo.create_configuration_revision(
+                owner_user_id=owner_id,
+                config_type="field_dictionary",
+                config_key=f"paged-fields-{index}",
+                configuration={"index": index},
+                schema_version=1,
+                created_by=owner_id,
+            )
+            repo.transition_configuration_revision(
+                revision["revision_id"], target_status="testing", actor_user_id=owner_id
+            )
+            repo.record_configuration_validation(
+                revision["revision_id"],
+                validator_version="pagination-validator/1",
+                passed=True,
+                diagnostics=[],
+                executed_by=owner_id,
+            )
+            repo.transition_configuration_revision(
+                revision["revision_id"],
+                target_status="pending_approval",
+                actor_user_id=owner_id,
+            )
+            repo.transition_configuration_revision(
+                revision["revision_id"],
+                target_status="published",
+                actor_user_id=owner_id,
+            )
+            repo.bind_project_configuration(
+                project_id=project["project_id"],
+                revision_id=revision["revision_id"],
+                bound_by=owner_id,
+            )
+
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+        user = _user(owner_id)
+        first_available = await asset_review.list_project_available_configuration_revisions(
+            project["project_id"],
+            limit=2,
+            offset=0,
+            server=server,
+            user=user,
+        )
+        second_available = await asset_review.list_project_available_configuration_revisions(
+            project["project_id"],
+            limit=2,
+            offset=2,
+            server=server,
+            user=user,
+        )
+        assert len(first_available["revisions"]) == 2
+        assert first_available["has_more"] is True
+        assert len(second_available["revisions"]) == 1
+        assert second_available["has_more"] is False
+
+        first_history = await asset_review.list_project_configuration_bindings(
+            project["project_id"],
+            limit=2,
+            offset=0,
+            server=server,
+            user=user,
+        )
+        second_history = await asset_review.list_project_configuration_bindings(
+            project["project_id"],
+            limit=2,
+            offset=2,
+            server=server,
+            user=user,
+        )
+        assert len(first_history["bindings"]) == 2
+        assert first_history["has_more"] is True
+        assert len(second_history["bindings"]) == 1
+        assert second_history["has_more"] is False
+    finally:
+        pool.close()
