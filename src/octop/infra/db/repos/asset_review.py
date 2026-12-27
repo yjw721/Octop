@@ -179,14 +179,8 @@ class AssetReviewRepo:
             raise RuntimeError("configuration revision insert failed")
         return result
 
-    def get_configuration_revision(self, revision_id: str) -> dict[str, Any] | None:
-        with self._db.connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM asset_review_configuration_revisions WHERE revision_id = ?",
-                (revision_id,),
-            ).fetchone()
-        if row is None:
-            return None
+    @staticmethod
+    def _configuration_revision_from_row(row: Any) -> dict[str, Any]:
         result = dict(row)
         try:
             configuration = _decode_json_value(result.pop("configuration_json"), {})
@@ -201,6 +195,14 @@ class AssetReviewRepo:
             raise ValueError("stored configuration revision integrity check failed")
         result["configuration"] = configuration
         return result
+
+    def get_configuration_revision(self, revision_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_configuration_revisions WHERE revision_id = ?",
+                (revision_id,),
+            ).fetchone()
+        return self._configuration_revision_from_row(row) if row is not None else None
 
     def get_published_configuration_schema(
         self,
@@ -242,7 +244,7 @@ class AssetReviewRepo:
         config_type: str | None = None,
         config_key: str | None = None,
     ) -> list[dict[str, Any]]:
-        sql = "SELECT revision_id FROM asset_review_configuration_revisions WHERE 1 = 1"
+        sql = "SELECT * FROM asset_review_configuration_revisions WHERE 1 = 1"
         params: list[Any] = []
         if owner_user_id is not None:
             sql += " AND owner_user_id = ?"
@@ -256,12 +258,7 @@ class AssetReviewRepo:
         sql += " ORDER BY owner_user_id, config_type, config_key, version DESC"
         with self._db.connect() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()
-        revisions = []
-        for row in rows:
-            revision = self.get_configuration_revision(str(row["revision_id"]))
-            if revision is not None:
-                revisions.append(revision)
-        return revisions
+        return [self._configuration_revision_from_row(row) for row in rows]
 
     def list_configuration_events(self, revision_id: str) -> list[dict[str, Any]]:
         with self._db.connect() as conn:
