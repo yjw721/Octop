@@ -77,6 +77,7 @@ export default function ConfigurationRegistryPanel() {
   const [selected, setSelected] = useState<AssetReviewConfigurationRevision | null>(null);
   const [events, setEvents] = useState<AssetReviewConfigurationEvent[]>([]);
   const [validationRuns, setValidationRuns] = useState<AssetReviewConfigurationValidationRun[]>([]);
+  const [validationPassed, setValidationPassed] = useState<Record<string, boolean>>({});
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState<string>();
@@ -115,6 +116,10 @@ export default function ConfigurationRegistryPanel() {
       setSelected(result.revision);
       setEvents(result.events);
       setValidationRuns(result.validation_runs);
+      setValidationPassed((current) => ({
+        ...current,
+        [revision.revision_id]: result.validation_runs[0]?.status === "passed",
+      }));
       setDetailOpen(true);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "配置详情加载失败");
@@ -126,6 +131,10 @@ export default function ConfigurationRegistryPanel() {
     setSelected(result.revision);
     setEvents(result.events);
     setValidationRuns(result.validation_runs);
+    setValidationPassed((current) => ({
+      ...current,
+      [revisionId]: result.validation_runs[0]?.status === "passed",
+    }));
   };
 
   const createRevision = async (values: CreateForm) => {
@@ -168,6 +177,10 @@ export default function ConfigurationRegistryPanel() {
         await assetReviewApi.startConfigurationTesting(revision.revision_id);
       } else if (action === "validate") {
         const result = await assetReviewApi.validateConfigurationRevision(revision.revision_id);
+        setValidationPassed((current) => ({
+          ...current,
+          [revision.revision_id]: result.validation_run.status === "passed",
+        }));
         if (result.validation_run.status === "passed") {
           message.success("配置校验通过");
         } else {
@@ -260,7 +273,7 @@ export default function ConfigurationRegistryPanel() {
                 校验
               </Button>
             ) : null}
-            {revision.status === "testing" ? (
+            {revision.status === "testing" && validationPassed[revision.revision_id] ? (
               <Button
                 size="small"
                 icon={<Send size={13} />}
