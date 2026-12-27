@@ -262,6 +262,7 @@ export default function StandardPackagesPanel() {
         "批量专业确认",
       );
       setSelectedItemIds([]);
+      setItemEvents({});
       await loadPackage(selected.package_id);
       await loadPackages();
       message.success(`已确认 ${result.reviewed_count} 条数据`);
@@ -294,6 +295,7 @@ export default function StandardPackagesPanel() {
           rejectComment.trim(),
         );
         setSelectedItemIds([]);
+        setItemEvents({});
         await loadPackage(selected.package_id);
         message.success(`已退回 ${result.reviewed_count} 条数据`);
       }
