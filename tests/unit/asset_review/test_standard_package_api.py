@@ -440,7 +440,10 @@ async def test_batch_standard_review_api_is_owner_scoped_and_audited(tmp_path: P
                 user=_user(owner_id + 100),
             )
         assert error.value.status_code == 404
-        assert all(item["review_state"] == "pending" for item in repo.list_standard_package_items(package["package_id"]))
+        assert all(
+            item["review_state"] == "pending"
+            for item in repo.list_standard_package_items(package["package_id"])
+        )
 
         response = await asset_review.review_standard_items(
             package["package_id"],
