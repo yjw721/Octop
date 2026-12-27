@@ -428,7 +428,7 @@ def source_location_matches(
     raw = str(source_location or "").strip()
     if not raw or raw.casefold() in {"不限", "全表", "全文", "any"}:
         return True
-    value = re.sub(r"\s+", "", raw).upper()
+    value = re.sub(r"\s+", "", raw).replace("$", "").upper()
     matched = False
 
     def column_number(column: str) -> int:
@@ -501,14 +501,15 @@ def source_location_matches(
             return False
         matched = True
 
-    row_match = re.search(r"(?:第)?(\d+)(?:行|ROW)", value)
+    row_match = re.search(r"(?:第)?(\d+)(?:行|ROW)|ROW(\d+)", value)
     if row_match:
-        if int(locator.get("row") or 0) != int(row_match.group(1)):
+        expected_row = int(row_match.group(1) or row_match.group(2))
+        if int(locator.get("row") or 0) != expected_row:
             return False
         matched = True
 
     paragraph_match = re.search(
-        r"(?:第)?(\d+)(?:段落|段|PARAGRAPH)", value
+        r"(?:第)?(\d+)(?:段落|段|PARAGRAPH)|PARAGRAPH(\d+)", value
     )
     if paragraph_match:
         paragraph_number = int(
@@ -516,13 +517,17 @@ def source_location_matches(
             or locator.get("textbox_paragraph")
             or 0
         )
-        if paragraph_number != int(paragraph_match.group(1)):
+        expected_paragraph = int(
+            paragraph_match.group(1) or paragraph_match.group(2)
+        )
+        if paragraph_number != expected_paragraph:
             return False
         matched = True
 
-    page_match = re.search(r"(?:第)?(\d+)(?:页|PAGE)", value)
+    page_match = re.search(r"(?:第)?(\d+)(?:页|PAGE)|PAGE(\d+)", value)
     if page_match:
-        if int(locator.get("page") or 0) != int(page_match.group(1)):
+        expected_page = int(page_match.group(1) or page_match.group(2))
+        if int(locator.get("page") or 0) != expected_page:
             return False
         matched = True
 
@@ -626,11 +631,18 @@ def propose_field_matches(
                         )
                     ):
                         continue
+                    if not source_location_matches(
+                        block.locator, config.get("source_location")
+                    ):
+                        continue
                     alias_configs.append(config)
-                if (
-                    alias not in dictionary_aliases
-                    and mapping_configs
-                    and not alias_configs
+                alias_is_mapped = any(
+                    isinstance(config, Mapping)
+                    and alias in (config.get("aliases") or [])
+                    for config in mapping_configs
+                )
+                if mapping_configs and not alias_configs and (
+                    alias_is_mapped or alias not in dictionary_aliases
                 ):
                     continue
                 extraction_methods = [
