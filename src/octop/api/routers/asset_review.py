@@ -5106,8 +5106,13 @@ async def download_project_report(
     if report is None:
         raise HTTPException(status_code=404, detail="report not found")
     _report_or_404(repo, report_id, user)
+    report_stage = (
+        "final" if report.get("workflow_status") == "finalized" else "draft"
+    )
     try:
-        content = read_report(str(report["project_id"]), report_id)
+        content = read_report(
+            str(report["project_id"]), report_id, stage=report_stage
+        )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="generated report file not found") from exc
     if hashlib.sha256(content).hexdigest() != report["file_sha256"]:
