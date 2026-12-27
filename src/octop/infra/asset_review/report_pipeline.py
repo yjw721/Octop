@@ -102,6 +102,24 @@ def apply_confirmed_field_mapping(
             result_value = format(decimal_value.normalize(), "f")
             audit["applied_operations"].append("decimal_normalization")
 
+    supported_data_type = (
+        ("数值" in data_type_rule and "decimal" in data_type_rule.casefold())
+        or ("日期" in data_type_rule and "iso8601" in data_type_rule.casefold())
+    )
+    if data_type_rule and not supported_data_type:
+        audit["warnings"].append(
+            "数据类型转换规则未自动执行，需专业人员按机构规则核验"
+        )
+
+    if (
+        normalization_rule
+        and "千分位" not in normalization_rule
+        and "空白不得自动转为0" not in normalization_rule
+    ):
+        audit["warnings"].append(
+            "标准化/清洗规则未自动执行，需专业人员按机构规则核验"
+        )
+
     if "日期" in data_type_rule and "iso8601" in data_type_rule.casefold():
         date_patterns = (
             (r"^(\d{4})年(\d{1,2})月(\d{1,2})日?$",),
