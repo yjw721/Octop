@@ -14,13 +14,21 @@ type Props = {
   memberRole?: string;
 };
 
-export default function FactProposalsPanel({ projectId, documents, memberRole }: Props) {
+export default function FactProposalsPanel({
+  projectId,
+  documents,
+  memberRole,
+}: Props) {
   const [items, setItems] = useState<AssetReviewFactProposal[]>([]);
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState<string>();
 
   const canGenerate = ["project_owner", "preparer", "admin"].includes(memberRole ?? "");
-  const canReview = ["project_owner", "professional_reviewer", "admin"].includes(memberRole ?? "");
+  const canReview = [
+    "project_owner",
+    "professional_reviewer",
+    "admin",
+  ].includes(memberRole ?? "");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -41,7 +49,10 @@ export default function FactProposalsPanel({ projectId, documents, memberRole }:
   const generate = async (document: AssetReviewDocument) => {
     setWorking(document.document_id);
     try {
-      const result = await assetReviewApi.generateFactProposals(projectId, document.document_id);
+      const result = await assetReviewApi.generateFactProposals(
+        projectId,
+        document.document_id,
+      );
       await load();
       message.success(`字段提案生成完成：新增/复用 ${result.proposal_count} 条候选`);
     } catch (error) {
@@ -78,7 +89,8 @@ export default function FactProposalsPanel({ projectId, documents, memberRole }:
       title: "候选值",
       dataIndex: "candidate_value",
       width: 180,
-      render: (value: unknown) => typeof value === "string" ? value : JSON.stringify(value),
+      render: (value: unknown) =>
+        typeof value === "string" ? value : JSON.stringify(value),
     },
     {
       title: "置信度",
@@ -109,7 +121,15 @@ export default function FactProposalsPanel({ projectId, documents, memberRole }:
       dataIndex: "status",
       width: 90,
       render: (value: AssetReviewFactProposal["status"]) => (
-        <Tag color={value === "confirmed" ? "success" : value === "rejected" ? "error" : "processing"}>
+        <Tag
+          color={
+            value === "confirmed"
+              ? "success"
+              : value === "rejected"
+                ? "error"
+                : "processing"
+          }
+        >
           {value === "confirmed" ? "已确认" : value === "rejected" ? "已拒绝" : "待审核"}
         </Tag>
       ),
@@ -148,7 +168,15 @@ export default function FactProposalsPanel({ projectId, documents, memberRole }:
       title="字段抽取与专业确认"
       size="small"
       style={{ marginTop: 20 }}
-      extra={<Button size="small" icon={<RefreshCw size={13} />} onClick={() => void load()}>刷新</Button>}
+      extra={
+        <Button
+          size="small"
+          icon={<RefreshCw size={13} />}
+          onClick={() => void load()}
+        >
+          刷新
+        </Button>
+      }
     >
       <Alert
         type="info"
@@ -158,7 +186,9 @@ export default function FactProposalsPanel({ projectId, documents, memberRole }:
       />
       {canGenerate ? (
         <Space wrap style={{ marginBottom: 12 }}>
-          {documents.filter((item) => item.parse_status === "parsed").map((document) => (
+          {documents
+            .filter((item) => item.parse_status === "parsed")
+            .map((document) => (
             <Button
               key={document.document_id}
               size="small"
