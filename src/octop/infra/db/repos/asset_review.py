@@ -703,9 +703,11 @@ class AssetReviewRepo:
             ):
                 raise ValueError("project configuration schema revision evidence is missing")
         else:
-            if validation_run is not None and not str(
-                validation_run["validator_version"]
-            ).startswith(f"json-schema/{schema_revision_id}/v"):
+            if validation_run is None:
+                raise ValueError("project configuration schema snapshot has no validation evidence")
+            if not str(validation_run["validator_version"]).startswith(
+                f"json-schema/{schema_revision_id}/v"
+            ):
                 raise ValueError("project configuration schema revision evidence is inconsistent")
             if not isinstance(schema_snapshot_value, dict) or not isinstance(
                 schema_sha256, str
