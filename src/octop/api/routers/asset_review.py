@@ -645,6 +645,7 @@ def _validate_fact_source_provenance(
     project_id: str,
     source_document_id: str,
     source_locator: dict[str, Any],
+    additional_locators: Sequence[dict[str, Any]] = (),
 ) -> None:
     """Require a fact's source locator to identify persisted parsed evidence."""
     document = repo.get_document(source_document_id)
@@ -1273,7 +1274,11 @@ async def propose_document_facts(
             )
         proposal_scope_metadata = dict(body.scope_metadata)
         if mapping_config:
-            proposal_scope_metadata["institution_mapping"] = mapping_config
+            mapping_metadata = dict(mapping_config)
+            if item.context_locator:
+                mapping_metadata["context_locator"] = item.context_locator
+                mapping_metadata["context_text"] = item.context_text
+            proposal_scope_metadata["institution_mapping"] = mapping_metadata
         proposal_scope_metadata["normalization"] = transformation
         mapping_priority = 0
         if mapping_config:
@@ -1374,11 +1379,18 @@ async def revise_document_fact_proposal(
         repo, project_id, user, {"project_owner", "professional_reviewer"}
     )
     try:
+        mapping_metadata = (
+            (proposal.get("scope_metadata") or {}).get("institution_mapping") or {}
+        )
+        context_locator = mapping_metadata.get("context_locator")
         _validate_fact_source_provenance(
             repo,
             project_id=project_id,
             source_document_id=str(proposal["source_document_id"]),
             source_locator=dict(proposal["source_locator"]),
+            additional_locators=(
+                [context_locator] if isinstance(context_locator, dict) else []
+            ),
         )
         revised = repo.revise_fact_proposal(
             proposal_id,
@@ -1420,11 +1432,18 @@ async def review_document_fact_proposal(
     )
     if body.decision == "confirmed":
         try:
+            mapping_metadata = (
+                (proposal.get("scope_metadata") or {}).get("institution_mapping") or {}
+            )
+            context_locator = mapping_metadata.get("context_locator")
             _validate_fact_source_provenance(
                 repo,
                 project_id=project_id,
                 source_document_id=str(proposal["source_document_id"]),
                 source_locator=dict(proposal["source_locator"]),
+                additional_locators=(
+                    [context_locator] if isinstance(context_locator, dict) else []
+                ),
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
