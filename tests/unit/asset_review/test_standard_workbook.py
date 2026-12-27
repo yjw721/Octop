@@ -760,6 +760,11 @@ def test_parser_rejects_duplicate_headers_case_insensitively() -> None:
         )
 
 
+def test_profile_rejects_unknown_configuration_fields() -> None:
+    with pytest.raises(ValueError, match="unknown fields"):
+        WorkbookImportProfile.from_mapping({"sheet_role": {"dictionary": ["Catalog"]}})
+
+
 def test_profile_rejects_role_key_columns_for_unknown_role() -> None:
     with pytest.raises(ValueError, match="unknown role"):
         WorkbookImportProfile.from_mapping(
