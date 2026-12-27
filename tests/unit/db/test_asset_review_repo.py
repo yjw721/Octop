@@ -2007,6 +2007,13 @@ def test_configuration_audit_events_and_validation_runs_are_immutable(
         schema_version=1,
         created_by=owner_id,
     )
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        with db.transaction() as conn:
+            conn.execute(
+                "UPDATE asset_review_configuration_revisions "
+                "SET configuration_json = ? WHERE revision_id = ?",
+                (json.dumps({"steps": ["tampered"]}), revision["revision_id"]),
+            )
     repo.transition_configuration_revision(
         revision["revision_id"], target_status="testing", actor_user_id=owner_id
     )
