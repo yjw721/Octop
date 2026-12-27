@@ -329,7 +329,7 @@ async def test_project_standard_package_binding_api_requires_project_manager(
         repo.add_project_member(
             project_id=project["project_id"],
             user_id=member_id,
-            role="reviewer",
+            role="preparer",
             added_by=owner_id,
         )
         package = _active_package(
