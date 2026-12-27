@@ -996,20 +996,40 @@ export const assetReviewApi = {
       method: "DELETE",
     }),
   importStandardWorkbook: (file: File) =>
-    request<{ package: AssetReviewStandardPackage }>("/asset-review/standards/packages/import", {
-      method: "POST",
-      body: file,
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "X-Asset-Review-Filename": encodeURIComponent(file.name),
+    request<{ package: AssetReviewStandardPackage; duplicate: boolean }>(
+      "/asset-review/standards/packages/import",
+      {
+        method: "POST",
+        body: file,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Asset-Review-Filename": encodeURIComponent(file.name),
+        },
       },
-    }),
-  listStandardPackages: () =>
-    request<{ items: AssetReviewStandardPackage[] }>("/asset-review/standards/packages"),
-  getStandardPackage: (packageId: string) =>
-    request<{ package: AssetReviewStandardPackage; items: AssetReviewStandardItem[] }>(
-      `/asset-review/standards/packages/${encodeURIComponent(packageId)}`,
     ),
+  listStandardPackages: (limit = 100, offset = 0) => {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    return request<{
+      items: AssetReviewStandardPackage[];
+      total: number;
+      has_more: boolean;
+      limit: number;
+      offset: number;
+    }>(`/asset-review/standards/packages?${query.toString()}`);
+  },
+  getStandardPackage: (packageId: string, limit = 100, offset = 0) => {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    return request<{
+      package: AssetReviewStandardPackage;
+      items: AssetReviewStandardItem[];
+      total: number;
+      has_more: boolean;
+      limit: number;
+      offset: number;
+    }>(
+      `/asset-review/standards/packages/${encodeURIComponent(packageId)}?${query.toString()}`,
+    );
+  },
   listStandardPackageEvents: (packageId: string) =>
     request<{ items: AssetReviewStandardPackageEvent[] }>(
       `/asset-review/standards/packages/${encodeURIComponent(packageId)}/events`,
@@ -2075,6 +2095,7 @@ export interface AssetReviewStandardPackage {
   confirmed_count: number;
   confirmed_dictionary_count: number;
   pending_count: number;
+  rejected_count: number;
   created_at: number;
   activated_at?: number | null;
 }
