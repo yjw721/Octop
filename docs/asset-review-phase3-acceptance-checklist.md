@@ -49,7 +49,7 @@
 
 当前 GitHub 工具可提交和读取代码，但本地运行容器未挂载仓库，且此前无法通过网络克隆仓库。因此新增测试已写入，尚不能声称已运行通过。最终候选提交仍须完成：
 
-- `pytest tests/unit/asset_review/test_template_registry.py tests/unit/asset_review/test_report_pipeline.py tests/unit/db/test_asset_review_repo.py`
+- `pytest tests/unit/asset_review/test_template_registry.py tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_report_workflow_api.py tests/unit/db/test_asset_review_repo.py`
 - 完整后端单元测试和 API 测试。
 - SQLite 与 PostgreSQL 迁移、模板版本并发发布集成测试。
 - Dashboard TypeScript 检查、单元测试及生产构建。
