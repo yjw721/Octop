@@ -6,8 +6,6 @@ from typing import Any
 
 from octop.infra.asset_review.configuration_validation import (
     ConfigurationSchemaRegistry,
-)
-from octop.infra.asset_review.configuration_validation import (
     ConfigurationValidationResult,
     validate_json_schema,
 )
