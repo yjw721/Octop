@@ -70,11 +70,11 @@
 本轮新增测试代码已提交，但当前执行环境未挂载仓库，GitHub Actions 对最新提交没有可核验的运行记录。因此不能将新增测试描述为已运行通过。需在具备仓库源码和依赖的 CI/开发环境中执行：
 
 ```bash
-pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_fact_source_provenance_api.py tests/unit/asset_review/test_fact_proposals.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_chapter_writer.py
+pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_fact_source_provenance_api.py tests/unit/asset_review/test_fact_proposals.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_report_workflow_api.py tests/unit/asset_review/test_chapter_writer.py
 ```
 
 同时执行完整后端测试、Dashboard TypeScript 检查及生产构建，并使用机构原始 DOCX/XLSX/PDF 样本开展端到端回归。
 
 ## 阶段退出标准
 
-只有资料解析、事实抽取与人工确认、冲突处理、章节生成、报告渲染、版本追溯及人工修改形成完整闭环，且自动化测试和机构样本验收通过后，第四阶段方可关闭。当前仅推进了资料解析安全与定位能力，不代表第四阶段完成。
+只有资料解析、事实抽取与人工确认、冲突处理、章节生成、报告渲染、版本追溯及人工修改形成完整闭环，且自动化测试和机构样本验收通过后，第四阶段方可关闭。当前已推进资料解析安全、证据来源校验、字段抽取提案持久化与审核、结构化事实作用域、报告范围筛选及 Dashboard 交互；仍缺提案修订版本、自动作用域继承、章节全链路校验、完整 DOCX 样本验收及真实测试运行，因此第四阶段尚未完成。
