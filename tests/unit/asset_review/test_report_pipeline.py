@@ -510,3 +510,34 @@ def test_final_docx_renderer_rejects_unresolved_chapter_placeholders() -> None:
                 }
             ],
         )
+
+
+def test_final_docx_renderer_skips_earlier_unstyled_toc_heading() -> None:
+    from io import BytesIO
+
+    from docx import Document
+
+    template = Document()
+    template.add_paragraph("基本事项")
+    template.add_paragraph("目录后正文")
+    template.add_paragraph("基本事项")
+    template.add_paragraph("正文原有内容")
+    output = BytesIO()
+    template.save(output)
+    rendered = render_docx_with_chapter_sections(
+        output.getvalue(),
+        {},
+        {},
+        [
+            {
+                "section_code": "C1",
+                "section_name": "基本事项",
+                "ordinal": 1,
+                "content_markdown": "正文章节内容",
+            }
+        ],
+    )
+    result = Document(BytesIO(rendered))
+    texts = [paragraph.text for paragraph in result.paragraphs]
+    assert texts.index("正文章节内容") > texts.index("目录后正文")
+    assert texts.index("正文章节内容") < texts.index("正文原有内容")
