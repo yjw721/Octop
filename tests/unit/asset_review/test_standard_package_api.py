@@ -383,3 +383,76 @@ async def test_standard_package_api_exposes_server_side_pagination(tmp_path: Pat
         )["items"][0]["item_id"]
     finally:
         pool.close()
+
+
+
+@pytest.mark.asyncio
+async def test_batch_standard_review_api_is_owner_scoped_and_audited(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "standard-batch-review.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="standard-batch-review-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        package = repo.create_standard_package(
+            package_id="01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            owner_user_id=owner_id,
+            name="Batch review standards",
+            source_filename="standards.xlsx",
+            source_sha256="b" * 64,
+            source_storage_key="batch/source.xlsx",
+            summary={},
+            items=[
+                {
+                    "sheet_name": "02_数据字典",
+                    "sheet_role": "dictionary",
+                    "canonical_field_code": "FIELD_A",
+                    "row_number": 2,
+                    "item_key": "FIELD_A",
+                    "payload": {"标准字段编码（Field Code）": "FIELD_A"},
+                },
+                {
+                    "sheet_name": "03_字段映射",
+                    "sheet_role": "field_mapping",
+                    "row_number": 3,
+                    "item_key": "MAP_A",
+                    "payload": {"字段映射编码（Mapping Code）": "MAP_A"},
+                },
+            ],
+            created_by=owner_id,
+        )
+        items = repo.list_standard_package_items(package["package_id"])
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+        body = asset_review.StandardItemsReview(
+            item_ids=[item["item_id"] for item in items],
+            decision="confirmed",
+            comment="批量专业确认",
+        )
+
+        with pytest.raises(HTTPException) as error:
+            await asset_review.review_standard_items(
+                package["package_id"],
+                body,
+                server=server,
+                user=_user(owner_id + 100),
+            )
+        assert error.value.status_code == 404
+        assert all(item["review_state"] == "pending" for item in repo.list_standard_package_items(package["package_id"]))
+
+        response = await asset_review.review_standard_items(
+            package["package_id"],
+            body,
+            server=server,
+            user=_user(owner_id),
+        )
+        assert response["reviewed_count"] == 2
+        assert {item["review_state"] for item in response["items"]} == {"confirmed"}
+        assert all(
+            len(repo.list_standard_item_events(item["item_id"])) == 1
+            for item in items
+        )
+    finally:
+        pool.close()
