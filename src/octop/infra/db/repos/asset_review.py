@@ -994,6 +994,13 @@ class AssetReviewRepo:
                     ),
                 )
                 existing_binding_id = binding_id
+                conn.execute(
+                    "UPDATE asset_review_reports SET is_stale = TRUE, "
+                    "stale_reason = '项目机构标准包绑定发生变化，报告快照需重新核验', "
+                    "stale_at = ? WHERE project_id = ? AND workflow_status IN "
+                    "('drafting', 'rectification', 'submitted', 'in_review', 'approved')",
+                    (bound_at, project_id),
+                )
         return self.get_project_standard_package_binding(existing_binding_id) or {}
 
     def bind_project_standard_package(
