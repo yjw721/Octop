@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import zipfile
 from collections.abc import Iterable, Mapping
 from io import BytesIO
 from typing import Any
@@ -10,6 +11,54 @@ from typing import Any
 _VARIABLE_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 _MAX_VARIABLES = 5000
 _MAX_PARAGRAPHS = 100_000
+_MAX_DOCX_BYTES = 50 * 1024 * 1024
+_MAX_DOCX_MEMBERS = 4096
+_MAX_DOCX_MEMBER_BYTES = 64 * 1024 * 1024
+_MAX_DOCX_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
+_MAX_DOCX_COMPRESSION_RATIO = 500
+
+
+def _validate_docx_container(content: bytes) -> None:
+    """Reject malformed or resource-exhausting OOXML containers before parsing."""
+    if not isinstance(content, bytes) or not content:
+        raise ValueError("DOCX 模板内容为空或类型无效")
+    if len(content) > _MAX_DOCX_BYTES:
+        raise ValueError("DOCX 模板压缩文件超过 50 MiB 安全上限")
+    try:
+        with zipfile.ZipFile(BytesIO(content)) as archive:
+            members = archive.infolist()
+            if len(members) > _MAX_DOCX_MEMBERS:
+                raise ValueError("DOCX 模板 ZIP 成员数量超过安全限制")
+            names: set[str] = set()
+            total_size = 0
+            required = {"[content_types].xml", "word/document.xml"}
+            for member in members:
+                name = member.filename.replace("\\\\", "/")
+                parts = name.split("/")
+                if name.startswith("/") or any(part in {".", ".."} for part in parts):
+                    raise ValueError("DOCX 模板包含不安全的 ZIP 路径")
+                normalized = name.casefold()
+                if normalized in names:
+                    raise ValueError("DOCX 模板包含重复的 ZIP 成员路径")
+                names.add(normalized)
+                if member.flag_bits & 0x1:
+                    raise ValueError("DOCX 模板不允许加密 ZIP 成员")
+                if member.file_size > _MAX_DOCX_MEMBER_BYTES:
+                    raise ValueError("DOCX 模板单个 ZIP 成员超过安全上限")
+                total_size += member.file_size
+                if total_size > _MAX_DOCX_UNCOMPRESSED_BYTES:
+                    raise ValueError("DOCX 模板解压后总大小超过安全上限")
+                if member.file_size and member.compress_size == 0:
+                    raise ValueError("DOCX 模板 ZIP 压缩信息无效")
+                if member.compress_size and member.file_size / member.compress_size > _MAX_DOCX_COMPRESSION_RATIO:
+                    raise ValueError("DOCX 模板压缩比超过安全上限")
+            missing = required - names
+            if missing:
+                raise ValueError("DOCX 模板缺少必要的 OOXML 文件")
+    except ValueError:
+        raise
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, RuntimeError, KeyError) as exc:
+        raise ValueError("DOCX 模板不是有效的 OOXML 文件") from exc
 
 
 def _normal(value: Any) -> str:
@@ -18,9 +67,13 @@ def _normal(value: Any) -> str:
 
 def inspect_docx_template(content: bytes) -> dict[str, Any]:
     """Inspect headings, tables and placeholders without changing the DOCX."""
+    _validate_docx_container(content)
     from docx import Document
 
-    document = Document(BytesIO(content))
+    try:
+        document = Document(BytesIO(content))
+    except (ValueError, OSError, KeyError, zipfile.BadZipFile, RuntimeError) as exc:
+        raise ValueError("DOCX 模板解析失败，请检查文件完整性") from exc
     occurrences: dict[str, list[dict[str, Any]]] = {}
     headings: list[dict[str, Any]] = []
     paragraph_count = 0
