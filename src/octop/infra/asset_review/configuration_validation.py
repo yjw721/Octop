@@ -117,7 +117,7 @@ class ConfigurationSchemaRegistry:
                 }
             ]
         has_errors = any(
-            str(item.get("severity", "error")).casefold() == "error"
+            str(item.get("severity", "error")).casefold() not in {"warning", "info"}
             for item in diagnostics
         )
         return ConfigurationValidationResult(
