@@ -1710,6 +1710,11 @@ export const assetReviewApi = {
       method: "POST",
       body: JSON.stringify({ field_values: fieldValues }),
     }),
+  downloadReportTemplatePreview: (templateId: string, fieldValues: Record<string, unknown>) =>
+    requestBlob(`/asset-review/templates/${encodeURIComponent(templateId)}/test/preview`, {
+      method: "POST",
+      body: JSON.stringify({ field_values: fieldValues }),
+    }),
   downloadReportTemplate: (templateId: string) =>
     requestBlob(`/asset-review/templates/${encodeURIComponent(templateId)}/source`),
   listUnbilledModelInvocations: (
