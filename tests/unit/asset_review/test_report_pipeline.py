@@ -26,6 +26,8 @@ def test_proposals_keep_source_and_pending_status() -> None:
     assert len(rows) == 1
     assert rows[0].status == "pending"
     assert rows[0].source_locator == {"page": 3}
+    assert rows[0].matched_alias == "评估基准日"
+    assert rows[0].confidence == 0.85
 
 
 def test_conflict_detection_uses_subject_and_period_dimensions() -> None:
