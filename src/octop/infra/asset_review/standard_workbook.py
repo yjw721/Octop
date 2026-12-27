@@ -21,6 +21,7 @@ from octop.infra.asset_review.configuration_snapshot import (
 
 
 PROFILE_SCHEMA_VERSION = 2
+MAX_WORKBOOK_DIAGNOSTICS = 5000
 
 
 @dataclass(frozen=True)
@@ -846,6 +847,26 @@ def parse_standard_workbook(
             }
             for role in import_profile.sheet_roles
         }
+        diagnostic_count = len(warnings)
+        error_count = sum(
+            1 for diagnostic in warnings if diagnostic.get("severity") == "error"
+        )
+        blocking_error_count = sum(
+            1 for diagnostic in warnings if diagnostic.get("blocking") is True
+        )
+        diagnostics_truncated = diagnostic_count > MAX_WORKBOOK_DIAGNOSTICS
+        if diagnostics_truncated:
+            warnings = warnings[: MAX_WORKBOOK_DIAGNOSTICS - 1] + [
+                {
+                    "code": "diagnostics_truncated",
+                    "severity": "error",
+                    "blocking": True,
+                    "message": (
+                        f"诊断总数为 {diagnostic_count}，仅保留前 "
+                        f"{MAX_WORKBOOK_DIAGNOSTICS - 1} 条；请分批修正后重新导入"
+                    ),
+                }
+            ]
         profile_configuration = json.loads(
             json.dumps(
                 asdict(import_profile),
@@ -866,13 +887,11 @@ def parse_standard_workbook(
             "sheet_count": len(sheet_summaries),
             "item_count": len(items),
             "pending_count": len(items),
-            "warning_count": len(warnings),
-            "error_count": sum(
-                1 for diagnostic in warnings if diagnostic.get("severity") == "error"
-            ),
-            "blocking_error_count": sum(
-                1 for diagnostic in warnings if diagnostic.get("blocking") is True
-            ),
+            "warning_count": diagnostic_count,
+            "diagnostics_returned_count": len(warnings),
+            "diagnostics_truncated": diagnostics_truncated,
+            "error_count": error_count,
+            "blocking_error_count": blocking_error_count + int(diagnostics_truncated),
             "sheet_counts": dict(counts),
             "sheets": sheet_summaries,
             "warnings": warnings,
