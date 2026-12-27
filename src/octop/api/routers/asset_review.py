@@ -1071,6 +1071,44 @@ def _standard_item_or_404(repo: AssetReviewRepo, item_id: str, user: User) -> di
     return item
 
 
+@router.post("/standards/packages/preview")
+async def preview_standard_workbook(
+    request: Request,
+    filename_header: str = Header(..., alias="X-Asset-Review-Filename"),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    max_bytes = _asset_review_max_upload_bytes(server)
+    try:
+        import_profile = WorkbookImportProfile.from_mapping(
+            getattr(config, "asset_review_workbook", None)
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=500, detail="institution workbook import profile is invalid"
+        ) from exc
+    content = await _read_request_capped(request, min(max_bytes, import_profile.max_workbook_bytes))
+    if not content:
+        raise HTTPException(status_code=400, detail="uploaded workbook is empty")
+    filename = Path(unquote(filename_header).replace(chr(92), "/")).name
+    _validate_standard_workbook(filename, content)
+    try:
+        parsed = parse_standard_workbook(content, filename, profile=import_profile)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="workbook parsing failed") from exc
+    summary = parsed["summary"]
+    return {
+        "filename": filename,
+        "source_sha256": summary["sha256"],
+        "profile_sha256": summary["profile_sha256"],
+        "summary": summary,
+        "item_count": len(parsed["items"]),
+        "preview_items": parsed["items"][:100],
+    }
+
+
 @router.post("/standards/packages/import", status_code=201)
 async def import_standard_workbook(
     request: Request,
