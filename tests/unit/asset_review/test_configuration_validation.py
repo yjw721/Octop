@@ -307,3 +307,28 @@ def test_json_schema_enum_distinguishes_boolean_and_numeric_values(
 ) -> None:
     diagnostics = validate_json_schema(instance, schema)
     assert ("enum_mismatch" not in {item["code"] for item in diagnostics}) is expected
+
+
+
+@pytest.mark.parametrize(
+    ("instance", "expected"),
+    [
+        ([True, 1], True),
+        ([False, 0], True),
+        ([1, 1.0], False),
+        ([{"a": True}, {"a": 1}], True),
+        ([{"a": 1, "b": 2}, {"b": 2, "a": 1}], True),
+    ],
+)
+def test_json_schema_unique_items_uses_json_value_equality(
+    instance: list[object],
+    expected: bool,
+) -> None:
+    diagnostics = validate_json_schema(
+        instance,
+        {"type": "array", "uniqueItems": True},
+    )
+    has_duplicate_error = "unique_items_violated" in {
+        item["code"] for item in diagnostics
+    }
+    assert has_duplicate_error is expected
