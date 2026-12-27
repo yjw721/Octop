@@ -51,6 +51,7 @@
 - XLSX 总提取字符数在遍历单元格时增量限制。
 - 加密 PDF 在文本提取前明确拒绝。
 - 文档来源事实拒绝未解析来源文件、原始文件哈希不一致及不存在的证据 locator；合法来源事实保持 pending 状态。
+- 文档解析接口原子认领 pending/failed 状态；并发请求不能重复执行解析；parsed 状态优先复用经哈希验证的源文件和已保存解析结果；解析失败后可再次请求重试。
 - 字段抽取建议 API 拒绝尚未解析完成的资料文件；建议生成只读取项目绑定标准包中已确认的字段字典。
 - 提案持久化按来源内容、标准绑定、字段、候选值及 locator 计算指纹，重复生成不会重复创建提案。
 - 提案确认、拒绝均记录审计事件；确认与事实版本创建原子提交，拒绝不会产生事实版本。
@@ -75,7 +76,7 @@
 pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_document_parse_api.py tests/unit/asset_review/test_fact_source_provenance_api.py tests/unit/asset_review/test_fact_proposals.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_report_workflow_api.py tests/unit/asset_review/test_report_finalization_api.py tests/unit/asset_review/test_chapter_writer.py
 ```
 
-同时执行完整后端测试、Dashboard TypeScript 检查及生产构建，并使用机构原始 DOCX/XLSX/PDF 样本开展端到端回归。
+同时执行完整后端测试、Dashboard TypeScript 检查及生产构建，并使用机构原始 DOCX/XLSX/PDF 样本开展端到端回归。新增解析幂等、并发认领和失败重试测试必须纳入本阶段专项测试。
 
 ## 阶段退出标准
 
