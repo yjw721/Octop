@@ -20,6 +20,26 @@ SET version_number = (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_review_standard_packages_owner_version
   ON asset_review_standard_packages(owner_user_id, version_number);
 
+-- Keep only the newest active package per institution before enforcing one-active-version.
+WITH ranked_active AS (
+  SELECT package_id,
+         ROW_NUMBER() OVER (
+           PARTITION BY owner_user_id
+           ORDER BY COALESCE(activated_at, created_at) DESC, package_id DESC
+         ) AS active_rank
+  FROM asset_review_standard_packages
+  WHERE status = 'active'
+)
+UPDATE asset_review_standard_packages
+SET status = 'archived'
+WHERE package_id IN (
+  SELECT package_id FROM ranked_active WHERE active_rank > 1
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_review_standard_packages_single_active
+  ON asset_review_standard_packages(owner_user_id)
+  WHERE status = 'active';
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_review_standard_packages_import_fingerprint
   ON asset_review_standard_packages(owner_user_id, import_fingerprint)
   WHERE import_fingerprint <> '';
