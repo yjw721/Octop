@@ -1659,27 +1659,37 @@ class AssetReviewRepo:
         summary: dict[str, Any],
         items: list[dict[str, Any]],
         created_by: int,
+        import_fingerprint: str = "",
     ) -> dict[str, Any]:
+        if import_fingerprint:
+            existing = self.get_standard_package_by_fingerprint(
+                owner_user_id=owner_user_id, import_fingerprint=import_fingerprint
+            )
+            if existing is not None:
+                return existing
         ts = now_ts()
-        with self._db.transaction() as conn:
-            conn.execute(
-                "INSERT INTO asset_review_standard_packages "
-                "(package_id, owner_user_id, name, source_filename, source_sha256, "
-                "source_storage_key, status, summary_json, created_by, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)",
+        try:
+            with self._db.transaction() as conn:
+                conn.execute(
+                    "INSERT INTO asset_review_standard_packages "
+                    "(package_id, owner_user_id, name, source_filename, source_sha256, "
+                    "source_storage_key, status, summary_json, created_by, created_at, "
+                    "import_fingerprint) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)",
                 (
                     package_id,
                     owner_user_id,
                     name,
                     source_filename,
                     source_sha256,
-                    source_storage_key,
-                    json.dumps(summary, ensure_ascii=False),
-                    created_by,
-                    ts,
-                ),
-            )
-            self._insert_standard_package_event(
+                        source_storage_key,
+                        json.dumps(summary, ensure_ascii=False),
+                        created_by,
+                        ts,
+                        import_fingerprint,
+                    ),
+                )
+                self._insert_standard_package_event(
                 conn,
                 package_id=package_id,
                 event_type="imported",
@@ -1689,28 +1699,49 @@ class AssetReviewRepo:
                 actor_user_id=created_by,
                 created_at=ts,
             )
-            for item in items:
-                conn.execute(
-                    "INSERT INTO asset_review_standard_items "
-                    "(item_id, package_id, sheet_name, sheet_role, canonical_field_code, "
-                    "row_number, item_key, payload_json, responsibility_json, source_status, "
-                    "review_state, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
-                    (
-                        new_ulid(),
-                        package_id,
-                        item["sheet_name"],
-                        item.get("sheet_role") or "",
-                        item.get("canonical_field_code") or "",
-                        item["row_number"],
-                        item["item_key"],
-                        json.dumps(item["payload"], ensure_ascii=False),
-                        json.dumps(item.get("responsibility") or [], ensure_ascii=False),
-                        item.get("source_status", ""),
-                        ts,
-                    ),
+                for item in items:
+                        conn.execute(
+                            "INSERT INTO asset_review_standard_items "
+                        "(item_id, package_id, sheet_name, sheet_role, canonical_field_code, "
+                        "row_number, item_key, payload_json, responsibility_json, source_status, "
+                        "review_state, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+                        (
+                            new_ulid(),
+                            package_id,
+                            item["sheet_name"],
+                            item.get("sheet_role") or "",
+                            item.get("canonical_field_code") or "",
+                            item["row_number"],
+                            item["item_key"],
+                            json.dumps(item["payload"], ensure_ascii=False),
+                            json.dumps(item.get("responsibility") or [], ensure_ascii=False),
+                            item.get("source_status", ""),
+                            ts,
+                        ),
+                    )
+        except Exception:
+            if import_fingerprint:
+                existing = self.get_standard_package_by_fingerprint(
+                    owner_user_id=owner_user_id, import_fingerprint=import_fingerprint
                 )
+                if existing is not None:
+                    return existing
+            raise
         return self.get_standard_package(package_id) or {}
+
+    def get_standard_package_by_fingerprint(
+        self, *, owner_user_id: int, import_fingerprint: str
+    ) -> dict[str, Any] | None:
+        if not import_fingerprint:
+            return None
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT package_id FROM asset_review_standard_packages "
+                "WHERE owner_user_id = ? AND import_fingerprint = ?",
+                (owner_user_id, import_fingerprint),
+            ).fetchone()
+        return self.get_standard_package(str(row["package_id"])) if row else None
 
     @staticmethod
     def _insert_standard_package_event(
@@ -1769,7 +1800,10 @@ class AssetReviewRepo:
             "AND i.review_state = 'confirmed') AS confirmed_dictionary_count, "
             "(SELECT COUNT(*) FROM asset_review_standard_items i "
             "WHERE i.package_id = p.package_id AND i.review_state = 'pending') "
-            "AS pending_count "
+            "AS pending_count, "
+            "(SELECT COUNT(*) FROM asset_review_standard_items i "
+            "WHERE i.package_id = p.package_id AND i.review_state = 'rejected') "
+            "AS rejected_count "
             "FROM asset_review_standard_packages p"
         )
         params: tuple[Any, ...] = ()
@@ -1786,6 +1820,37 @@ class AssetReviewRepo:
             result.append(item)
         return result
 
+    def list_standard_packages_page(
+        self, *, user_id: int, is_admin: bool = False, limit: int = 100, offset: int = 0
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 500 or offset < 0:
+            raise ValueError("invalid standard package pagination")
+        where = "" if is_admin else " WHERE owner_user_id = ?"
+        params: tuple[Any, ...] = () if is_admin else (user_id,)
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT package_id FROM asset_review_standard_packages"
+                + where
+                + " ORDER BY created_at DESC, package_id LIMIT ? OFFSET ?",
+                (*params, limit + 1, offset),
+            ).fetchall()
+            total_row = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_standard_packages" + where,
+                params,
+            ).fetchone()
+        items = [
+            package
+            for row in rows[:limit]
+            if (package := self.get_standard_package(str(row["package_id"]))) is not None
+        ]
+        return {
+            "items": items,
+            "total": int(total_row["total"] if total_row is not None else 0),
+            "has_more": len(rows) > limit,
+            "limit": limit,
+            "offset": offset,
+        }
+
     def get_standard_package(self, package_id: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:
             row = conn.execute(
@@ -1800,7 +1865,10 @@ class AssetReviewRepo:
                 "AND i.review_state = 'confirmed') AS confirmed_dictionary_count, "
                 "(SELECT COUNT(*) FROM asset_review_standard_items i "
                 "WHERE i.package_id = p.package_id AND i.review_state = 'pending') "
-                "AS pending_count "
+                "AS pending_count, "
+                "(SELECT COUNT(*) FROM asset_review_standard_items i "
+                "WHERE i.package_id = p.package_id AND i.review_state = 'rejected') "
+                "AS rejected_count "
                 "FROM asset_review_standard_packages p WHERE p.package_id = ?",
                 (package_id,),
             ).fetchone()
@@ -1817,6 +1885,7 @@ class AssetReviewRepo:
         sheet_name: str | None = None,
         sheet_role: str | None = None,
         limit: int = 5000,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         sql = "SELECT * FROM asset_review_standard_items WHERE package_id = ?"
         params: list[Any] = [package_id]
@@ -1826,8 +1895,10 @@ class AssetReviewRepo:
         if sheet_role:
             sql += " AND sheet_role = ?"
             params.append(sheet_role)
-        sql += " ORDER BY sheet_name, row_number LIMIT ?"
-        params.append(max(1, min(limit, 10000)))
+        if not 1 <= limit <= 500 or offset < 0:
+            raise ValueError("invalid standard package item pagination")
+        sql += " ORDER BY sheet_name, row_number LIMIT ? OFFSET ?"
+        params.extend((limit, offset))
         with self._db.connect() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()
         result = []
@@ -1837,6 +1908,25 @@ class AssetReviewRepo:
             item["responsibility"] = json.loads(item.pop("responsibility_json") or "[]")
             result.append(item)
         return result
+
+    def count_standard_package_items(
+        self, package_id: str, *, sheet_name: str | None = None, sheet_role: str | None = None
+    ) -> int:
+        where = ["package_id = ?"]
+        params: list[Any] = [package_id]
+        if sheet_name:
+            where.append("sheet_name = ?")
+            params.append(sheet_name)
+        if sheet_role:
+            where.append("sheet_role = ?")
+            params.append(sheet_role)
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS total FROM asset_review_standard_items WHERE "
+                + " AND ".join(where),
+                tuple(params),
+            ).fetchone()
+        return int(row["total"] if row is not None else 0)
 
     def get_standard_item(self, item_id: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:
@@ -1960,6 +2050,23 @@ class AssetReviewRepo:
                 ).fetchone()
             if package["status"] != "draft":
                 raise ValueError("only draft standard packages can be activated")
+            review_counts = conn.execute(
+                "SELECT review_state, COUNT(*) AS total "
+                "FROM asset_review_standard_items WHERE package_id = ? "
+                "GROUP BY review_state",
+                (package_id,),
+            ).fetchall()
+            counts = {str(row["review_state"]): int(row["total"]) for row in review_counts}
+            if counts.get("pending", 0):
+                raise ValueError(
+                    f"all standard items must be reviewed before activation; "
+                    f"{counts['pending']} item(s) are still pending"
+                )
+            if counts.get("rejected", 0):
+                raise ValueError(
+                    f"rejected standard items must be corrected and re-imported; "
+                    f"{counts['rejected']} item(s) remain rejected"
+                )
             dictionary_rows = conn.execute(
                 "SELECT canonical_field_code FROM asset_review_standard_items "
                 "WHERE package_id = ? AND sheet_role = 'dictionary' "
