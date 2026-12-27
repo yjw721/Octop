@@ -10,6 +10,7 @@ from typing import Any
 
 _VARIABLE_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 _MAX_VARIABLES = 5000
+_MAX_VARIABLE_NAME_LENGTH = 128
 _MAX_PARAGRAPHS = 100_000
 _MAX_TABLES = 10_000
 _MAX_TABLE_CELLS = 250_000
@@ -109,6 +110,10 @@ def inspect_docx_template(content: bytes) -> dict[str, Any]:
                 name = match.group(1).strip()
                 if not name:
                     continue
+                if len(name) > _MAX_VARIABLE_NAME_LENGTH:
+                    raise ValueError("DOCX 模板变量名称超过 128 个字符")
+                if any(ord(character) < 32 for character in name):
+                    raise ValueError("DOCX 模板变量名称包含控制字符")
                 variable_occurrence_count += 1
                 if variable_occurrence_count > _MAX_VARIABLE_OCCURRENCES:
                     raise ValueError("DOCX 模板变量出现次数超过安全限制")
