@@ -458,3 +458,23 @@ def test_expired_parse_claim_is_fenced_from_overwriting_a_new_attempt(
     )
     assert current_update is True
     assert repo.get_document(document_id)["parse_claim_token"] is None
+
+
+def test_document_cannot_be_deleted_while_parse_claim_is_active(
+    tmp_path, monkeypatch
+) -> None:
+    _, repo, _, _, document_id, _ = _proposal_context(tmp_path, monkeypatch)
+    claim = repo.claim_document_parse(document_id, retry_parsed=True)
+    assert claim is not None and claim["state"] == "claimed"
+
+    with pytest.raises(ValueError, match="currently in progress"):
+        repo.delete_document(document_id)
+
+    repo.update_document_parse(
+        document_id=document_id,
+        status="failed",
+        error="cancelled",
+        claim_token=claim["token"],
+    )
+    deleted = repo.delete_document(document_id)
+    assert deleted is not None
