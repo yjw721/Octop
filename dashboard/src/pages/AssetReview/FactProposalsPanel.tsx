@@ -205,6 +205,16 @@ export default function FactProposalsPanel({
       },
     },
     {
+      title: "表格上下文",
+      width: 240,
+      render: (_, row) => {
+        const mapping = row.scope_metadata?.institution_mapping as
+          | Record<string, unknown>
+          | undefined;
+        return String(mapping?.context_text ?? "—");
+      },
+    },
+    {
       title: "提取方式",
       width: 150,
       render: (_, row) => {
