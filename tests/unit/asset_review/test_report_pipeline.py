@@ -176,12 +176,12 @@ def test_docx_preflight_and_render_reject_malformed_archives() -> None:
 def test_source_extraction_preserves_text_and_csv_coordinates() -> None:
     text_blocks = extract_source_blocks(
         "source.txt",
-        "评估基准日：2026-06-30\\n\\n评估对象：商誉资产组".encode("utf-8"),
+        "评估基准日：2026-06-30\n\n评估对象：商誉资产组".encode("utf-8"),
     )
     assert [item.locator for item in text_blocks] == [{"line": 1}, {"line": 3}]
     csv_blocks = extract_source_blocks(
         "financial.csv",
-        "科目,金额\\n营业收入,1200".encode("utf-8"),
+        "科目,金额\n营业收入,1200".encode("utf-8"),
     )
     assert csv_blocks[1].text == "营业收入 | 1200"
     assert csv_blocks[1].locator == {"row": 2}
