@@ -455,7 +455,11 @@ def propose_field_matches(
 
         for block in blocks:
             for alias in normalized_aliases:
-                sheet_name = str(block.locator.get("sheet") or "")
+                sheet_name = str(
+                    block.locator.get("sheet")
+                    or block.locator.get("section")
+                    or ""
+                )
                 alias_configs = []
                 for config in mapping_configs:
                     if not isinstance(config, Mapping):
