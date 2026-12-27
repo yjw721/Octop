@@ -369,7 +369,7 @@ export default function StandardPackagesPanel() {
             <Typography.Text strong>新增记录</Typography.Text>
             <Table
               size="small"
-              rowKey={(item) => String(item.item_key)}
+              rowKey={(item) => `${String(item.sheet_role ?? "")}:${String(item.item_key)}`}
               pagination={false}
               dataSource={comparison.added}
               columns={[
@@ -386,7 +386,7 @@ export default function StandardPackagesPanel() {
             <Typography.Text strong>删除记录</Typography.Text>
             <Table
               size="small"
-              rowKey={(item) => String(item.item_key)}
+              rowKey={(item) => `${String(item.sheet_role ?? "")}:${String(item.item_key)}`}
               pagination={false}
               dataSource={comparison.removed}
               columns={[
@@ -450,9 +450,13 @@ export default function StandardPackagesPanel() {
                 (preview.summary.sheet_roles ?? {}) as Record<string, string>,
               ).length}</Tag>
               <Tag color="warning">
-                诊断 {Array.isArray(preview.summary.warnings)
-                  ? preview.summary.warnings.length
-                  : 0}
+                诊断 {Number(
+                  preview.summary.warning_count ??
+                    (Array.isArray(preview.summary.warnings)
+                      ? preview.summary.warnings.length
+                      : 0),
+                )}
+                {preview.summary.diagnostics_truncated === true ? "（已截断）" : ""}
               </Tag>
               <Tag color={Number(preview.summary.blocking_error_count ?? 0) > 0 ? "error" : "success"}>
                 阻断错误 {Number(preview.summary.blocking_error_count ?? 0)}
@@ -482,7 +486,7 @@ export default function StandardPackagesPanel() {
             </Card>
             <Table
               size="small"
-              rowKey="item_key"
+              rowKey={(item) => `${item.sheet_role ?? ""}:${item.item_key}`}
               pagination={false}
               dataSource={preview.preview_items.slice(0, 20)}
               columns={[
@@ -680,7 +684,7 @@ export default function StandardPackagesPanel() {
                     type={blockingDiagnostics.length > 0 ? "error" : "warning"}
                     showIcon
                     style={{ marginBottom: 12 }}
-                    message={`导入诊断：${diagnostics.length} 条，其中阻断 ${blockingDiagnostics.length} 条`}
+                    message={`导入诊断：${Number(selected.summary.warning_count ?? diagnostics.length)} 条，其中阻断 ${blockingDiagnostics.length} 条`}
                     description={
                       <Space direction="vertical" size={2}>
                         {diagnostics.slice(0, 20).map((item, index) => (
