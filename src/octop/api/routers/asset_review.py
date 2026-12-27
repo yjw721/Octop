@@ -1206,8 +1206,6 @@ async def propose_document_facts(
                 proposal_fingerprint=fingerprint,
                 field_code=item.field_code,
                 candidate_value=candidate_value,
-                subject_key="",
-                period_key="",
                 unit=candidate_unit,
                 matched_alias=item.matched_alias,
                 confidence=item.confidence,
