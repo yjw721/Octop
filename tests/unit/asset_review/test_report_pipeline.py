@@ -604,6 +604,7 @@ def test_confirmed_field_mapping_applies_only_explicit_numeric_date_and_unit_rul
             "normalization_rule": "去除千分位分隔符；空白不得自动转为0",
             "unit_currency_conversion": "元转换为万元：原值/10000；保留原币种和原单位元数据",
         },
+        currency="CNY",
     )
     assert value == "1200"
     assert unit == "万元"
@@ -616,6 +617,16 @@ def test_confirmed_field_mapping_applies_only_explicit_numeric_date_and_unit_rul
         "decimal_normalization",
         "yuan_to_ten_thousand_yuan",
     ]
+
+    foreign_value, foreign_unit, foreign_audit = apply_confirmed_field_mapping(
+        "12000000",
+        "元",
+        {"unit_currency_conversion": "元转换为万元：原值/10000"},
+        currency="USD",
+    )
+    assert foreign_value == "12000000"
+    assert foreign_unit == "元"
+    assert "人民币币种" in foreign_audit["warnings"][0]
 
     date_value, date_unit, date_audit = apply_confirmed_field_mapping(
         "2025年6月30日",
