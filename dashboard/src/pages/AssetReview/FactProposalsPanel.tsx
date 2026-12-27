@@ -412,7 +412,11 @@ export default function FactProposalsPanel({
               message="资料范围识别建议（尚未确认）"
               description={
                 <Space direction="vertical" size={4}>
-                  <Typography.Text>
+                  <Typography.Text
+                    title={scopeSuggestions.subject_name_candidates
+                      .map((item) => item.source_text ?? "")
+                      .join("\n---\n")}
+                  >
                     被评估单位/评估对象候选：{scopeSuggestions.subject_name_candidates
                       .map((item) =>
                         item.value + "（" + (item.matched_label ?? "主体标签")
@@ -420,7 +424,11 @@ export default function FactProposalsPanel({
                       )
                       .join("、") || "未识别"}
                   </Typography.Text>
-                  <Typography.Text>
+                  <Typography.Text
+                    title={scopeSuggestions.client_name_candidates
+                      .map((item) => item.source_text ?? "")
+                      .join("\n---\n")}
+                  >
                     委托人候选（不得自动作为评估对象）：{scopeSuggestions.client_name_candidates
                       .map((item) =>
                         item.value + "（" + (item.matched_label ?? "委托人标签")
@@ -428,18 +436,34 @@ export default function FactProposalsPanel({
                       )
                       .join("、") || "未识别"}
                   </Typography.Text>
-                  <Typography.Text>
+                  <Typography.Text
+                    title={scopeSuggestions.period_candidates
+                      .map((item) => item.source_text ?? "")
+                      .join("\n---\n")}
+                  >
                     报告期间候选：{scopeSuggestions.period_candidates
                       .map((item) => item.value + "（" + JSON.stringify(item.source_locator ?? {}) + "）")
                       .join("、") || "未识别"}
                   </Typography.Text>
-                  <Typography.Text>
+                  <Typography.Text
+                    title={scopeSuggestions.valuation_date_candidates
+                      .map((item) => item.source_text ?? "")
+                      .join("\n---\n")}
+                  >
                     评估基准日候选：{scopeSuggestions.valuation_date_candidates.map((item) => item.value).join("、") || "未识别"}
                   </Typography.Text>
-                  <Typography.Text>
+                  <Typography.Text
+                    title={scopeSuggestions.currency_candidates
+                      .map((item) => item.source_text ?? "")
+                      .join("\n---\n")}
+                  >
                     币种候选：{scopeSuggestions.currency_candidates.map((item) => item.value).join("、") || "未识别"}
                   </Typography.Text>
-                  <Typography.Text>
+                  <Typography.Text
+                    title={scopeSuggestions.consolidation_scope_candidates
+                      .map((item) => item.source_text ?? "")
+                      .join("\n---\n")}
+                  >
                     合并口径候选：{scopeSuggestions.consolidation_scope_candidates
                       .map((item) => item.value)
                       .join("、") || "未识别"}
