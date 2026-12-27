@@ -94,7 +94,19 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         item_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(asset_review_standard_items)")
         }
+        binding_columns = {
+            row["name"]
+            for row in conn.execute(
+                "PRAGMA table_info(asset_review_project_config_bindings)"
+            )
+        }
     assert {"sheet_role", "canonical_field_code"}.issubset(item_columns)
+    assert {
+        "schema_revision_id",
+        "schema_snapshot_json",
+        "schema_sha256",
+        "validation_run_id",
+    }.issubset(binding_columns)
     assert {
         "lease_token",
         "lease_expires_at",
