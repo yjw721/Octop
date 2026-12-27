@@ -413,6 +413,31 @@ def test_mapping_rows_use_mapping_id_as_identity_not_target_field_code() -> None
     assert mapping["payload"]["目标标准字段编码（Field Code）"] == "FIELD_A"
 
 
+def test_parser_rejects_multiple_configured_identity_columns() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "Field Catalog"
+    dictionary.append(["Canonical Code", "Field Code", "Name"])
+    dictionary.append(["FIELD_A", "FIELD_A", "Asset value"])
+    output = BytesIO()
+    workbook.save(output)
+
+    with pytest.raises(ValueError, match="多个配置的记录身份列"):
+        parse_standard_workbook(
+            output.getvalue(),
+            "institution.xlsx",
+            profile={
+                "sheet_roles": {"dictionary": ["Field Catalog"]},
+                "required_sheet_roles": ["dictionary"],
+                "metadata_sheet_tokens": [],
+                "field_code_columns": ["Canonical Code", "Field Code"],
+                "role_key_columns": {
+                    "dictionary": ["Canonical Code", "Field Code"]
+                },
+            },
+        )
+
+
 def test_parser_rejects_mapping_sheet_without_mapping_identity_column() -> None:
     workbook = Workbook()
     dictionary = workbook.active
