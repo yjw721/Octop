@@ -488,7 +488,13 @@ export default function ReportTemplatesPanel({ projectId, businessType, document
       <Drawer
         title={detail ? `${detail.name} · v${detail.version}` : "模板详情"}
         open={Boolean(detail)}
-        onClose={() => setDetail(null)}
+        onClose={() => {
+          detailRequestId.current += 1;
+          setDetail(null);
+          setEvents([]);
+          setSuggestions({});
+          setTestResult(null);
+        }}
         width={860}
         extra={
           detail?.status === "draft" ? (
