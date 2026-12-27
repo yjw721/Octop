@@ -330,6 +330,9 @@ def build_evidence_manifest(facts: Sequence[Mapping[str, Any]]) -> dict[str, Any
                 "unit": str(fact.get("unit") or ""),
                 "subject_key": fact.get("subject_key"),
                 "period_key": fact.get("period_key"),
+                "currency": fact.get("currency"),
+                "consolidation_scope": fact.get("consolidation_scope"),
+                "source_priority": fact.get("source_priority"),
                 "source_document_id": fact.get("source_document_id"),
                 "source_locator": fact.get("source_locator") or {},
             }
