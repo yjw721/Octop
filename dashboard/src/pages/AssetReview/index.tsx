@@ -29,8 +29,8 @@ import type {
 } from "../../api/modules/assetReview";
 import PageShell from "../../layouts/PageShell";
 import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
-import StandardPackagesPanel from "./StandardPackagesPanel";
 import ConfigurationRegistryPanel from "./ConfigurationRegistryPanel";
+import StandardPackagesPanel from "./StandardPackagesPanel";
 import ReportTemplatesPanel from "./ReportTemplatesPanel";
 import ReportsPanel from "./ReportsPanel";
 import ProjectMembersPanel from "./ProjectMembersPanel";
