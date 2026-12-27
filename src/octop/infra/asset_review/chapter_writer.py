@@ -103,6 +103,7 @@ def build_chapter_prompt(
             "currency": f.get("currency"),
             "consolidation_scope": f.get("consolidation_scope"),
             "source_priority": f.get("source_priority"),
+            "scope_metadata": f.get("scope_metadata") or {},
             "source_document_id": f.get("source_document_id"),
             "source_locator": f.get("source_locator") or {},
         }
@@ -347,6 +348,7 @@ def build_evidence_manifest(facts: Sequence[Mapping[str, Any]]) -> dict[str, Any
                 "currency": fact.get("currency"),
                 "consolidation_scope": fact.get("consolidation_scope"),
                 "source_priority": fact.get("source_priority"),
+                "scope_metadata": fact.get("scope_metadata") or {},
                 "source_document_id": fact.get("source_document_id"),
                 "source_locator": fact.get("source_locator") or {},
             }
