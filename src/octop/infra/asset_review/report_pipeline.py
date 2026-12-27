@@ -578,6 +578,77 @@ def propose_field_matches(
     return proposals
 
 
+def infer_document_scope(
+    blocks: Sequence[SourceBlock],
+) -> dict[str, Any]:
+    """Suggest report scope dimensions from explicit source labels without auto-applying them."""
+    suggestions: dict[str, list[dict[str, Any]]] = {
+        "subject_name_candidates": [],
+        "period_candidates": [],
+        "valuation_date_candidates": [],
+        "currency_candidates": [],
+        "consolidation_scope_candidates": [],
+    }
+    patterns = {
+        "subject_name_candidates": re.compile(
+            r"(?:被评估单位名称|被评估单位|评估对象|产权持有人|委托人)"
+            r"\\s*[:：=]\\s*([^\\n|；;，,]{2,100})"
+        ),
+        "period_candidates": re.compile(
+            r"(?:报告期|评估期间|财务报表期间|会计期间)"
+            r"\\s*[:：=]\\s*(FY?20\\d{2}(?:[-/]20\\d{2})?|20\\d{2}年度)"
+        ),
+        "valuation_date_candidates": re.compile(
+            r"(?:评估基准日|评估基准日期|基准日)"
+            r"\\s*[:：=]\\s*((?:19|20)\\d{2}[-/.年]\\d{1,2}(?:[-/.月]\\d{1,2}日?)?)"
+        ),
+    }
+    currency_tokens = (
+        ("CNY", ("人民币", "RMB", "CNY", "人民币元", "人民币万元")),
+        ("USD", ("美元", "USD", "US$")),
+        ("HKD", ("港币", "港元", "HKD")),
+        ("EUR", ("欧元", "EUR")),
+    )
+    consolidation_tokens = (
+        "合并口径",
+        "母公司口径",
+        "单体口径",
+        "个别报表口径",
+    )
+    for block in blocks:
+        for key, pattern in patterns.items():
+            for match in pattern.finditer(block.text):
+                value = match.group(1).strip().strip("。；;，,")
+                if value and not any(
+                    item["value"] == value for item in suggestions[key]
+                ):
+                    suggestions[key].append(
+                        {"value": value, "source_locator": dict(block.locator)}
+                    )
+        normalized_text = block.text.upper()
+        for currency, tokens in currency_tokens:
+            if any(token.upper() in normalized_text for token in tokens):
+                if not any(
+                    item["value"] == currency
+                    for item in suggestions["currency_candidates"]
+                ):
+                    suggestions["currency_candidates"].append(
+                        {"value": currency, "source_locator": dict(block.locator)}
+                    )
+        for scope in consolidation_tokens:
+            if scope in block.text and not any(
+                item["value"] == scope
+                for item in suggestions["consolidation_scope_candidates"]
+            ):
+                suggestions["consolidation_scope_candidates"].append(
+                    {"value": scope, "source_locator": dict(block.locator)}
+                )
+    return {
+        **suggestions,
+        "requires_professional_confirmation": True,
+    }
+
+
 def _canonical(value: Any) -> str:
     if value is None:
         return ""
