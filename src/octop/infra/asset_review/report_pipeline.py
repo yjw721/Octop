@@ -512,10 +512,14 @@ def render_docx_with_chapter_sections(
         return re.sub(r"\s+", "", normalized).casefold()
 
     headings: dict[str, list[Any]] = defaultdict(list)
+    styled_headings: dict[str, list[Any]] = defaultdict(list)
     for paragraph in iter_paragraphs(document):
         key = normalize_heading(paragraph.text.strip())
         if key:
             headings[key].append(paragraph)
+            style_name = str(getattr(paragraph.style, "name", "") or "").casefold()
+            if style_name.startswith(("heading", "标题")):
+                styled_headings[key].append(paragraph)
     used: dict[str, int] = defaultdict(int)
 
     for section in sorted(sections, key=lambda item: int(item.get("ordinal") or 0)):
@@ -524,7 +528,7 @@ def render_docx_with_chapter_sections(
         if not section_name or not content:
             raise ValueError("every finalized report section must have a title and accepted content")
         key = normalize_heading(section_name)
-        candidates = headings.get(key, [])
+        candidates = styled_headings.get(key) or headings.get(key, [])
         index = used[key]
         if index >= len(candidates):
             raise ValueError(
