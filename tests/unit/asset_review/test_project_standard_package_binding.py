@@ -222,23 +222,15 @@ async def test_project_standard_package_binding_api_supports_available_bind_and_
             package_id="pkg-api-binding-v1",
             source_sha="5" * 64,
         )
-        second = _active_package(
-            repo,
-            owner_id=owner_id,
-            package_id="pkg-api-binding-v2",
-            source_sha="6" * 64,
-        )
         server = SimpleNamespace(services=SimpleNamespace(db=pool))
         user = _user(owner_id)
 
         available = await asset_review.list_project_available_standard_packages(
             project["project_id"], limit=10, offset=0, server=server, user=user
         )
-        assert {item["package_id"] for item in available["items"]} == {
-            first["package_id"],
-            second["package_id"],
-        }
-
+        assert [item["package_id"] for item in available["items"]] == [
+            first["package_id"]
+        ]
         bound = await asset_review.bind_standard_package_to_project(
             project["project_id"],
             asset_review.ProjectStandardPackageBind(package_id=first["package_id"]),
@@ -246,6 +238,19 @@ async def test_project_standard_package_binding_api_supports_available_bind_and_
             user=user,
         )
         assert bound["binding"]["package_id"] == first["package_id"]
+
+        second = _active_package(
+            repo,
+            owner_id=owner_id,
+            package_id="pkg-api-binding-v2",
+            source_sha="6" * 64,
+        )
+        available = await asset_review.list_project_available_standard_packages(
+            project["project_id"], limit=10, offset=0, server=server, user=user
+        )
+        assert [item["package_id"] for item in available["items"]] == [
+            second["package_id"]
+        ]
 
         rebound = await asset_review.bind_standard_package_to_project(
             project["project_id"],
