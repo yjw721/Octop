@@ -119,6 +119,7 @@ def test_project_standard_package_binding_freezes_versions_and_supports_rollback
         assert rollback["package_id"] == first_package["package_id"]
         assert rollback["package_status"] == "archived"
         assert len(history) == 3
+        assert [item["binding_sequence"] for item in history] == [3, 2, 1]
         assert repo.count_project_standard_package_bindings(project["project_id"]) == 3
     finally:
         pool.close()
