@@ -72,3 +72,19 @@ def test_configuration_snapshot_verification_rejects_malformed_input(
     snapshot: object,
 ) -> None:
     assert not verify_configuration_snapshot(snapshot)
+
+
+@pytest.mark.parametrize(
+    "configuration",
+    [
+        {1: "numeric key"},
+        {"nested": {False: "boolean key"}},
+        {"tuple": ("not", "a", "JSON", "array")},
+        {"set": {"not", "JSON"}},
+    ],
+)
+def test_configuration_snapshot_rejects_non_json_python_values(
+    configuration: dict[object, object],
+) -> None:
+    with pytest.raises(ValueError, match="JSON data|key"):
+        build_configuration_snapshot(configuration, schema_version=1)
