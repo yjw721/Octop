@@ -770,7 +770,7 @@ async def parse_project_document(
     )
     if document.get("parse_status") == "parsed" and document.get("extracted_key"):
         try:
-            existing_blocks = read_extracted(document_id)
+            existing_blocks = await asyncio.to_thread(read_extracted, document_id)
             if (
                 isinstance(existing_blocks, list)
                 and len(existing_blocks) == int(document.get("block_count") or 0)
@@ -788,11 +788,13 @@ async def parse_project_document(
     try:
         for attempt in range(1, 4):
             try:
-                content = read_source(document_id)
+                content = await asyncio.to_thread(read_source, document_id)
                 actual_hash = hashlib.sha256(content).hexdigest()
                 if actual_hash != str(document.get("sha256") or ""):
                     raise ValueError("document source integrity check failed")
-                blocks = extract_source_blocks(document["filename"], content)
+                blocks = await asyncio.to_thread(
+                    extract_source_blocks, document["filename"], content
+                )
                 serialized = [
                     {
                         "text": block.text,
@@ -801,7 +803,9 @@ async def parse_project_document(
                     }
                     for block in blocks
                 ]
-                extracted_key = write_extracted(document_id, serialized)
+                extracted_key = await asyncio.to_thread(
+                    write_extracted, document_id, serialized
+                )
                 repo.update_document_parse(
                     document_id=document_id,
                     status="parsed",
