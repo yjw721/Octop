@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -411,5 +412,31 @@ async def test_document_parse_can_be_enqueued_as_an_idempotent_workflow(
             "asset_review.document_parse"
         )
         assert first["run"]["input"]["document_id"] == document_id
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_document_parse_releases_its_fenced_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool, repo, server, user_id, _project_id, document_id = _fact_context(
+        tmp_path, monkeypatch
+    )
+    try:
+        import octop.api.routers.asset_review as asset_review_api
+
+        async def cancel_parse(*_args, **_kwargs):
+            raise asyncio.CancelledError()
+
+        monkeypatch.setattr(asset_review_api.asyncio, "to_thread", cancel_parse)
+        with pytest.raises(asyncio.CancelledError):
+            await parse_project_document(
+                document_id, server=server, user=_user(user_id)
+            )
+        document = repo.get_document(document_id)
+        assert document["parse_status"] == "failed"
+        assert document["parse_claim_token"] is None
+        assert document["parse_claimed_at"] is None
     finally:
         pool.close()
