@@ -1282,6 +1282,10 @@ class AssetReviewRepo:
         source_locator: dict[str, Any],
         source_text: str,
         created_by: int,
+        currency: str = "",
+        consolidation_scope: str = "",
+        source_priority: int = 0,
+        scope_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Persist an idempotent, evidence-linked extraction proposal."""
         if not 0 <= confidence <= 1:
@@ -1319,7 +1323,10 @@ class AssetReviewRepo:
                     proposal_id, project_id, source_document_id, standard_binding_id,
                     proposal_fingerprint, field_code,
                     json.dumps(candidate_value, ensure_ascii=False, allow_nan=False),
-                    subject_key, period_key, unit, matched_alias, confidence,
+                    subject_key, period_key, unit, currency, consolidation_scope,
+                    source_priority,
+                    json.dumps(scope_metadata or {}, ensure_ascii=False, sort_keys=True),
+                    matched_alias, confidence,
                     json.dumps(source_locator, ensure_ascii=False, sort_keys=True),
                     source_text, created_by, ts,
                 ),
@@ -1363,6 +1370,9 @@ class AssetReviewRepo:
         )
         result["source_locator"] = _decode_json_value(
             result.pop("source_locator_json"), {}
+        )
+        result["scope_metadata"] = _decode_json_value(
+            result.pop("scope_metadata_json"), {}
         )
         return result
 
@@ -1437,7 +1447,9 @@ class AssetReviewRepo:
                         proposal["field_code"], proposal["subject_key"],
                         proposal["period_key"],
                         json.dumps(value, ensure_ascii=False, allow_nan=False),
-                        proposal["unit"], proposal["source_document_id"],
+                        proposal["unit"], proposal["currency"],
+                        proposal["consolidation_scope"], proposal["source_priority"],
+                        proposal["scope_metadata_json"], proposal["source_document_id"],
                         proposal["source_locator_json"], reviewed_by, ts,
                     ),
                 )
@@ -1496,6 +1508,10 @@ class AssetReviewRepo:
         source_locator: dict[str, Any] | None,
         created_by: int,
         fact_key: str | None = None,
+        currency: str = "",
+        consolidation_scope: str = "",
+        source_priority: int = 0,
+        scope_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         fact_key = fact_key or new_ulid()
         version_id = new_ulid()
@@ -1510,8 +1526,8 @@ class AssetReviewRepo:
                     raise ValueError("source document must belong to the same project")
 
             latest_sql = (
-                "SELECT version, field_code, subject_key, period_key "
-                "FROM asset_review_fact_versions "
+                "SELECT version, field_code, subject_key, period_key, currency, "
+                "consolidation_scope FROM asset_review_fact_versions "
                 "WHERE project_id = ? AND fact_key = ? ORDER BY version DESC LIMIT 1"
             )
             if self._db.dialect == "postgresql":
@@ -1524,8 +1540,16 @@ class AssetReviewRepo:
                     str(latest["field_code"]),
                     str(latest["subject_key"]),
                     str(latest["period_key"]),
+                    str(latest["currency"] or ""),
+                    str(latest["consolidation_scope"] or ""),
                 )
-                requested = (field_code, subject_key, period_key)
+                requested = (
+                    field_code,
+                    subject_key,
+                    period_key,
+                    currency,
+                    consolidation_scope,
+                )
                 if dimensions != requested:
                     raise ValueError(
                         "a fact revision must keep field, subject and period identity unchanged"
@@ -1547,6 +1571,10 @@ class AssetReviewRepo:
                     period_key,
                     json.dumps(value, ensure_ascii=False),
                     unit,
+                    currency,
+                    consolidation_scope,
+                    source_priority,
+                    json.dumps(scope_metadata or {}, ensure_ascii=False, sort_keys=True),
                     source_document_id,
                     json.dumps(source_locator or {}, ensure_ascii=False),
                     created_by,
@@ -1575,6 +1603,9 @@ class AssetReviewRepo:
         result = dict(row)
         result["value"] = json.loads(result.pop("value_json"))
         result["source_locator"] = json.loads(result.pop("source_locator_json") or "{}")
+        result["scope_metadata"] = _decode_json_value(
+            result.pop("scope_metadata_json"), {}
+        )
         result["status"] = result.pop("review_decision") or "pending"
         return result
 
