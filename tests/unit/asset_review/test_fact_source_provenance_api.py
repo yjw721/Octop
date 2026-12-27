@@ -14,6 +14,7 @@ from octop.api.routers.asset_review import (
     _parse_document_artifact,
     _public_document_metadata,
     create_project_fact,
+    enqueue_project_document_parse,
     parse_project_document,
     propose_document_facts,
 )
@@ -384,3 +385,31 @@ def test_public_document_metadata_hides_internal_parse_claim_fields() -> None:
         "document_id": "document-a",
         "parse_status": "pending",
     }
+
+
+@pytest.mark.asyncio
+async def test_document_parse_can_be_enqueued_as_an_idempotent_workflow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool, repo, server, user_id, _project_id, document_id = _fact_context(
+        tmp_path, monkeypatch
+    )
+    try:
+        first = await enqueue_project_document_parse(
+            document_id, server=server, user=_user(user_id)
+        )
+        second = await enqueue_project_document_parse(
+            document_id, server=server, user=_user(user_id)
+        )
+        assert first["queued"] is True
+        assert first["run"]["status"] == "queued"
+        assert second["run"]["run_id"] == first["run"]["run_id"]
+        assert first["run"]["config"]["workflow_id"] == (
+            "asset_review.document_parse"
+        )
+        assert first["run"]["config"]["nodes"][0]["agent_type"] == (
+            "asset_review.document_parse"
+        )
+        assert first["run"]["input"]["document_id"] == document_id
+    finally:
+        pool.close()
