@@ -1,0 +1,154 @@
+"""Access-control and lifecycle API tests for the configuration registry."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi import HTTPException
+
+from octop.api.routers import asset_review
+from octop.infra.asset_review.configuration_validation import ConfigurationSchemaRegistry
+from octop.infra.db.migrate import run_migrations
+from octop.infra.db.pool import SqlitePool
+from octop.infra.db.repos.asset_review import AssetReviewRepo
+from octop.infra.db.repos.users import UserRepo
+from octop.infra.users.identity import User
+
+
+def _user(user_id: int, role: str = "user") -> User:
+    return User(
+        id=user_id,
+        username=f"user-{user_id}",
+        role=role,
+        display_name=None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_configuration_registry_api_lifecycle_and_project_binding(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "configuration-api.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="configuration-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        project = repo.create_project(
+            owner_user_id=owner_id,
+            name="Configuration API project",
+            project_type="configurable",
+        )
+        schemas = ConfigurationSchemaRegistry()
+        schemas.register(
+            config_type="report_template",
+            schema_version=1,
+            validator_version="template-validator/1",
+            validator=lambda value: (
+                []
+                if isinstance(value.get("sections"), list) and value["sections"]
+                else [{"code": "sections_required", "severity": "error"}]
+            ),
+        )
+        server = SimpleNamespace(
+            services=SimpleNamespace(db=pool),
+            asset_review_configuration_schemas=schemas,
+        )
+        admin = _user(999, role="admin")
+        created = await asset_review.create_configuration_revision(
+            asset_review.ConfigurationRevisionCreate(
+                owner_user_id=owner_id,
+                config_type="report_template",
+                config_key="goodwill_report",
+                schema_version=1,
+                configuration={"sections": ["overview"]},
+            ),
+            server=server,
+            user=admin,
+        )
+        revision_id = created["revision"]["revision_id"]
+        assert created["revision"]["status"] == "draft"
+
+        testing = await asset_review.start_configuration_testing(
+            revision_id, server=server, user=admin
+        )
+        assert testing["revision"]["status"] == "testing"
+        validation = await asset_review.validate_configuration_revision(
+            revision_id, server=server, user=admin
+        )
+        assert validation["validation_run"]["status"] == "passed"
+        submitted = await asset_review.submit_configuration_for_approval(
+            revision_id,
+            asset_review.ConfigurationLifecycleComment(comment="validated"),
+            server=server,
+            user=admin,
+        )
+        assert submitted["revision"]["status"] == "pending_approval"
+        published = await asset_review.publish_configuration_revision(
+            revision_id,
+            asset_review.ConfigurationLifecycleComment(comment="approved"),
+            server=server,
+            user=admin,
+        )
+        assert published["revision"]["status"] == "published"
+
+        binding = await asset_review.bind_configuration_to_project(
+            project["project_id"],
+            revision_id,
+            server=server,
+            user=admin,
+        )
+        assert binding["binding"]["configuration_snapshot"] == {"sections": ["overview"]}
+        listed = await asset_review.list_project_configuration_bindings(
+            project["project_id"],
+            server=server,
+            user=admin,
+        )
+        assert len(listed["bindings"]) == 1
+
+        detail = await asset_review.get_configuration_revision(
+            revision_id, server=server, user=admin
+        )
+        assert detail["revision"]["status"] == "published"
+        assert len(detail["validation_runs"]) == 1
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_configuration_registry_api_rejects_non_admin_management(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "configuration-api-access.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="configuration-api-user",
+            password_hash="hash",
+            role="user",
+        )
+        server = SimpleNamespace(
+            services=SimpleNamespace(db=pool),
+            asset_review_configuration_schemas=ConfigurationSchemaRegistry(),
+        )
+        body = asset_review.ConfigurationRevisionCreate(
+            config_type="field_dictionary",
+            config_key="standard-fields",
+            schema_version=1,
+            configuration={},
+        )
+        with pytest.raises(HTTPException) as error:
+            await asset_review.create_configuration_revision(
+                body,
+                server=server,
+                user=_user(owner_id),
+            )
+        assert error.value.status_code == 403
+    finally:
+        pool.close()
