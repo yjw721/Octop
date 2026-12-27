@@ -51,11 +51,12 @@
 - XLSX 总提取字符数在遍历单元格时增量限制。
 - 加密 PDF 在文本提取前明确拒绝。
 - 文档来源事实拒绝未解析来源文件、原始文件哈希不一致及不存在的证据 locator；合法来源事实保持 pending 状态。
-- 文档解析接口原子认领 pending/failed 状态；并发请求不能重复执行解析；parsed 状态优先复用经哈希验证的源文件和已保存解析结果；解析失败后可再次请求重试。
+- 文档解析接口通过迁移 079 增加独立 claim token/claimed_at 字段，不扩展原有 parse_status CHECK 约束；数据库事务原子认领 pending/failed 或需修复的 parsed 资料，默认 1 小时租约，过期后可重新认领；完成/失败回写必须匹配 claim token，旧请求不能覆盖新请求；并发请求不能重复执行解析；parsed 状态优先复用经 SHA-256 验证的源文件和已保存解析结果。
 - 字段抽取建议 API 拒绝尚未解析完成的资料文件；建议生成只读取项目绑定标准包中已确认的字段字典。
 - 提案持久化按来源内容、标准绑定、字段、候选值及 locator 计算指纹，重复生成不会重复创建提案。
 - 提案确认、拒绝均记录审计事件；确认与事实版本创建原子提交，拒绝不会产生事实版本。
 - 字段字典按分页读取，最多处理 10,000 个机构已确认字典项，避免只处理第一页或无界读取。
+- 解析在工作线程执行，不阻塞 FastAPI 事件循环；仅对 EAGAIN/EBUSY/EINTR/ETIMEDOUT 等明确瞬时 I/O 错误最多重试 3 次，格式错误、哈希不一致、文件不存在和权限错误不重试。
 - 范围识别将委托人与被评估单位/评估对象分开，币种只接受显式币种/货币单位/金额单位标签或明确金额单位，并验证候选保留原文、匹配标签及 locator。
 
 ## 第四阶段剩余工作与验收阻塞
@@ -73,10 +74,10 @@
 本轮新增测试代码已提交，但当前执行环境未挂载仓库，GitHub Actions 对最新提交没有可核验的运行记录。因此不能将新增测试描述为已运行通过。需在具备仓库源码和依赖的 CI/开发环境中执行：
 
 ```bash
-pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_document_parse_api.py tests/unit/asset_review/test_fact_source_provenance_api.py tests/unit/asset_review/test_fact_proposals.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_report_workflow_api.py tests/unit/asset_review/test_report_finalization_api.py tests/unit/asset_review/test_chapter_writer.py
+pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_fact_source_provenance_api.py tests/unit/asset_review/test_fact_proposals.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_report_workflow_api.py tests/unit/asset_review/test_report_finalization_api.py tests/unit/asset_review/test_chapter_writer.py
 ```
 
-同时执行完整后端测试、Dashboard TypeScript 检查及生产构建，并使用机构原始 DOCX/XLSX/PDF 样本开展端到端回归。新增解析幂等、并发认领和失败重试测试必须纳入本阶段专项测试。
+同时执行 `pytest tests/integration/test_asset_review_postgres_migrations.py` 验证 PostgreSQL 16 的 033–079 迁移，再执行完整后端测试、Dashboard TypeScript 检查及生产构建，并使用机构原始 DOCX/XLSX/PDF 样本开展端到端回归。新增解析幂等、并发认领、租约过期 fencing 和瞬时 I/O 重试测试必须纳入本阶段专项测试。
 
 ## 阶段退出标准
 
