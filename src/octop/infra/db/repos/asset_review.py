@@ -2224,6 +2224,37 @@ class AssetReviewRepo:
             result.append(item)
         return result
 
+    def list_project_executable_standard_rules(
+        self, project_id: str, *, limit: int = 500, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        """Resolve a project's pinned standard version and return only tested rules."""
+        if not 1 <= limit <= 500 or offset < 0:
+            raise ValueError("invalid project executable rule pagination")
+        binding = self.get_current_project_standard_package_binding(project_id)
+        if binding is None:
+            return []
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT i.* FROM asset_review_standard_items i "
+                "WHERE i.package_id = ? "
+                "AND i.sheet_role IN ('cel_rule', 'calculation_rule') "
+                "AND i.technical_state = 'passed' "
+                "ORDER BY i.sheet_role, i.row_number LIMIT ? OFFSET ?",
+                (binding["package_id"], limit, offset),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["payload"] = _decode_json_value(item.pop("payload_json"), {})
+            item["responsibility"] = _decode_json_value(
+                item.pop("responsibility_json"), []
+            )
+            item["project_id"] = project_id
+            item["package_id"] = binding["package_id"]
+            item["package_version_number"] = binding["package_version_number"]
+            result.append(item)
+        return result
+
     def compare_standard_packages(
         self, base_package_id: str, target_package_id: str, *, sample_limit: int = 200
     ) -> dict[str, Any]:
