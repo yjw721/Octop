@@ -621,8 +621,14 @@ def _validate_fact_source_provenance(
             "a parsed source locator is required for document-backed facts"
         )
     try:
+        source_content = read_source(source_document_id)
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        raise ValueError("source document content is unavailable") from exc
+    if hashlib.sha256(source_content).hexdigest() != str(document.get("sha256") or ""):
+        raise ValueError("source document integrity check failed")
+    try:
         extracted_blocks = read_extracted(source_document_id)
-    except (FileNotFoundError, OSError, ValueError, json.JSONDecodeError) as exc:
+    except (FileNotFoundError, OSError, ValueError) as exc:
         raise ValueError("source document extracted evidence is unavailable") from exc
     if not any(
         isinstance(block, dict)
