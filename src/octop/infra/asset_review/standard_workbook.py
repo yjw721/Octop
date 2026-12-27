@@ -890,7 +890,7 @@ def parse_standard_workbook(
             "warning_count": diagnostic_count,
             "diagnostics_returned_count": len(warnings),
             "diagnostics_truncated": diagnostics_truncated,
-            "error_count": error_count,
+            "error_count": error_count + int(diagnostics_truncated),
             "blocking_error_count": blocking_error_count + int(diagnostics_truncated),
             "sheet_counts": dict(counts),
             "sheets": sheet_summaries,
