@@ -1265,6 +1265,224 @@ class AssetReviewRepo:
         member = self.get_project_member(project_id, user_id)
         return str(member["role"]) if member is not None else None
 
+    def create_fact_proposal(
+        self,
+        *,
+        project_id: str,
+        source_document_id: str,
+        standard_binding_id: str,
+        proposal_fingerprint: str,
+        field_code: str,
+        candidate_value: Any,
+        subject_key: str,
+        period_key: str,
+        unit: str,
+        matched_alias: str,
+        confidence: float,
+        source_locator: dict[str, Any],
+        source_text: str,
+        created_by: int,
+    ) -> dict[str, Any]:
+        """Persist an idempotent, evidence-linked extraction proposal."""
+        if not 0 <= confidence <= 1:
+            raise ValueError("proposal confidence must be between zero and one")
+        proposal_id = new_ulid()
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            document = conn.execute(
+                "SELECT project_id, parse_status FROM asset_review_documents "
+                "WHERE document_id = ?",
+                (source_document_id,),
+            ).fetchone()
+            binding = conn.execute(
+                "SELECT project_id FROM asset_review_project_standard_bindings "
+                "WHERE binding_id = ?",
+                (standard_binding_id,),
+            ).fetchone()
+            if (
+                document is None
+                or str(document["project_id"]) != project_id
+                or document["parse_status"] != "parsed"
+            ):
+                raise ValueError("proposal source must be a parsed document in the project")
+            if binding is None or str(binding["project_id"]) != project_id:
+                raise ValueError("proposal standard binding must belong to the project")
+            conn.execute(
+                "INSERT INTO asset_review_fact_proposals "
+                "(proposal_id, project_id, source_document_id, standard_binding_id, "
+                "proposal_fingerprint, field_code, candidate_value_json, subject_key, "
+                "period_key, unit, matched_alias, confidence, source_locator_json, "
+                "source_text, status, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) "
+                "ON CONFLICT(project_id, proposal_fingerprint) DO NOTHING",
+                (
+                    proposal_id, project_id, source_document_id, standard_binding_id,
+                    proposal_fingerprint, field_code,
+                    json.dumps(candidate_value, ensure_ascii=False, allow_nan=False),
+                    subject_key, period_key, unit, matched_alias, confidence,
+                    json.dumps(source_locator, ensure_ascii=False, sort_keys=True),
+                    source_text, created_by, ts,
+                ),
+            )
+            row = conn.execute(
+                "SELECT proposal_id, status FROM asset_review_fact_proposals "
+                "WHERE project_id = ? AND proposal_fingerprint = ?",
+                (project_id, proposal_fingerprint),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError("fact proposal insert could not be resolved")
+            if str(row["proposal_id"]) == proposal_id:
+                conn.execute(
+                    "INSERT INTO asset_review_fact_proposal_events "
+                    "(event_id, proposal_id, event_type, from_status, to_status, "
+                    "payload_json, actor_user_id, created_at) "
+                    "VALUES (?, ?, 'created', '', 'pending', ?, ?, ?)",
+                    (
+                        new_ulid(), proposal_id,
+                        json.dumps(
+                            {"field_code": field_code, "source_document_id": source_document_id},
+                            ensure_ascii=False, sort_keys=True,
+                        ),
+                        created_by, ts,
+                    ),
+                )
+            resolved_id = str(row["proposal_id"])
+        return self.get_fact_proposal(resolved_id) or {}
+
+    def get_fact_proposal(self, proposal_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_fact_proposals WHERE proposal_id = ?",
+                (proposal_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["candidate_value"] = _decode_json_value(
+            result.pop("candidate_value_json"), None
+        )
+        result["source_locator"] = _decode_json_value(
+            result.pop("source_locator_json"), {}
+        )
+        return result
+
+    def list_fact_proposals(
+        self, project_id: str, *, status: str | None = None
+    ) -> list[dict[str, Any]]:
+        sql = (
+            "SELECT proposal_id FROM asset_review_fact_proposals "
+            "WHERE project_id = ?"
+        )
+        params: list[Any] = [project_id]
+        if status is not None:
+            if status not in {"pending", "confirmed", "rejected"}:
+                raise ValueError("invalid fact proposal status")
+            sql += " AND status = ?"
+            params.append(status)
+        sql += " ORDER BY created_at DESC, proposal_id"
+        with self._db.connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        return [
+            proposal
+            for row in rows
+            if (proposal := self.get_fact_proposal(str(row["proposal_id"]))) is not None
+        ]
+
+    def review_fact_proposal(
+        self,
+        proposal_id: str,
+        *,
+        decision: str,
+        comment: str,
+        reviewed_by: int,
+    ) -> dict[str, Any] | None:
+        """Confirm into a reviewed fact or reject, atomically recording the decision."""
+        if decision not in {"confirmed", "rejected"}:
+            raise ValueError("invalid fact proposal decision")
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            proposal_sql = (
+                "SELECT * FROM asset_review_fact_proposals WHERE proposal_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                proposal_sql += " FOR UPDATE"
+            proposal = conn.execute(proposal_sql, (proposal_id,)).fetchone()
+            if proposal is None:
+                return None
+            if proposal["status"] != "pending":
+                raise ValueError("only pending fact proposals can be reviewed")
+            fact_version_id = None
+            if decision == "confirmed":
+                source_sql = (
+                    "SELECT project_id FROM asset_review_documents WHERE document_id = ?"
+                )
+                if self._db.dialect == "postgresql":
+                    source_sql += " FOR KEY SHARE"
+                source = conn.execute(
+                    source_sql, (proposal["source_document_id"],)
+                ).fetchone()
+                if source is None or str(source["project_id"]) != str(proposal["project_id"]):
+                    raise ValueError("proposal source document no longer belongs to project")
+                fact_version_id = new_ulid()
+                fact_key = new_ulid()
+                value = _decode_json_value(proposal["candidate_value_json"], None)
+                conn.execute(
+                    "INSERT INTO asset_review_fact_versions "
+                    "(fact_version_id, project_id, fact_key, version, field_code, "
+                    "subject_key, period_key, value_json, unit, source_document_id, "
+                    "source_locator_json, created_by, created_at) "
+                    "VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        fact_version_id, proposal["project_id"], fact_key,
+                        proposal["field_code"], proposal["subject_key"],
+                        proposal["period_key"],
+                        json.dumps(value, ensure_ascii=False, allow_nan=False),
+                        proposal["unit"], proposal["source_document_id"],
+                        proposal["source_locator_json"], reviewed_by, ts,
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO asset_review_fact_reviews "
+                    "(review_id, fact_version_id, decision, comment, reviewed_by, reviewed_at) "
+                    "VALUES (?, ?, 'confirmed', ?, ?, ?)",
+                    (new_ulid(), fact_version_id, comment, reviewed_by, ts),
+                )
+            conn.execute(
+                "UPDATE asset_review_fact_proposals SET status = ?, fact_version_id = ?, "
+                "reviewed_by = ?, review_comment = ?, reviewed_at = ? "
+                "WHERE proposal_id = ? AND status = 'pending'",
+                (decision, fact_version_id, reviewed_by, comment, ts, proposal_id),
+            )
+            conn.execute(
+                "INSERT INTO asset_review_fact_proposal_events "
+                "(event_id, proposal_id, event_type, from_status, to_status, "
+                "payload_json, actor_user_id, created_at) "
+                "VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)",
+                (
+                    new_ulid(), proposal_id, decision, decision,
+                    json.dumps(
+                        {"comment": comment, "fact_version_id": fact_version_id},
+                        ensure_ascii=False, sort_keys=True,
+                    ),
+                    reviewed_by, ts,
+                ),
+            )
+        return self.get_fact_proposal(proposal_id)
+
+    def list_fact_proposal_events(self, proposal_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM asset_review_fact_proposal_events "
+                "WHERE proposal_id = ? ORDER BY id DESC",
+                (proposal_id,),
+            ).fetchall()
+        events = []
+        for row in rows:
+            event = dict(row)
+            event["payload"] = _decode_json_value(event.pop("payload_json"), {})
+            events.append(event)
+        return events
+
     def create_fact_version(
         self,
         *,
