@@ -78,6 +78,7 @@ from octop.infra.asset_review.standard_workbook import (
 from octop.infra.asset_review.storage import (
     allocate_document_id,
     delete_document_files,
+    delete_extracted,
     delete_report,
     read_extracted,
     read_report,
@@ -677,7 +678,9 @@ def _validate_fact_source_provenance(
     if source_digest != str(document.get("sha256") or ""):
         raise ValueError("source document integrity check failed")
     try:
-        extracted_blocks = read_extracted(source_document_id)
+        extracted_blocks = read_extracted(
+            source_document_id, document.get("extracted_key")
+        )
     except (FileNotFoundError, OSError, ValueError) as exc:
         raise ValueError("source document extracted evidence is unavailable") from exc
     valid_locators = [
@@ -775,6 +778,7 @@ def _parse_document_artifact(
     document_id: str,
     filename: str,
     expected_sha256: str,
+    claim_token: str,
 ) -> tuple[list[dict[str, Any]], str]:
     """Parse in a worker thread and retry only transient local I/O failures."""
     for attempt in range(3):
@@ -792,7 +796,9 @@ def _parse_document_artifact(
                 }
                 for block in blocks
             ]
-            extracted_key = write_extracted(document_id, serialized)
+            extracted_key = write_extracted(
+                document_id, serialized, claim_token=claim_token
+            )
             return serialized, extracted_key
         except OSError as exc:
             transient_errors = {
@@ -857,7 +863,9 @@ async def parse_project_document(
                     status_code=422,
                     detail="source document integrity check failed",
                 )
-            extracted = read_extracted(document_id)
+            extracted = read_extracted(
+                document_id, document.get("extracted_key")
+            )
             if _is_complete_document_extraction(
                 extracted, int(document.get("block_count") or 0)
             ):
@@ -900,7 +908,17 @@ async def parse_project_document(
                     status_code=422,
                     detail="source document integrity check failed",
                 )
-            extracted = read_extracted(document_id)
+            current_document = repo.get_document(document_id)
+            if current_document is None:
+                raise HTTPException(status_code=404, detail="document not found")
+            if hashlib.sha256(content).hexdigest() != current_document["sha256"]:
+                raise HTTPException(
+                    status_code=422,
+                    detail="source document integrity check failed",
+                )
+            extracted = read_extracted(
+                document_id, current_document.get("extracted_key")
+            )
         except HTTPException:
             raise
         except (FileNotFoundError, ValueError) as exc:
@@ -909,7 +927,7 @@ async def parse_project_document(
                 detail="document extraction is being repaired",
             ) from exc
         if not _is_complete_document_extraction(
-            extracted, int(document.get("block_count") or 0)
+            extracted, int(current_document.get("block_count") or 0)
         ):
             raise HTTPException(
                 status_code=409,
@@ -931,6 +949,7 @@ async def parse_project_document(
             document_id,
             str(document["filename"]),
             str(document["sha256"]),
+            claim_token,
         )
         completed = repo.update_document_parse(
             document_id=document_id,
@@ -940,6 +959,7 @@ async def parse_project_document(
             claim_token=claim_token,
         )
         if not completed:
+            delete_extracted(document_id, extracted_key)
             raise HTTPException(
                 status_code=409,
                 detail="document parse claim expired before completion",
@@ -957,6 +977,8 @@ async def parse_project_document(
             error=str(exc)[:1000],
             claim_token=claim_token,
         )
+        if "extracted_key" in locals():
+            delete_extracted(document_id, extracted_key)
         if not failed:
             raise HTTPException(
                 status_code=409,
@@ -978,7 +1000,7 @@ async def get_project_document_text(
     if document["parse_status"] != "parsed":
         raise HTTPException(status_code=409, detail="document has not been parsed")
     try:
-        blocks = read_extracted(document_id)
+        blocks = read_extracted(document_id, document.get("extracted_key"))
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="extracted text not found") from exc
     return {"document_id": document_id, "items": blocks}
@@ -1253,7 +1275,7 @@ async def propose_document_facts(
         source = read_source(document_id)
         if hashlib.sha256(source).hexdigest() != str(document.get("sha256") or ""):
             raise ValueError("source document integrity check failed")
-        blocks = read_extracted(document_id)
+        blocks = read_extracted(document_id, document.get("extracted_key"))
         binding = repo.get_current_project_standard_package_binding(project_id)
         if binding is None:
             raise ValueError("project has no bound institution standard package")
