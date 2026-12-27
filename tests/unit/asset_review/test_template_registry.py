@@ -211,6 +211,22 @@ def test_inspect_docx_recognizes_goodwill_report_and_explanation_placeholders() 
         "{{conclusion_adopted_method}} {{valuation_conclusion}} "
         "{{report_date}} {{report_cover_date}} {{appraisal_report_no}}"
     )
+    document.add_paragraph(
+        "{{client_legal_address}} {{client_legal_representative}} "
+        "{{client_registered_capital}} {{client_credit_code}} "
+        "{{client_establish_date}} {{client_enterprise_type}} {{client_business_scope}}"
+    )
+    document.add_paragraph(
+        "{{property_holder_legal_address}} {{property_holder_legal_representative}} "
+        "{{property_holder_registered_capital}} {{property_holder_credit_code}} "
+        "{{property_holder_establish_date}} {{property_holder_enterprise_type}} "
+        "{{property_holder_business_scope}}"
+    )
+    document.add_paragraph(
+        "{{evaluated_entity_mgmt_structure}} {{goodwill_asset_group_type}} "
+        "{{goodwill_asset_group_operation_analysis}} {{goodwill_initial_amount}} "
+        "{{goodwill_book_balance}}"
+    )
     table = document.add_table(rows=1, cols=3)
     table.cell(0, 0).text = "{{pre2_revenue}}"
     table.cell(0, 1).text = "{{pre1_revenue}}"
@@ -238,4 +254,23 @@ def test_inspect_docx_recognizes_goodwill_report_and_explanation_placeholders() 
         "pre2_year",
         "pre1_year",
         "base_year",
+        "client_legal_address",
+        "client_legal_representative",
+        "client_registered_capital",
+        "client_credit_code",
+        "client_establish_date",
+        "client_enterprise_type",
+        "client_business_scope",
+        "property_holder_legal_address",
+        "property_holder_legal_representative",
+        "property_holder_registered_capital",
+        "property_holder_credit_code",
+        "property_holder_establish_date",
+        "property_holder_enterprise_type",
+        "property_holder_business_scope",
+        "evaluated_entity_mgmt_structure",
+        "goodwill_asset_group_type",
+        "goodwill_asset_group_operation_analysis",
+        "goodwill_initial_amount",
+        "goodwill_book_balance",
     }.issubset(names)
