@@ -63,6 +63,7 @@ from octop.infra.asset_review.report_pipeline import (
     extract_source_blocks,
     propose_field_matches,
     render_docx_template,
+    render_docx_with_chapter_sections,
     split_candidate_value_and_unit,
     unresolved_docx_variables,
 )
@@ -4895,15 +4896,101 @@ async def finalize_project_report(
     if report is None:
         raise HTTPException(status_code=404, detail="report not found")
     project = repo.get_project(str(report["project_id"]))
-    if project is None or (not user.is_admin and int(project["owner_user_id"]) != user.id):
+    if project is None or int(project["owner_user_id"]) != user.id:
         raise HTTPException(status_code=404, detail="report not found")
+    if report.get("workflow_status") != "approved":
+        raise HTTPException(status_code=409, detail="only an approved report can be finalized")
+
+    template = repo.get_report_template(str(report["template_id"]))
+    if template is None or str(template["project_id"]) != str(report["project_id"]):
+        raise HTTPException(status_code=409, detail="pinned report template is unavailable")
+    source_document = repo.get_document(str(template["source_document_id"]))
+    if source_document is None or str(source_document["project_id"]) != str(report["project_id"]):
+        raise HTTPException(status_code=409, detail="report template source is unavailable")
+    try:
+        template_bytes = read_source(str(template["source_document_id"]))
+        if hashlib.sha256(template_bytes).hexdigest() != str(template["source_sha256"]):
+            raise ValueError("report template source integrity check failed")
+        facts_snapshot = report.get("facts_snapshot") or []
+        variable_mapping, field_values, ambiguous = resolve_template_values(
+            template["variables"],
+            facts_snapshot,
+            subject_key=report.get("subject_key"),
+            period_key=report.get("period_key"),
+            currency=str(report.get("currency") or ""),
+            consolidation_scope=str(report.get("consolidation_scope") or ""),
+        )
+        unresolved = [
+            str(item["variable_name"])
+            for item in template["variables"]
+            if item["mapping_status"] == "pending"
+            or (
+                item["mapping_status"] == "mapped"
+                and str(item["variable_name"]) not in variable_mapping
+            )
+        ]
+        unresolved.extend(
+            unresolved_docx_variables(template_bytes, variable_mapping, field_values)
+        )
+        if ambiguous:
+            raise ValueError("report still contains ambiguous scoped facts")
+        if unresolved:
+            raise ValueError(
+                "report still contains unresolved template variables: "
+                + ", ".join(sorted(set(unresolved)))
+            )
+
+        final_sections = []
+        for section in report.get("sections") or []:
+            drafts = repo.list_chapter_drafts(report_id, str(section["section_code"]))
+            if not drafts or drafts[0].get("status") != "accepted":
+                raise ValueError(
+                    f"section {section['section_code']} has no latest accepted chapter draft"
+                )
+            draft = drafts[0]
+            if draft.get("missing_data") or draft.get("warnings"):
+                # These can only be accepted with a review comment; retain the
+                # accepted content but do not silently suppress the warnings.
+                pass
+            final_sections.append(
+                {
+                    "section_code": section["section_code"],
+                    "section_name": section["section_name"],
+                    "ordinal": section["ordinal"],
+                    "content_markdown": draft["content_markdown"],
+                }
+            )
+        if not final_sections:
+            raise ValueError("report has no sections to render")
+
+        final_content = render_docx_with_chapter_sections(
+            template_bytes,
+            field_values,
+            variable_mapping,
+            final_sections,
+        )
+        if not final_content:
+            raise ValueError("final report renderer produced an empty document")
+        final_storage_key = write_report(
+            str(report["project_id"]), report_id, final_content, stage="final"
+        )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     try:
         finalized = repo.finalize_report(
-            report_id=report_id, finalized_by=user.id, comment=body.comment
+            report_id=report_id,
+            finalized_by=user.id,
+            comment=body.comment,
+            final_file_storage_key=final_storage_key,
+            final_file_sha256=hashlib.sha256(final_content).hexdigest(),
+            final_byte_size=len(final_content),
         )
     except ValueError as exc:
+        delete_report(str(report["project_id"]), report_id, stage="final")
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if finalized is None:
+        delete_report(str(report["project_id"]), report_id, stage="final")
         raise HTTPException(status_code=404, detail="report not found")
     return {"report": finalized, "events": repo.list_report_workflow_events(report_id)}
 
