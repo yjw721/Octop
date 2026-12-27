@@ -1247,6 +1247,33 @@ async def propose_document_facts(
             candidate_unit,
             mapping_config,
         )
+        if mapping_config:
+            extraction_method = str(mapping_config.get("extraction_method") or "").strip()
+            supported_methods = (
+                "表头匹配",
+                "标签匹配",
+                "关键词匹配",
+                "正则",
+                "header match",
+                "label match",
+                "keyword match",
+                "regex",
+            )
+            if extraction_method and not any(
+                token in extraction_method.casefold()
+                for token in supported_methods
+            ):
+                transformation["warnings"].append(
+                    "机构提取方式未纳入自动执行范围，当前结果仅作为待确认候选"
+                )
+            mapping_config["extraction_method_supported"] = (
+                None
+                if not extraction_method
+                else not any(
+                    token in extraction_method.casefold()
+                    for token in ("ocr", "公式", "跨表计算", "脚本")
+                )
+            )
         proposal_scope_metadata = dict(body.scope_metadata)
         if mapping_config:
             proposal_scope_metadata["institution_mapping"] = mapping_config
