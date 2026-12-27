@@ -486,6 +486,85 @@ def render_docx_template(
     return output.getvalue()
 
 
+def render_docx_with_chapter_sections(
+    template_bytes: bytes,
+    field_values: Mapping[str, Any],
+    variable_mapping: Mapping[str, str],
+    sections: Sequence[Mapping[str, Any]],
+) -> bytes:
+    """Render confirmed chapter text beneath its matching template heading."""
+    from docx import Document
+    from docx.oxml import OxmlElement
+    from docx.text.paragraph import Paragraph
+
+    rendered = render_docx_template(template_bytes, field_values, variable_mapping)
+    document = Document(io.BytesIO(rendered))
+
+    def iter_paragraphs(container: Any) -> Iterable[Any]:
+        yield from container.paragraphs
+        for table in container.tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    yield from iter_paragraphs(cell)
+
+    def normalize_heading(value: str) -> str:
+        normalized = re.sub(r"^\\s*[一二三四五六七八九十百0-9]+[、.．)）]\\s*", "", value)
+        return re.sub(r"\\s+", "", normalized).casefold()
+
+    headings: dict[str, list[Any]] = defaultdict(list)
+    for paragraph in iter_paragraphs(document):
+        key = normalize_heading(paragraph.text.strip())
+        if key:
+            headings[key].append(paragraph)
+    used: dict[str, int] = defaultdict(int)
+
+    for section in sorted(sections, key=lambda item: int(item.get("ordinal") or 0)):
+        section_name = str(section.get("section_name") or "").strip()
+        content = str(section.get("content_markdown") or "").strip()
+        if not section_name or not content:
+            raise ValueError("every finalized report section must have a title and accepted content")
+        key = normalize_heading(section_name)
+        candidates = headings.get(key, [])
+        index = used[key]
+        if index >= len(candidates):
+            raise ValueError(
+                f"report template heading not found for section {section.get('section_code')}: "
+                f"{section_name}"
+            )
+        heading = candidates[index]
+        used[key] += 1
+        cursor = heading._p
+        for raw_line in content.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            style_name = None
+            if line.startswith("### "):
+                style_name, line = "Heading 3", line[4:].strip()
+            elif line.startswith("## "):
+                style_name, line = "Heading 2", line[3:].strip()
+            elif line.startswith("# "):
+                style_name, line = "Heading 2", line[2:].strip()
+            elif line.startswith(("- ", "* ")):
+                style_name, line = "List Bullet", line[2:].strip()
+            elif re.match(r"^\\d+[.)、]\\s+", line):
+                style_name, line = "List Number", re.sub(r"^\\d+[.)、]\\s+", "", line)
+            paragraph_xml = OxmlElement("w:p")
+            cursor.addnext(paragraph_xml)
+            paragraph = Paragraph(paragraph_xml, heading._parent)
+            if style_name:
+                try:
+                    paragraph.style = style_name
+                except KeyError:
+                    pass
+            paragraph.add_run(line)
+            cursor = paragraph_xml
+
+    output = io.BytesIO()
+    document.save(output)
+    return output.getvalue()
+
+
 def unresolved_docx_variables(
     template_bytes: bytes,
     variable_mapping: Mapping[str, str],
