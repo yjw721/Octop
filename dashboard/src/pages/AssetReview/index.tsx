@@ -38,6 +38,7 @@ import ProjectMembersPanel from "./ProjectMembersPanel";
 import WorkflowRunsPanel from "./WorkflowRunsPanel";
 import ModelUsagePanel from "./ModelUsagePanel";
 import ModelCostPanel from "./ModelCostPanel";
+import FactProposalsPanel from "./FactProposalsPanel";
 
 type ProjectForm = {
   name: string;
@@ -727,6 +728,11 @@ export default function AssetReviewPage() {
                 dataSource={documents}
                 columns={documentColumns}
                 scroll={{ x: 760 }}
+              />
+              <FactProposalsPanel
+                projectId={selected.project_id}
+                documents={documents}
+                memberRole={selected.member_role}
               />
             </>
           )}
