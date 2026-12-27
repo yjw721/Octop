@@ -4964,6 +4964,15 @@ async def finalize_project_report(
                     f"section {section['section_code']} has no latest accepted chapter draft"
                 )
             draft = drafts[0]
+            input_snapshot = draft.get("input_snapshot") or {}
+            evidence_manifest = input_snapshot.get("evidence_manifest") or {}
+            section_fact_fields = {
+                str(fact["fact_version_id"]): str(fact["field_code"])
+                for fact in evidence_manifest.get("facts") or []
+                if isinstance(fact, dict)
+                and fact.get("fact_version_id")
+                and fact.get("field_code")
+            }
             for citation in draft.get("citations") or []:
                 if not isinstance(citation, dict):
                     raise ValueError(
@@ -4971,7 +4980,11 @@ async def finalize_project_report(
                     )
                 fact_id = str(citation.get("fact_version_id") or "")
                 field_code = str(citation.get("field_code") or "")
-                if not fact_id or allowed_fact_fields.get(fact_id) != field_code:
+                if (
+                    not fact_id
+                    or allowed_fact_fields.get(fact_id) != field_code
+                    or section_fact_fields.get(fact_id) != field_code
+                ):
                     raise ValueError(
                         f"section {section['section_code']} contains a citation "
                         "outside the report's confirmed fact snapshot"
