@@ -245,3 +245,28 @@ def test_source_extraction_preserves_xlsx_sheet_and_cell_coordinates() -> None:
         "row": 2,
         "cells": ["A2", "B2"],
     }
+
+
+
+def test_text_extraction_stops_at_block_limit_without_building_all_blocks(
+    monkeypatch,
+) -> None:
+    import pytest
+
+    monkeypatch.setattr(
+        "octop.infra.asset_review.report_pipeline._MAX_SOURCE_BLOCKS",
+        1,
+    )
+    with pytest.raises(ValueError, match="100,000-block parsing limit"):
+        extract_source_blocks("source.txt", b"first\\nsecond\\nthird")
+
+
+def test_csv_extraction_stops_at_total_text_limit(monkeypatch) -> None:
+    import pytest
+
+    monkeypatch.setattr(
+        "octop.infra.asset_review.report_pipeline._MAX_TOTAL_EXTRACTED_CHARS",
+        5,
+    )
+    with pytest.raises(ValueError, match="20-million-character limit"):
+        extract_source_blocks("source.csv", b"field,value\\nname,abcdef")
