@@ -110,6 +110,30 @@ class AssetReviewRepo:
                     raise ValueError(
                         "rollback source must belong to the same configuration object"
                     )
+            if normalized_type == "configuration_schema":
+                target_type = snapshot["configuration"].get("target_config_type")
+                target_schema_version = snapshot["configuration"].get(
+                    "target_schema_version"
+                )
+                if target_type != normalized_key:
+                    raise ValueError(
+                        "configuration schema key must match target_config_type"
+                    )
+                existing_schemas = conn.execute(
+                    "SELECT configuration_json, configuration_sha256 "
+                    "FROM asset_review_configuration_revisions "
+                    "WHERE owner_user_id = ? AND config_type = ? AND config_key = ?",
+                    (owner_user_id, normalized_type, normalized_key),
+                ).fetchall()
+                for existing_schema in existing_schemas:
+                    existing_content = _decode_json_value(
+                        existing_schema["configuration_json"], {}
+                    )
+                    if existing_content.get("target_schema_version") == target_schema_version:
+                        if existing_schema["configuration_sha256"] != snapshot["sha256"]:
+                            raise ValueError(
+                                "changing a published schema requires a new target_schema_version"
+                            )
             current = conn.execute(
                 "SELECT COALESCE(MAX(version), 0) AS current_version "
                 "FROM asset_review_configuration_revisions "
