@@ -1554,7 +1554,7 @@ class AssetReviewRepo:
                 )
                 if dimensions != requested:
                     raise ValueError(
-                        "a fact revision must keep field, subject and period identity unchanged"
+                        "a fact revision must keep field, subject, period, currency and consolidation identity unchanged"
                     )
                 version = int(latest["version"]) + 1
 
