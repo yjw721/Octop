@@ -111,6 +111,7 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
         try:
             if len(workbook.worksheets) > _MAX_XLSX_SHEETS:
                 raise ValueError("source workbook exceeds the 80-sheet parsing limit")
+            total_chars = 0
             for worksheet in workbook.worksheets:
                 if worksheet.max_row and worksheet.max_column:
                     if worksheet.max_row * worksheet.max_column > _MAX_XLSX_CELLS_PER_SHEET:
@@ -118,11 +119,20 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
                             "source worksheet exceeds the 250,000-cell parsing limit"
                         )
                 for row in worksheet.iter_rows():
-                    values = [
-                        str(cell.value).strip()
-                        for cell in row
-                        if cell.value is not None
-                    ]
+                    values = []
+                    coordinates = []
+                    for cell in row:
+                        if cell.value is None:
+                            continue
+                        value = str(cell.value).strip()
+                        values.append(value)
+                        coordinates.append(cell.coordinate)
+                        total_chars += len(value)
+                        if total_chars > _MAX_TOTAL_EXTRACTED_CHARS:
+                            raise ValueError(
+                                "source document extracted text exceeds the "
+                                "20-million-character limit"
+                            )
                     if values:
                         blocks.append(
                             SourceBlock(
@@ -130,11 +140,7 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
                                 {
                                     "sheet": worksheet.title,
                                     "row": row[0].row,
-                                    "cells": [
-                                        cell.coordinate
-                                        for cell in row
-                                        if cell.value is not None
-                                    ],
+                                    "cells": coordinates,
                                 },
                                 "row",
                             )
@@ -145,7 +151,6 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
                             )
         finally:
             workbook.close()
-        _validate_extracted_blocks(blocks)
         return blocks
     if suffix == ".docx":
         validate_docx_template_container(content)
@@ -185,6 +190,8 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
         from pypdf import PdfReader
 
         reader = PdfReader(io.BytesIO(content), strict=True)
+        if reader.is_encrypted:
+            raise ValueError("encrypted source PDF files are not supported")
         if len(reader.pages) > _MAX_PDF_PAGES:
             raise ValueError("source PDF exceeds the 5,000-page parsing limit")
         blocks = []
