@@ -2429,3 +2429,56 @@ def test_configuration_revision_filters_and_project_binding_pagination(
         repo.list_project_configuration_bindings(project["project_id"], limit=True)
     with pytest.raises(ValueError, match="offset cannot be negative"):
         repo.list_project_configuration_bindings(project["project_id"], limit=2, offset=-1)
+
+def test_configuration_publish_serializes_competing_revisions(
+    db: SqlitePool, owner_id: int
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    repo = AssetReviewRepo(db)
+    revisions = []
+    for index in range(2):
+        revision = repo.create_configuration_revision(
+            owner_user_id=owner_id,
+            config_type="report_template",
+            config_key="concurrent_publish",
+            configuration={"revision_payload": index},
+            schema_version=1,
+            created_by=owner_id,
+        )
+        repo.transition_configuration_revision(
+            revision["revision_id"], target_status="testing", actor_user_id=owner_id
+        )
+        repo.record_configuration_validation(
+            revision["revision_id"],
+            validator_version="concurrency-test/1",
+            passed=True,
+            diagnostics=[],
+            executed_by=owner_id,
+        )
+        repo.transition_configuration_revision(
+            revision["revision_id"],
+            target_status="pending_approval",
+            actor_user_id=owner_id,
+        )
+        revisions.append(revision["revision_id"])
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        published = list(
+            executor.map(
+                lambda revision_id: repo.transition_configuration_revision(
+                    revision_id,
+                    target_status="published",
+                    actor_user_id=owner_id,
+                ),
+                revisions,
+            )
+        )
+
+    assert all(item is not None for item in published)
+    states = [
+        repo.get_configuration_revision(revision_id)["status"]
+        for revision_id in revisions
+    ]
+    assert states.count("published") == 1
+    assert states.count("retired") == 1
