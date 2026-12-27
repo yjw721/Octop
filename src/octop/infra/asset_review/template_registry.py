@@ -96,7 +96,10 @@ def inspect_docx_template(content: bytes) -> dict[str, Any]:
 
     def scan_container(container: Any, location: dict[str, Any]) -> None:
         nonlocal paragraph_count, table_count, table_cell_count, variable_occurrence_count
-        for index, paragraph in enumerate(container.paragraphs, 1):
+        from docx.text.paragraph import Paragraph
+
+        def record_paragraph(paragraph: Any, locator: dict[str, Any]) -> None:
+            nonlocal paragraph_count, variable_occurrence_count
             paragraph_count += 1
             if paragraph_count > _MAX_PARAGRAPHS:
                 raise ValueError("DOCX 模板段落数量超过安全限制")
@@ -107,7 +110,7 @@ def inspect_docx_template(content: bytes) -> dict[str, Any]:
                     {
                         "text": text.strip()[:500],
                         "style": style_name[:100],
-                        "locator": {**location, "paragraph": index},
+                        "locator": locator,
                     }
                 )
             for match in _VARIABLE_RE.finditer(text):
@@ -122,11 +125,22 @@ def inspect_docx_template(content: bytes) -> dict[str, Any]:
                 if variable_occurrence_count > _MAX_VARIABLE_OCCURRENCES:
                     raise ValueError("DOCX 模板变量出现次数超过安全限制")
                 occurrences.setdefault(name, []).append(
+                    {**locator, "style": style_name[:100]}
+                )
+
+        for index, paragraph in enumerate(container.paragraphs, 1):
+            record_paragraph(paragraph, {**location, "paragraph": index})
+            for textbox_index, textbox_element in enumerate(
+                paragraph._p.xpath(".//w:txbxContent/w:p"), 1
+            ):
+                textbox_paragraph = Paragraph(textbox_element, paragraph._parent)
+                record_paragraph(
+                    textbox_paragraph,
                     {
                         **location,
                         "paragraph": index,
-                        "style": style_name[:100],
-                    }
+                        "textbox_paragraph": textbox_index,
+                    },
                 )
         for table_index, table in enumerate(container.tables, 1):
             table_count += 1
@@ -137,8 +151,6 @@ def inspect_docx_template(content: bytes) -> dict[str, Any]:
                     table_cell_count += 1
                     if table_cell_count > _MAX_TABLE_CELLS:
                         raise ValueError("DOCX 模板表格单元格数量超过安全限制")
-                    # Recurse into cells so placeholders inside nested tables are
-                    # discovered with the same locator and safety accounting.
                     scan_container(
                         cell,
                         {
