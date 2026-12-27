@@ -64,6 +64,11 @@ def _validate_docx_container(content: bytes) -> None:
         raise ValueError("DOCX 模板不是有效的 OOXML 文件") from exc
 
 
+def validate_docx_template_container(content: bytes) -> None:
+    """Public validation entry point shared by inspection and rendering paths."""
+    _validate_docx_container(content)
+
+
 def _normal(value: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
 
