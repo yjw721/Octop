@@ -1098,6 +1098,19 @@ async def import_standard_workbook(
     except Exception as exc:
         raise HTTPException(status_code=422, detail="workbook parsing failed") from exc
 
+    import_fingerprint = hashlib.sha256(
+        (
+            parsed["summary"]["sha256"]
+            + ":"
+            + str(parsed["summary"]["profile_sha256"])
+        ).encode("utf-8")
+    ).hexdigest()
+    existing = repo.get_standard_package_by_fingerprint(
+        owner_user_id=user.id, import_fingerprint=import_fingerprint
+    )
+    if existing is not None:
+        return {"package": existing, "duplicate": True}
+
     package_id = allocate_document_id()
     storage_key = write_source(package_id, content)
     try:
@@ -1111,19 +1124,27 @@ async def import_standard_workbook(
             summary=parsed["summary"],
             items=parsed["items"],
             created_by=user.id,
+            import_fingerprint=import_fingerprint,
         )
     except Exception:
         delete_document_files(package_id)
         raise
-    return {"package": package}
+    duplicate = str(package.get("source_storage_key") or "") != storage_key
+    if duplicate:
+        delete_document_files(package_id)
+    return {"package": package, "duplicate": duplicate}
 
 
 @router.get("/standards/packages")
 async def list_standard_packages(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
-    return {"items": _repo(server).list_standard_packages(user_id=user.id, is_admin=user.is_admin)}
+    return _repo(server).list_standard_packages_page(
+        user_id=user.id, is_admin=user.is_admin, limit=limit, offset=offset
+    )
 
 
 @router.get("/standards/packages/{package_id}")
@@ -1131,16 +1152,30 @@ async def get_standard_package(
     package_id: str,
     sheet_name: str | None = None,
     sheet_role: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     repo = _repo(server)
     package = _standard_package_or_404(repo, package_id, user)
+    total = repo.count_standard_package_items(
+        package_id, sheet_name=sheet_name, sheet_role=sheet_role
+    )
+    items = repo.list_standard_package_items(
+        package_id,
+        sheet_name=sheet_name,
+        sheet_role=sheet_role,
+        limit=limit,
+        offset=offset,
+    )
     return {
         "package": package,
-        "items": repo.list_standard_package_items(
-            package_id, sheet_name=sheet_name, sheet_role=sheet_role, limit=10000
-        ),
+        "items": items,
+        "total": total,
+        "has_more": offset + len(items) < total,
+        "limit": limit,
+        "offset": offset,
     }
 
 
