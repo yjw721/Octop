@@ -198,3 +198,44 @@ def test_inspect_docx_does_not_join_multiline_placeholder_tokens() -> None:
 
     result = inspect_docx_template(output.getvalue())
     assert result["variable_count"] == 0
+
+
+
+def test_inspect_docx_recognizes_goodwill_report_and_explanation_placeholders() -> None:
+    document = Document()
+    document.add_paragraph(
+        "{{client_name}} {{client_short_name}} {{property_holder_name}} "
+        "{{valuation_date}} {{appraisal_method_selected}}"
+    )
+    document.add_paragraph(
+        "{{conclusion_adopted_method}} {{valuation_conclusion}} "
+        "{{report_date}} {{report_cover_date}} {{appraisal_report_no}}"
+    )
+    table = document.add_table(rows=1, cols=3)
+    table.cell(0, 0).text = "{{pre2_revenue}}"
+    table.cell(0, 1).text = "{{pre1_revenue}}"
+    table.cell(0, 2).text = "{{base_revenue}}"
+    document.sections[0].header.paragraphs[0].text = "{{pre2_year}} {{pre1_year}} {{base_year}}"
+    output = BytesIO()
+    document.save(output)
+
+    result = inspect_docx_template(output.getvalue())
+    names = {item["name"] for item in result["variables"]}
+    assert {
+        "client_name",
+        "client_short_name",
+        "property_holder_name",
+        "valuation_date",
+        "appraisal_method_selected",
+        "conclusion_adopted_method",
+        "valuation_conclusion",
+        "report_date",
+        "report_cover_date",
+        "appraisal_report_no",
+        "pre2_revenue",
+        "pre1_revenue",
+        "base_revenue",
+        "pre2_year",
+        "pre1_year",
+        "base_year",
+    }.issubset(names)
