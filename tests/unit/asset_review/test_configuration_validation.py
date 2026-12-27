@@ -101,6 +101,27 @@ def test_registry_supports_explicit_validator_replacement_and_removal() -> None:
     assert not registry.unregister(config_type="field_dictionary", schema_version=1)
 
 
+def test_registry_treats_only_known_non_error_severities_as_non_blocking() -> None:
+    registry = ConfigurationSchemaRegistry()
+    registry.register(
+        config_type="rule_set",
+        schema_version=1,
+        validator_version="v1",
+        validator=lambda value: [
+            {"code": "advisory", "severity": "warning"},
+            {"code": "unrecognized", "severity": "critical"},
+        ],
+    )
+
+    result = registry.validate(
+        config_type="rule_set",
+        schema_version=1,
+        configuration={},
+    )
+
+    assert not result.passed
+
+
 def test_registry_converts_validator_failures_to_safe_diagnostics() -> None:
     def broken_validator(value: dict[str, object]) -> list[dict[str, object]]:
         raise RuntimeError("sensitive implementation detail")
