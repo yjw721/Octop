@@ -59,6 +59,7 @@ from octop.infra.asset_review.report_generation import (
     resolve_template_values,
 )
 from octop.infra.asset_review.report_pipeline import (
+    SourceBlock,
     extract_source_blocks,
     propose_field_matches,
     render_docx_template,
@@ -1026,19 +1027,6 @@ async def propose_document_facts(
     """Build evidence-linked, pending field proposals from parsed project documents."""
     repo = _repo(server)
     _require_project_roles(repo, project_id, user, {"project_owner", "preparer"})
-    try:
-        _validate_fact_source_provenance(
-            repo,
-            project_id=project_id,
-            source_document_id=document_id,
-            source_locator={"__proposal_preflight__": True},
-        )
-    except ValueError as exc:
-        # A proposal request validates the document itself; an individual
-        # locator is checked again when a professional accepts a proposal.
-        if "locator" not in str(exc):
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
     document = repo.get_document(document_id)
     if document is None or str(document.get("project_id")) != project_id:
         raise HTTPException(status_code=404, detail="document not found")
@@ -1083,10 +1071,7 @@ async def propose_document_facts(
             })
         proposals = propose_field_matches(
             [
-                __import__(
-                    "octop.infra.asset_review.report_pipeline",
-                    fromlist=["SourceBlock"],
-                ).SourceBlock(
+                SourceBlock(
                     str(block.get("text") or ""),
                     dict(block.get("locator") or {}),
                     str(block.get("block_type") or "text"),
