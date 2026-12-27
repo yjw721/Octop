@@ -94,11 +94,19 @@ export default function ProjectConfigurationsPanel({
       setStandardBindings(standardBindingResult.bindings);
       setStandardBindingOffset(standardBindingResult.offset);
       setHasMoreStandardBindings(standardBindingResult.has_more);
-      setSelectedStandardPackageId((current) =>
-        current && standardPackageResult.items.some((item) => item.package_id === current)
-          ? current
-          : standardPackageResult.items[0]?.package_id,
-      );
+      setSelectedStandardPackageId((current) => {
+        if (current && standardPackageResult.items.some((item) => item.package_id === current)) {
+          return current;
+        }
+        const boundPackageId = currentStandardBindingResult.binding?.package_id;
+        if (
+          boundPackageId &&
+          standardPackageResult.items.some((item) => item.package_id === boundPackageId)
+        ) {
+          return boundPackageId;
+        }
+        return standardPackageResult.items[0]?.package_id;
+      });
       setSelectedRevisionId((current) =>
         current && published.some((revision) => revision.revision_id === current)
           ? current
