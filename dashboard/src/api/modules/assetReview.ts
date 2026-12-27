@@ -1047,6 +1047,16 @@ export const assetReviewApi = {
       `/asset-review/standards/items/${encodeURIComponent(itemId)}/review`,
       { method: "POST", body: JSON.stringify({ decision, comment }) },
     ),
+  reviewStandardItems: (
+    packageId: string,
+    itemIds: string[],
+    decision: "confirmed" | "rejected",
+    comment = "",
+  ) =>
+    request<{ items: AssetReviewStandardItem[]; reviewed_count: number }>(
+      `/asset-review/standards/packages/${encodeURIComponent(packageId)}/review`,
+      { method: "POST", body: JSON.stringify({ item_ids: itemIds, decision, comment }) },
+    ),
   activateStandardPackage: (packageId: string) =>
     request<{ package: AssetReviewStandardPackage }>(
       `/asset-review/standards/packages/${encodeURIComponent(packageId)}/activate`,
