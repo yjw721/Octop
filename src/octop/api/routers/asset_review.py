@@ -1259,20 +1259,16 @@ async def propose_document_facts(
                 "keyword match",
                 "regex",
             )
-            if extraction_method and not any(
+            extraction_method_supported = any(
                 token in extraction_method.casefold()
                 for token in supported_methods
-            ):
+            )
+            if extraction_method and not extraction_method_supported:
                 transformation["warnings"].append(
                     "机构提取方式未纳入自动执行范围，当前结果仅作为待确认候选"
                 )
             mapping_config["extraction_method_supported"] = (
-                None
-                if not extraction_method
-                else not any(
-                    token in extraction_method.casefold()
-                    for token in ("ocr", "公式", "跨表计算", "脚本")
-                )
+                None if not extraction_method else extraction_method_supported
             )
         proposal_scope_metadata = dict(body.scope_metadata)
         if mapping_config:
