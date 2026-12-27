@@ -137,3 +137,44 @@ async def test_document_backed_fact_requires_locator_from_extracted_blocks(
         assert len(repo.list_current_facts(project_id)) == 1
     finally:
         pool.close()
+
+@pytest.mark.asyncio
+async def test_document_backed_fact_rejects_source_file_integrity_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool, repo, server, user_id, project_id, document_id = _fact_context(
+        tmp_path, monkeypatch
+    )
+    try:
+        locator = {"line": 1}
+        extracted_key = write_extracted(
+            document_id,
+            [{"text": "营业收入：1200万元", "locator": locator, "block_type": "line"}],
+        )
+        repo.update_document_parse(
+            document_id=document_id,
+            status="parsed",
+            block_count=1,
+            extracted_key=extracted_key,
+        )
+        (tmp_path / "private" / document_id / "source.bin").write_bytes(b"tampered")
+
+        with pytest.raises(HTTPException) as integrity_error:
+            await create_project_fact(
+                project_id,
+                FactCreate(
+                    field_code="REVENUE",
+                    value=1200,
+                    unit="万元",
+                    source_document_id=document_id,
+                    source_locator=locator,
+                ),
+                server=server,
+                user=_user(user_id),
+            )
+        assert integrity_error.value.status_code == 422
+        assert "integrity" in str(integrity_error.value.detail)
+        assert repo.list_current_facts(project_id) == []
+    finally:
+        pool.close()
+
