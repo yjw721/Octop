@@ -3,8 +3,16 @@
 from __future__ import annotations
 
 from hashlib import sha256
+from types import SimpleNamespace
 
+import pytest
+
+from octop.api.routers.asset_review import (
+    FactProposalGenerate,
+    propose_document_facts,
+)
 from octop.infra.asset_review.storage import write_extracted, write_source
+from octop.infra.users.identity import User
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.asset_review import AssetReviewRepo
@@ -254,5 +262,50 @@ def test_fact_proposal_revision_is_immutable_and_confirmation_uses_latest_value(
         assert fact["period_key"] == "FY2026"
         assert fact["currency"] == "CNY"
         assert fact["consolidation_scope"] == "合并口径"
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_document_proposal_api_uses_confirmed_dictionary_and_persists_scope(
+    tmp_path, monkeypatch
+):
+    pool, repo, user_id, project_id, document_id, binding = _proposal_context(
+        tmp_path, monkeypatch
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    user = User(
+        id=user_id,
+        username="fact-proposal-api-owner",
+        role="user",
+        display_name=None,
+    )
+    try:
+        result = await propose_document_facts(
+            project_id,
+            document_id,
+            body=FactProposalGenerate(
+                subject_key="ENTITY_A",
+                period_key="FY2026",
+                currency="CNY",
+                consolidation_scope="合并口径",
+                source_priority=80,
+            ),
+            server=server,
+            user=user,
+        )
+        assert result["dictionary_count"] == 1
+        assert result["proposal_count"] == 1
+        proposal = result["items"][0]
+        assert proposal["field_code"] == "VALUATION_DATE"
+        assert proposal["candidate_value"] == "2026-06-30"
+        assert proposal["status"] == "pending"
+        assert proposal["source_locator"] == {"line": 1}
+        assert proposal["subject_key"] == "ENTITY_A"
+        assert proposal["period_key"] == "FY2026"
+        assert proposal["currency"] == "CNY"
+        assert proposal["consolidation_scope"] == "合并口径"
+        persisted = repo.list_fact_proposals(project_id, status="pending")
+        assert len(persisted) == 1
     finally:
         pool.close()
