@@ -1122,6 +1122,7 @@ async def propose_document_facts(
                 "field_code": code,
                 "field_name": next(iter(aliases), code),
                 "aliases": aliases,
+                "dictionary_aliases": list(aliases),
             })
         dictionary_by_code = {
             item["field_code"]: item for item in dictionary
