@@ -120,7 +120,6 @@ class WorkbookImportProfile:
             "calculation_rule": {"dictionary": ("输入字段编码",)},
             "review_issue_annotation": {"gold_standard_project": ("case_id",)},
             "report_section_mapping": {
-                "dictionary": ("所需统一字段编码",),
                 "cel_rule": ("章节审核规则ID",),
                 "standard_rule": ("章节审核规则ID",),
             },
