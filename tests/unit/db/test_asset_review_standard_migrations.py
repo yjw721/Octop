@@ -24,6 +24,8 @@ def test_standard_import_fingerprint_migrations_match_across_dialects() -> None:
     ).read_text(encoding="utf-8")
     for sql in (sqlite_sql, postgres_sql):
         assert "import_fingerprint TEXT NOT NULL DEFAULT ''" in sql
+        assert "version_number INTEGER NOT NULL DEFAULT 0" in sql
+        assert "owner_user_id, version_number" in sql
         assert "owner_user_id, import_fingerprint" in sql
         assert "WHERE import_fingerprint <> ''" in sql
         assert "UPDATE _schema_version SET version = 71" in sql
