@@ -6,7 +6,7 @@
 
 ## 当前已具备的基础能力
 
-- 支持 TXT、Markdown、JSON、XML、CSV、XLSX/XLSM、DOCX 和可提取文本的 PDF 文档解析。
+- 支持 TXT、Markdown、JSON、XML、CSV、XLSX/XLSM、DOCX 和可提取文本的 PDF 文档解析。当前 PDF 仅做文本层提取，扫描件 OCR 尚未接入，不能把无文本页视为已完成识别。
 - 解析结果保留文本行、CSV 行、工作表/单元格、DOCX 段落/表格行及 PDF 页码定位信息。
 - 基于机构字段字典及别名提出字段匹配建议；所有建议默认为 pending，不自动确认。
 - 对同一字段、主体和期间的当前事实进行冲突识别。
@@ -24,7 +24,7 @@
 - 工作簿最多 80 张工作表；单表最大 250,000 个单元格。
 - DOCX 解析前复用 OOXML 容器安全检查。
 - PDF 最多 5,000 页；单页提取文本最多 200,000 字符；总提取文本最多 20,000,000 字符。
-- 单份资料最多生成 100,000 个文本块；总提取文本最多 20,000,000 字符。
+- 单份资料最多生成 100,000 个文本块；总提取文本最多 20,000,000 字符。文本、CSV 和 DOCX 采用增量计数，超过阈值立即终止，不先构造无界中间列表。
 - 超出边界时解析失败，不继续无限制展开；解析 API 应将文档状态标记为 failed。
 
 ## 本轮新增自动化测试
@@ -53,9 +53,7 @@
 本轮新增测试代码已提交，但当前执行环境未挂载仓库，GitHub Actions 对最新提交没有可核验的运行记录。因此不能将新增测试描述为已运行通过。需在具备仓库源码和依赖的 CI/开发环境中执行：
 
 ```bash
-pytest tests/unit/asset_review/test_report_pipeline.py
-pytest tests/unit/asset_review/test_report_generation.py
-pytest tests/unit/asset_review/test_chapter_writer.py
+pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_chapter_writer.py
 ```
 
 同时执行完整后端测试、Dashboard TypeScript 检查及生产构建，并使用机构原始 DOCX/XLSX/PDF 样本开展端到端回归。
