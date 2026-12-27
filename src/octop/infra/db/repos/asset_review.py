@@ -588,12 +588,20 @@ class AssetReviewRepo:
                     or int(schema_revision["owner_user_id"]) != int(project["owner_user_id"])
                     or schema_revision["config_type"] != "configuration_schema"
                     or schema_revision["config_key"] != revision["config_type"]
-                    or schema_revision["status"] != "published"
+                    or schema_revision["status"] not in {"published", "retired"}
                 ):
                     raise ValueError("validated configuration schema revision is unavailable")
                 schema_configuration = _decode_json_value(
                     schema_revision["configuration_json"], {}
                 )
+                if not verify_configuration_snapshot(
+                    {
+                        "schema_version": schema_revision["schema_version"],
+                        "configuration": schema_configuration,
+                        "sha256": schema_revision["configuration_sha256"],
+                    }
+                ):
+                    raise ValueError("validated configuration schema integrity check failed")
                 if schema_configuration.get("target_schema_version") != revision["schema_version"]:
                     raise ValueError("validated configuration schema version does not match")
                 schema_payload = schema_configuration.get("json_schema")
