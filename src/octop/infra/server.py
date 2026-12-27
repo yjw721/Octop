@@ -1015,9 +1015,13 @@ class OctopServer:
             from octop.infra.asset_review.chapter_generation_agent import (  # noqa: PLC0415
                 register_chapter_generation_agent,
             )
+            from octop.infra.asset_review.document_parse_agent import (  # noqa: PLC0415
+                register_document_parse_agent,
+            )
 
             asset_review_agents = AgentRegistry()
             register_chapter_generation_agent(asset_review_agents, self)
+            register_document_parse_agent(asset_review_agents, self)
             await self.start_asset_review_worker(
                 asset_review_agents, worker_id=asset_review_workflow_worker_id,
             )
