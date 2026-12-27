@@ -245,10 +245,10 @@ def parse_chapter_response(
 
 
 _DATE_CLAIM_RE = re.compile(
-    r"(?<!\\d)(?:19|20)\\d{2}(?:[-/.年]\\d{1,2}(?:[-/.月]\\d{1,2}日?)?|年)"
+    r"(?<!\d)(?:19|20)\d{2}(?:[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?|年)"
 )
 _NUMERIC_UNIT_CLAIM_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?P<number>[+-]?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)\\s*"
+    r"(?<![A-Za-z0-9])(?P<number>[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*"
     r"(?P<unit>人民币万元|人民币亿元|人民币元|万元|亿元|千元|美元|港元|欧元|百分比|平方米|㎡|亩|吨|台|辆|股|%|元|项|个|家|人|年|月|日)"
 )
 
@@ -265,7 +265,7 @@ def _extract_numeric_claim_keys(value: str) -> set[str]:
     claims: set[str] = set()
     masked = value
     for match in _DATE_CLAIM_RE.finditer(value):
-        digits = re.sub(r"\\D", "", match.group(0))
+        digits = re.sub(r"\D", "", match.group(0))
         claims.add(f"date:{digits}")
         masked = masked.replace(match.group(0), " ")
     for match in _NUMERIC_UNIT_CLAIM_RE.finditer(masked):
