@@ -291,36 +291,65 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
     if suffix == ".docx":
         validate_docx_template_container(content)
         from docx import Document
+        from docx.oxml.table import CT_Tbl
+        from docx.oxml.text.paragraph import CT_P
+        from docx.table import Table
+        from docx.text.paragraph import Paragraph
 
         document = Document(io.BytesIO(content))
         blocks = []
         total_chars = 0
-        for index, paragraph in enumerate(document.paragraphs, 1):
-            value = paragraph.text
-            if value.strip():
-                blocks.append(
-                    SourceBlock(value, {"paragraph": index}, "paragraph")
-                )
-                total_chars += len(value)
-                if len(blocks) > _MAX_SOURCE_BLOCKS or total_chars > _MAX_TOTAL_EXTRACTED_CHARS:
-                    raise ValueError("DOCX extracted content exceeds parsing resource limits")
-        for table_index, table in enumerate(document.tables, 1):
-            for row_index, row in enumerate(table.rows, 1):
-                value = " | ".join(cell.text.strip() for cell in row.cells)
-                if value.strip(" |"):
+        paragraph_index = 0
+        table_index = 0
+        current_section = ""
+        for child in document.element.body.iterchildren():
+            if isinstance(child, CT_P):
+                paragraph = Paragraph(child, document._body)
+                paragraph_index += 1
+                value = paragraph.text
+                if value.strip():
                     blocks.append(
                         SourceBlock(
                             value,
-                            {"table": table_index, "row": row_index},
-                            "table_row",
+                            {
+                                "paragraph": paragraph_index,
+                                "section": current_section,
+                            },
+                            "paragraph",
                         )
                     )
                     total_chars += len(value)
-                    if (
-                        len(blocks) > _MAX_SOURCE_BLOCKS
-                        or total_chars > _MAX_TOTAL_EXTRACTED_CHARS
-                    ):
-                        raise ValueError("DOCX extracted content exceeds parsing resource limits")
+                    style_name = str(
+                        getattr(paragraph.style, "name", "") or ""
+                    ).casefold()
+                    if style_name.startswith(("heading", "标题")):
+                        current_section = value.strip()
+            elif isinstance(child, CT_Tbl):
+                table_index += 1
+                table = Table(child, document._body)
+                for row_index, row in enumerate(table.rows, 1):
+                    value = " | ".join(cell.text.strip() for cell in row.cells)
+                    if value.strip(" |"):
+                        blocks.append(
+                            SourceBlock(
+                                value,
+                                {
+                                    "table": table_index,
+                                    "row": row_index,
+                                    "section": current_section,
+                                },
+                                "table_row",
+                            )
+                        )
+                        total_chars += len(value)
+            if (
+                len(blocks) > _MAX_SOURCE_BLOCKS
+                or total_chars > _MAX_TOTAL_EXTRACTED_CHARS
+            ):
+                raise ValueError(
+                    "DOCX extracted content exceeds parsing resource limits"
+                )
+        _validate_extracted_blocks(blocks)
         return blocks
     if suffix == ".pdf":
         from pypdf import PdfReader
