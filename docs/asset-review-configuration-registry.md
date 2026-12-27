@@ -65,3 +65,13 @@ testing -> draft
 4. 项目绑定变更的权限与审计。
 5. 回滚创建新修订版本的服务接口。
 6. SQLite 与 PostgreSQL 的迁移、事务及并发验证。
+
+## Schema 注册与发布前校验
+
+`ConfigurationSchemaRegistry` 按 `config_type + schema_version` 注册校验器，并记录独立的 `validator_version`。新增业务类型或 Schema 版本时注册相应校验器即可，不需要修改通用数据库表和生命周期代码。未注册校验器时默认失败关闭；校验器异常或返回格式不符合契约时也会生成失败诊断，不允许进入审批。
+
+每次校验写入 `asset_review_configuration_validation_runs`，保存被校验配置的指纹、校验器版本、结果、诊断、执行人和时间。进入 `pending_approval` 必须存在针对当前配置指纹的最新成功校验记录。失败校验不会被后续状态操作覆盖，重新校验会产生新记录。
+
+## 回滚策略
+
+`ConfigurationService.rollback_to_revision` 不把旧版本状态改回已发布，也不覆盖当前版本，而是读取指定历史版本的内容，创建新的递增版本草稿。新版本必须重新经过测试、审批和发布；因此回滚过程本身也有完整审计记录。
