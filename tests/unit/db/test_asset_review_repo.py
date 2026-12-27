@@ -71,6 +71,21 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     }.issubset(tables)
     assert version == 51
     with db.connect() as conn:
+        immutable_triggers = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+            )
+        }
+    assert {
+        "trg_asset_review_configuration_events_no_update",
+        "trg_asset_review_configuration_events_no_delete",
+        "trg_asset_review_project_config_bindings_no_update",
+        "trg_asset_review_project_config_bindings_no_delete",
+        "trg_asset_review_configuration_validation_runs_no_update",
+        "trg_asset_review_configuration_validation_runs_no_delete",
+    }.issubset(immutable_triggers)
+    with db.connect() as conn:
         workflow_node_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(asset_review_workflow_nodes)")
         }
@@ -1965,3 +1980,43 @@ def test_configuration_validation_cannot_be_recorded_after_approval(
             diagnostics=[],
             executed_by=owner_id,
         )
+
+
+def test_configuration_audit_events_and_validation_runs_are_immutable(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    revision = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="workflow_profile",
+        config_key="report_review",
+        configuration={"steps": ["prepare", "review"]},
+        schema_version=1,
+        created_by=owner_id,
+    )
+    repo.transition_configuration_revision(
+        revision["revision_id"], target_status="testing", actor_user_id=owner_id
+    )
+    run = repo.record_configuration_validation(
+        revision["revision_id"],
+        validator_version="workflow-validator/1",
+        passed=True,
+        diagnostics=[],
+        executed_by=owner_id,
+    )
+    event = repo.list_configuration_events(revision["revision_id"])[0]
+
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        with db.transaction() as conn:
+            conn.execute(
+                "UPDATE asset_review_configuration_events SET event_type = 'tampered' "
+                "WHERE event_id = ?",
+                (event["event_id"],),
+            )
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        with db.transaction() as conn:
+            conn.execute(
+                "DELETE FROM asset_review_configuration_validation_runs "
+                "WHERE validation_id = ?",
+                (run["validation_id"],),
+            )
