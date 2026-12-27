@@ -690,3 +690,34 @@ def test_confirmed_row_label_mapping_extracts_adjacent_cell_value() -> None:
     assert proposals[0].value == "2025-12-31"
     assert proposals[0].source_locator == block.locator
     assert proposals[0].context_locator == block.locator
+
+
+def test_confirmed_docx_table_header_mapping_extracts_column_value() -> None:
+    blocks = [
+        SourceBlock(
+            "项目名称 | 评估基准日",
+            {"table": 1, "row": 1},
+            "table_row",
+        ),
+        SourceBlock(
+            "测试企业 | 2025-12-31",
+            {"table": 1, "row": 2},
+            "table_row",
+        ),
+    ]
+    proposals = propose_field_matches(
+        blocks,
+        [
+            {
+                "field_code": "VALUATION_DATE",
+                "field_name": "评估基准日",
+                "mapping_configs": [
+                    {"extraction_method": "表格定位+表头匹配"}
+                ],
+            }
+        ],
+    )
+    assert len(proposals) == 1
+    assert proposals[0].value == "2025-12-31"
+    assert proposals[0].source_locator == {"table": 1, "row": 2}
+    assert proposals[0].context_locator == {"table": 1, "row": 1}
