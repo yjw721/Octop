@@ -1187,6 +1187,8 @@ async def propose_document_facts(
                 "applicable_conditions": "",
                 "sample_file_id": "",
                 "confirmation_status": "confirmed",
+                "source_field_names": [],
+                "source_aliases": [],
                 "aliases": [],
             }
             for key, value in payload.items():
@@ -1200,6 +1202,10 @@ async def propose_document_facts(
                         if part.strip()
                     ]
                     config["aliases"].extend(aliases)
+                    if "别名" in str(key) or "alias" in key_text:
+                        config["source_aliases"].extend(aliases)
+                    else:
+                        config["source_field_names"].extend(aliases)
                 if "源文件类型" in str(key) or "source file type" in key_text:
                     config["source_file_type"] = str(value or "")
                 elif "源文件模板/版本" in str(key) or "source template" in key_text:
