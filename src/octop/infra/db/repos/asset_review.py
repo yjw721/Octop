@@ -821,7 +821,10 @@ class AssetReviewRepo:
             return None
         result = dict(row)
         snapshot = _decode_json_value(result.pop("snapshot_json"), {})
-        if not verify_configuration_snapshot(snapshot):
+        if (
+            not verify_configuration_snapshot(snapshot)
+            or snapshot.get("sha256") != result["snapshot_sha256"]
+        ):
             raise ValueError("project standard package binding snapshot integrity check failed")
         configuration = snapshot["configuration"]
         if (
@@ -916,9 +919,6 @@ class AssetReviewRepo:
                 raise ValueError("standard package not found")
             if int(package["owner_user_id"]) != int(project["owner_user_id"]):
                 raise ValueError("standard package belongs to a different institution")
-            if not allow_archived and package["status"] != "active":
-                raise ValueError("only an active standard package can be bound to a project")
-
             current = conn.execute(
                 "SELECT binding_id, package_id FROM asset_review_project_standard_bindings "
                 "WHERE project_id = ? ORDER BY bound_at DESC, binding_id DESC LIMIT 1",
@@ -927,6 +927,8 @@ class AssetReviewRepo:
             if current is not None and current["package_id"] == package_id:
                 existing_binding_id = str(current["binding_id"])
             else:
+                if not allow_archived and package["status"] != "active":
+                    raise ValueError("only an active standard package can be bound to a project")
                 summary = _decode_json_value(package["summary_json"], {})
                 if not isinstance(summary, dict):
                     raise ValueError("standard package summary is invalid")
@@ -946,7 +948,18 @@ class AssetReviewRepo:
                     "profile_sha256": profile_sha256,
                     "profile_schema_version": summary.get("profile_schema_version"),
                     "item_count": int(item_count_row["total"]),
-                    "summary": summary,
+                    "summary": {
+                        key: summary.get(key)
+                        for key in (
+                            "role_coverage",
+                            "technical_rule_count",
+                            "technical_rule_pending_count",
+                            "warning_count",
+                            "error_count",
+                            "blocking_error_count",
+                            "diagnostics_truncated",
+                        )
+                    },
                 }
                 snapshot = build_configuration_snapshot(configuration, schema_version=1)
                 conn.execute(
@@ -2046,12 +2059,28 @@ class AssetReviewRepo:
         return result
 
     def list_standard_packages_page(
-        self, *, user_id: int, is_admin: bool = False, limit: int = 100, offset: int = 0
+        self,
+        *,
+        user_id: int,
+        is_admin: bool = False,
+        limit: int = 100,
+        offset: int = 0,
+        status: str | None = None,
     ) -> dict[str, Any]:
         if not 1 <= limit <= 500 or offset < 0:
             raise ValueError("invalid standard package pagination")
-        where = "" if is_admin else " WHERE owner_user_id = ?"
-        params: tuple[Any, ...] = () if is_admin else (user_id,)
+        if status is not None and status not in {"draft", "active", "archived"}:
+            raise ValueError("invalid standard package status filter")
+        clauses: list[str] = []
+        params_list: list[Any] = []
+        if not is_admin:
+            clauses.append("owner_user_id = ?")
+            params_list.append(user_id)
+        if status is not None:
+            clauses.append("status = ?")
+            params_list.append(status)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        params = tuple(params_list)
         with self._db.connect() as conn:
             rows = conn.execute(
                 "SELECT package_id FROM asset_review_standard_packages"
