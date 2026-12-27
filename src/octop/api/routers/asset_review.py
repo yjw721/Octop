@@ -4514,7 +4514,7 @@ async def list_configuration_revisions(
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="administrator access required")
     revisions = _repo(server).list_configuration_revisions(
-        owner_user_id=owner_user_id or user.id,
+        owner_user_id=owner_user_id,
         config_type=config_type,
         config_key=config_key,
     )
