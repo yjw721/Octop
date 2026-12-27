@@ -768,25 +768,58 @@ async def parse_project_document(
     _require_project_roles(
         repo, str(document["project_id"]), user, {"project_owner", "preparer"}
     )
+    if document.get("parse_status") == "parsed" and document.get("extracted_key"):
+        try:
+            existing_blocks = read_extracted(document_id)
+            if (
+                isinstance(existing_blocks, list)
+                and len(existing_blocks) == int(document.get("block_count") or 0)
+            ):
+                return {
+                    "document_id": document_id,
+                    "parse_status": "parsed",
+                    "block_count": len(existing_blocks),
+                    "reused_existing_result": True,
+                    "parse_attempts": 0,
+                }
+        except (FileNotFoundError, OSError, ValueError):
+            pass
+
     try:
-        content = read_source(document_id)
-        blocks = extract_source_blocks(document["filename"], content)
-        serialized = [
-            {"text": block.text, "locator": block.locator, "block_type": block.block_type}
-            for block in blocks
-        ]
-        extracted_key = write_extracted(document_id, serialized)
-        repo.update_document_parse(
-            document_id=document_id,
-            status="parsed",
-            block_count=len(serialized),
-            extracted_key=extracted_key,
-        )
-        return {
-            "document_id": document_id,
-            "parse_status": "parsed",
-            "block_count": len(serialized),
-        }
+        for attempt in range(1, 4):
+            try:
+                content = read_source(document_id)
+                actual_hash = hashlib.sha256(content).hexdigest()
+                if actual_hash != str(document.get("sha256") or ""):
+                    raise ValueError("document source integrity check failed")
+                blocks = extract_source_blocks(document["filename"], content)
+                serialized = [
+                    {
+                        "text": block.text,
+                        "locator": block.locator,
+                        "block_type": block.block_type,
+                    }
+                    for block in blocks
+                ]
+                extracted_key = write_extracted(document_id, serialized)
+                repo.update_document_parse(
+                    document_id=document_id,
+                    status="parsed",
+                    block_count=len(serialized),
+                    extracted_key=extracted_key,
+                )
+                return {
+                    "document_id": document_id,
+                    "parse_status": "parsed",
+                    "block_count": len(serialized),
+                    "reused_existing_result": False,
+                    "parse_attempts": attempt,
+                }
+            except OSError:
+                if attempt >= 3:
+                    raise
+                await asyncio.sleep(0.2 * attempt)
+        raise RuntimeError("document parsing retry limit exceeded")
     except Exception as exc:
         repo.update_document_parse(
             document_id=document_id,
