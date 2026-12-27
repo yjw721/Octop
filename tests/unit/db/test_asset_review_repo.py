@@ -63,7 +63,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
         "asset_review_workflow_side_effects",
         "asset_review_workflow_side_effect_events",
     }.issubset(tables)
-    assert version == 49
+    assert version == 50
     with db.connect() as conn:
         workflow_node_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(asset_review_workflow_nodes)")
@@ -99,7 +99,7 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
             "SELECT 1 FROM sqlite_master WHERE type = 'table' "
             "AND name = 'asset_review_standard_package_events'"
         ).fetchone()
-    assert upgraded_version == 49
+    assert upgraded_version == 50
     assert upgraded_table is not None
 
 
@@ -120,7 +120,7 @@ def test_asset_review_migrations_replay_when_watermark_lags_physical_schema(
             row["name"]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert version == 49
+    assert version == 50
     assert {
         "workflow_status",
         "reviewer_user_id",
@@ -804,7 +804,7 @@ def test_v40_upgrade_backfills_legacy_sheet_roles_and_field_codes(
         ).fetchone()
         version = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
 
-    assert version == 49
+    assert version == 50
     assert row["sheet_role"] == "dictionary"
     assert row["canonical_field_code"] == "LEGACY_FIELD"
 
@@ -1649,3 +1649,122 @@ def test_model_invocation_cost_missing_pricing_is_not_zero(db, owner_id) -> None
     summary = repo.summarize_model_invocation_costs(project_id=str(project["project_id"]))
     assert summary["estimated_by_currency"] == []
     assert summary["pricing_status_counts"]["pricing_unavailable"] == 1
+
+
+def test_configuration_revision_lifecycle_and_project_snapshot_are_immutable(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Configuration binding",
+        project_type="configurable",
+    )
+    first = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="report_template",
+        config_key="goodwill_impairment",
+        configuration={"sections": ["overview"], "field_codes": ["FIELD_A"]},
+        schema_version=1,
+        created_by=owner_id,
+    )
+    assert first["version"] == 1
+    assert first["status"] == "draft"
+    first = repo.transition_configuration_revision(
+        first["revision_id"], target_status="testing", actor_user_id=owner_id
+    )
+    first = repo.transition_configuration_revision(
+        first["revision_id"], target_status="pending_approval", actor_user_id=owner_id
+    )
+    first = repo.transition_configuration_revision(
+        first["revision_id"], target_status="published", actor_user_id=owner_id
+    )
+    binding = repo.bind_project_configuration(
+        project_id=project["project_id"],
+        revision_id=first["revision_id"],
+        bound_by=owner_id,
+    )
+    assert binding["configuration_snapshot"]["field_codes"] == ["FIELD_A"]
+
+    second = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="report_template",
+        config_key="goodwill_impairment",
+        configuration={"sections": ["overview", "valuation"], "field_codes": ["FIELD_A", "FIELD_B"]},
+        schema_version=1,
+        created_by=owner_id,
+    )
+    assert second["version"] == 2
+    second = repo.transition_configuration_revision(
+        second["revision_id"], target_status="testing", actor_user_id=owner_id
+    )
+    second = repo.transition_configuration_revision(
+        second["revision_id"], target_status="pending_approval", actor_user_id=owner_id
+    )
+    second = repo.transition_configuration_revision(
+        second["revision_id"], target_status="published", actor_user_id=owner_id
+    )
+
+    old_revision = repo.get_configuration_revision(first["revision_id"])
+    assert old_revision["status"] == "retired"
+    historical_binding = repo.get_project_configuration_binding(binding["binding_id"])
+    assert historical_binding["configuration_snapshot"]["field_codes"] == ["FIELD_A"]
+    assert historical_binding["revision_id"] == first["revision_id"]
+    assert len(repo.list_configuration_events(first["revision_id"])) >= 4
+    assert [item["version"] for item in repo.list_configuration_revisions(
+        owner_user_id=owner_id, config_type="report_template", config_key="goodwill_impairment"
+    )] == [2, 1]
+    assert len(repo.list_project_configuration_bindings(project["project_id"])) == 1
+
+
+def test_configuration_revision_rejects_invalid_transitions_and_unpublished_binding(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    project = repo.create_project(
+        owner_user_id=owner_id,
+        name="Draft config",
+        project_type="configurable",
+    )
+    revision = repo.create_configuration_revision(
+        owner_user_id=owner_id,
+        config_type="validation_rule",
+        config_key="rule-set",
+        configuration={"rules": []},
+        schema_version=1,
+        created_by=owner_id,
+    )
+    with pytest.raises(ValueError, match="invalid configuration transition"):
+        repo.transition_configuration_revision(
+            revision["revision_id"], target_status="published", actor_user_id=owner_id
+        )
+    with pytest.raises(ValueError, match="only published"):
+        repo.bind_project_configuration(
+            project_id=project["project_id"],
+            revision_id=revision["revision_id"],
+            bound_by=owner_id,
+        )
+
+
+def test_configuration_revision_rejects_non_object_content_and_unknown_owner(
+    db: SqlitePool, owner_id: int
+) -> None:
+    repo = AssetReviewRepo(db)
+    with pytest.raises(ValueError, match="content must be an object"):
+        repo.create_configuration_revision(
+            owner_user_id=owner_id,
+            config_type="field_dictionary",
+            config_key="dictionary",
+            configuration=[],
+            schema_version=1,
+            created_by=owner_id,
+        )
+    with pytest.raises(ValueError, match="owner does not exist"):
+        repo.create_configuration_revision(
+            owner_user_id=999999,
+            config_type="field_dictionary",
+            config_key="dictionary",
+            configuration={},
+            schema_version=1,
+            created_by=owner_id,
+        )
