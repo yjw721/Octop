@@ -412,22 +412,43 @@ def propose_field_matches(
             reverse=True,
         )
         mapping_configs = field.get("mapping_configs") or []
-        extraction_methods = [
-            str(config.get("extraction_method") or "")
-            for config in mapping_configs
-            if isinstance(config, Mapping)
-        ]
-        header_mode = any(
-            "表头匹配" in method or "header match" in method.casefold()
-            for method in extraction_methods
-        )
-        row_label_mode = any(
-            "行标签匹配" in method or "row label" in method.casefold()
-            for method in extraction_methods
+        dictionary_aliases = set(
+            field.get("dictionary_aliases")
+            or [field.get("field_name"), *(field.get("aliases") or [])]
         )
 
         for block in blocks:
             for alias in normalized_aliases:
+                sheet_name = str(block.locator.get("sheet") or "")
+                alias_configs = []
+                for config in mapping_configs:
+                    if not isinstance(config, Mapping):
+                        continue
+                    if alias not in (config.get("aliases") or []):
+                        continue
+                    source_scope = str(config.get("source_sheet_or_section") or "").strip()
+                    if (
+                        source_scope
+                        and sheet_name
+                        and source_scope.casefold() not in sheet_name.casefold()
+                        and sheet_name.casefold() not in source_scope.casefold()
+                    ):
+                        continue
+                    alias_configs.append(config)
+                if alias not in dictionary_aliases and mapping_configs and not alias_configs:
+                    continue
+                extraction_methods = [
+                    str(config.get("extraction_method") or "")
+                    for config in alias_configs
+                ]
+                header_mode = any(
+                    "表头匹配" in method or "header match" in method.casefold()
+                    for method in extraction_methods
+                )
+                row_label_mode = any(
+                    "行标签匹配" in method or "row label" in method.casefold()
+                    for method in extraction_methods
+                )
                 inline_match = re.search(
                     re.escape(alias) + r"\s*[:：=]\s*([^\n|；;]{1,240})",
                     block.text,
