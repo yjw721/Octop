@@ -720,6 +720,10 @@ def infer_document_scope(
     )
     currency_codes = {
         "人民币": "CNY",
+        "人民币元": "CNY",
+        "人民币万元": "CNY",
+        "人民币亿元": "CNY",
+        "万元人民币": "CNY",
         "RMB": "CNY",
         "CNY": "CNY",
         "美元": "USD",
