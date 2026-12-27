@@ -226,3 +226,37 @@ def test_schema_definition_rejects_unsupported_keywords_before_publication() -> 
 
     assert not result.passed
     assert result.diagnostics[0]["code"] == "unsupported_schema_keyword"
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {
+            "type": "object",
+            "required": ["missing"],
+            "additionalProperties": False,
+        },
+        {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 2,
+        },
+        {
+            "type": "array",
+            "minItems": 5,
+            "maxItems": 1,
+        },
+    ],
+)
+def test_schema_definition_rejects_contradictory_constraints(schema: dict[str, object]) -> None:
+    result = ConfigurationSchemaRegistry().validate(
+        config_type="configuration_schema",
+        schema_version=1,
+        configuration={
+            "target_config_type": "invalid_schema_type",
+            "target_schema_version": 1,
+            "json_schema": schema,
+        },
+    )
+
+    assert not result.passed
