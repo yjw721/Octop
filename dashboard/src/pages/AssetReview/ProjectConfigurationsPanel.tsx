@@ -75,7 +75,10 @@ export default function ProjectConfigurationsPanel({
   const options = useMemo(
     () => revisions.map((revision) => ({
       value: revision.revision_id,
-      label: `${revision.config_type} / ${revision.config_key} · v${revision.version} · Schema ${revision.schema_version}`,
+      label: (
+        `${revision.config_type} / ${revision.config_key} · v${revision.version} · `
+        + `Schema ${revision.schema_version}`
+      ),
     })),
     [revisions],
   );
