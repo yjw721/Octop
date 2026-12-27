@@ -2475,10 +2475,13 @@ def test_configuration_publish_serializes_competing_revisions(
             )
         )
 
-    assert all(item is not None for item in published)
-    states = [
-        repo.get_configuration_revision(revision_id)["status"]
-        for revision_id in revisions
-    ]
+    assert len(published) == 2
+    for item in published:
+        assert item is not None
+    states = []
+    for revision_id in revisions:
+        current = repo.get_configuration_revision(revision_id)
+        assert current is not None
+        states.append(current["status"])
     assert states.count("published") == 1
     assert states.count("retired") == 1
