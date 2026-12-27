@@ -3196,6 +3196,11 @@ class AssetReviewRepo:
                 ),
             )
             conn.execute(
+                "UPDATE asset_review_report_sections SET status = 'pending_content' "
+                "WHERE report_id = ? AND section_code = ?",
+                (report_id, section_code),
+            )
+            conn.execute(
                 "INSERT INTO asset_review_chapter_draft_events "
                 "(event_id, draft_id, event_type, previous_status, new_status, comment, actor_user_id, created_at) "
                 "VALUES (?, ?, ?, NULL, 'draft', ?, ?, ?)",
@@ -3344,6 +3349,12 @@ class AssetReviewRepo:
             if decision == "accepted":
                 conn.execute(
                     "UPDATE asset_review_report_sections SET status = 'reviewed' "
+                    "WHERE report_id = ? AND section_code = ?",
+                    (draft["report_id"], draft["section_code"]),
+                )
+            else:
+                conn.execute(
+                    "UPDATE asset_review_report_sections SET status = 'pending_content' "
                     "WHERE report_id = ? AND section_code = ?",
                     (draft["report_id"], draft["section_code"]),
                 )
