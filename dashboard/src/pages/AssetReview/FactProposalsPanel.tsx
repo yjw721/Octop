@@ -1,0 +1,186 @@
+import { useCallback, useEffect, useState } from "react";
+import { Alert, Button, Card, Space, Table, Tag, Typography, message } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { Check, RefreshCw, ScanSearch, X } from "lucide-react";
+import {
+  assetReviewApi,
+  type AssetReviewDocument,
+  type AssetReviewFactProposal,
+} from "../../api/modules/assetReview";
+
+type Props = {
+  projectId: string;
+  documents: AssetReviewDocument[];
+  memberRole?: string;
+};
+
+export default function FactProposalsPanel({ projectId, documents, memberRole }: Props) {
+  const [items, setItems] = useState<AssetReviewFactProposal[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [working, setWorking] = useState<string>();
+
+  const canGenerate = ["project_owner", "preparer", "admin"].includes(memberRole ?? "");
+  const canReview = ["project_owner", "professional_reviewer", "admin"].includes(memberRole ?? "");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await assetReviewApi.listFactProposals(projectId);
+      setItems(result.items);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "字段抽取提案加载失败");
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const generate = async (document: AssetReviewDocument) => {
+    setWorking(document.document_id);
+    try {
+      const result = await assetReviewApi.generateFactProposals(projectId, document.document_id);
+      await load();
+      message.success(`字段提案生成完成：新增/复用 ${result.proposal_count} 条候选`);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "字段提案生成失败");
+    } finally {
+      setWorking(undefined);
+    }
+  };
+
+  const review = async (
+    proposal: AssetReviewFactProposal,
+    decision: "confirmed" | "rejected",
+  ) => {
+    setWorking(proposal.proposal_id);
+    try {
+      await assetReviewApi.reviewFactProposal(
+        proposal.proposal_id,
+        decision,
+        decision === "confirmed" ? "专业人员核对原始证据后确认" : "专业人员核对后拒绝",
+      );
+      await load();
+      message.success(decision === "confirmed" ? "提案已确认并生成已确认事实" : "提案已拒绝");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "提案审核失败");
+    } finally {
+      setWorking(undefined);
+    }
+  };
+
+  const columns: ColumnsType<AssetReviewFactProposal> = [
+    { title: "字段编码", dataIndex: "field_code", width: 170 },
+    { title: "匹配别名", dataIndex: "matched_alias", width: 130 },
+    {
+      title: "候选值",
+      dataIndex: "candidate_value",
+      width: 180,
+      render: (value: unknown) => typeof value === "string" ? value : JSON.stringify(value),
+    },
+    {
+      title: "置信度",
+      dataIndex: "confidence",
+      width: 90,
+      render: (value: number) => `${Math.round(value * 100)}%`,
+    },
+    {
+      title: "证据原文",
+      dataIndex: "source_text",
+      width: 260,
+      render: (value: string) => (
+        <Typography.Text ellipsis={{ tooltip: value }} style={{ maxWidth: 240 }}>
+          {value}
+        </Typography.Text>
+      ),
+    },
+    {
+      title: "来源定位",
+      dataIndex: "source_locator",
+      width: 150,
+      render: (value: Record<string, unknown>) => (
+        <Typography.Text code>{JSON.stringify(value)}</Typography.Text>
+      ),
+    },
+    {
+      title: "状态",
+      dataIndex: "status",
+      width: 90,
+      render: (value: AssetReviewFactProposal["status"]) => (
+        <Tag color={value === "confirmed" ? "success" : value === "rejected" ? "error" : "processing"}>
+          {value === "confirmed" ? "已确认" : value === "rejected" ? "已拒绝" : "待审核"}
+        </Tag>
+      ),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      width: 150,
+      render: (_, row) => row.status === "pending" && canReview ? (
+        <Space>
+          <Button
+            size="small"
+            type="primary"
+            icon={<Check size={13} />}
+            loading={working === row.proposal_id}
+            onClick={() => void review(row, "confirmed")}
+          >
+            确认
+          </Button>
+          <Button
+            size="small"
+            danger
+            icon={<X size={13} />}
+            loading={working === row.proposal_id}
+            onClick={() => void review(row, "rejected")}
+          >
+            拒绝
+          </Button>
+        </Space>
+      ) : null,
+    },
+  ];
+
+  return (
+    <Card
+      title="字段抽取与专业确认"
+      size="small"
+      style={{ marginTop: 20 }}
+      extra={<Button size="small" icon={<RefreshCw size={13} />} onClick={() => void load()}>刷新</Button>}
+    >
+      <Alert
+        type="info"
+        showIcon
+        message="系统只使用项目绑定标准包中已确认的字段字典生成候选。候选提案不会直接进入报告，须由专业审核人员核对原文及定位后确认。"
+        style={{ marginBottom: 12 }}
+      />
+      {canGenerate ? (
+        <Space wrap style={{ marginBottom: 12 }}>
+          {documents.filter((item) => item.parse_status === "parsed").map((document) => (
+            <Button
+              key={document.document_id}
+              size="small"
+              icon={<ScanSearch size={13} />}
+              loading={working === document.document_id}
+              onClick={() => void generate(document)}
+            >
+              从“{document.filename}”抽取字段
+            </Button>
+          ))}
+        </Space>
+      ) : null}
+      <Table
+        rowKey="proposal_id"
+        size="small"
+        loading={loading}
+        columns={columns}
+        dataSource={items}
+        pagination={{ pageSize: 6 }}
+        scroll={{ x: 1250 }}
+        locale={{ emptyText: "暂无字段抽取提案；请先解析资料并绑定机构标准包。" }}
+      />
+    </Card>
+  );
+}
