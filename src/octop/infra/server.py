@@ -382,6 +382,28 @@ class OctopServer:
             BillingNotificationProviderRegistry,
         )
         self._asset_review_notification_providers = BillingNotificationProviderRegistry()
+        from octop.infra.asset_review.configuration_validation import (  # noqa: PLC0415
+            ConfigurationSchemaRegistry,
+        )
+        self.asset_review_configuration_schemas = ConfigurationSchemaRegistry()
+
+    def register_asset_review_configuration_validator(
+        self,
+        *,
+        config_type: str,
+        schema_version: int,
+        validator_version: str,
+        validator: Any,
+        replace: bool = False,
+    ) -> None:
+        """Register an application-owned validator for a configuration schema revision."""
+        self.asset_review_configuration_schemas.register(
+            config_type=config_type,
+            schema_version=schema_version,
+            validator_version=validator_version,
+            validator=validator,
+            replace=replace,
+        )
 
     async def start_asset_review_worker(
         self,
