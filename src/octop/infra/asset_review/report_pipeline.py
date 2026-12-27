@@ -553,7 +553,7 @@ def render_docx_with_chapter_sections(
                 line.startswith("|")
                 and line_index + 1 < len(lines)
                 and re.fullmatch(
-                    r"\\|?\\s*:?-{3,}:?\\s*(?:\\|\\s*:?-{3,}:?\\s*)+\\|?",
+                    r"\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?",
                     lines[line_index + 1].strip(),
                 )
             ):
@@ -588,8 +588,8 @@ def render_docx_with_chapter_sections(
                 style_name, line = "Heading 2", line[2:].strip()
             elif line.startswith(("- ", "* ")):
                 style_name, line = "List Bullet", line[2:].strip()
-            elif re.match(r"^\\d+[.)、]\\s+", line):
-                style_name, line = "List Number", re.sub(r"^\\d+[.)、]\\s+", "", line)
+            elif re.match(r"^\d+[.)、]\s+", line):
+                style_name, line = "List Number", re.sub(r"^\d+[.)、]\s+", "", line)
             paragraph_xml = OxmlElement("w:p")
             cursor.addnext(paragraph_xml)
             paragraph = Paragraph(paragraph_xml, heading._parent)
