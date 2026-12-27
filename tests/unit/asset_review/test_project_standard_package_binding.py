@@ -6,6 +6,10 @@ from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.asset_review import AssetReviewRepo
 from octop.infra.db.repos.users import UserRepo
+from octop.infra.users.identity import User
+from octop.api.routers import asset_review
+from fastapi import HTTPException
+from types import SimpleNamespace
 
 
 def _active_package(
@@ -180,5 +184,144 @@ def test_project_standard_package_binding_rejects_cross_institution_and_mutation
                     "DELETE FROM asset_review_project_standard_bindings WHERE binding_id = ?",
                     (binding["binding_id"],),
                 )
+    finally:
+        pool.close()
+
+
+
+def _user(user_id: int) -> User:
+    return User(
+        id=user_id,
+        username=f"project-standard-user-{user_id}",
+        role="user",
+        display_name=None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_project_standard_package_binding_api_supports_available_bind_and_rollback(
+    tmp_path,
+) -> None:
+    pool = SqlitePool(tmp_path / "project-standard-binding-api.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="standard-binding-api-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        project = repo.create_project(
+            owner_user_id=owner_id,
+            name="Binding API project",
+            project_type="enterprise_value",
+        )
+        first = _active_package(
+            repo,
+            owner_id=owner_id,
+            package_id="pkg-api-binding-v1",
+            source_sha="5" * 64,
+        )
+        second = _active_package(
+            repo,
+            owner_id=owner_id,
+            package_id="pkg-api-binding-v2",
+            source_sha="6" * 64,
+        )
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+        user = _user(owner_id)
+
+        available = await asset_review.list_project_available_standard_packages(
+            project["project_id"], limit=10, offset=0, server=server, user=user
+        )
+        assert {item["package_id"] for item in available["items"]} == {
+            first["package_id"],
+            second["package_id"],
+        }
+
+        bound = await asset_review.bind_standard_package_to_project(
+            project["project_id"],
+            asset_review.ProjectStandardPackageBind(package_id=first["package_id"]),
+            server=server,
+            user=user,
+        )
+        assert bound["binding"]["package_id"] == first["package_id"]
+
+        rebound = await asset_review.bind_standard_package_to_project(
+            project["project_id"],
+            asset_review.ProjectStandardPackageBind(package_id=second["package_id"]),
+            server=server,
+            user=user,
+        )
+        assert rebound["binding"]["package_id"] == second["package_id"]
+
+        history = await asset_review.list_project_standard_package_bindings(
+            project["project_id"], limit=10, offset=0, server=server, user=user
+        )
+        assert history["total"] == 2
+        assert history["has_more"] is False
+
+        rolled_back = await asset_review.rollback_project_standard_package_binding(
+            project["project_id"],
+            asset_review.ProjectStandardPackageRollback(
+                binding_id=bound["binding"]["binding_id"]
+            ),
+            server=server,
+            user=user,
+        )
+        current = await asset_review.get_project_standard_package_binding(
+            project["project_id"], server=server, user=user
+        )
+        assert rolled_back["binding"]["binding_action"] == "rollback"
+        assert current["binding"]["package_id"] == first["package_id"]
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
+async def test_project_standard_package_binding_api_requires_project_manager(
+    tmp_path,
+) -> None:
+    pool = SqlitePool(tmp_path / "project-standard-binding-permission.sqlite3")
+    try:
+        run_migrations(pool)
+        users = UserRepo(pool)
+        owner_id = users.create(
+            username="standard-binding-api-project-owner",
+            password_hash="hash",
+            role="user",
+        )
+        member_id = users.create(
+            username="standard-binding-api-member",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        project = repo.create_project(
+            owner_user_id=owner_id,
+            name="Manager-only binding project",
+            project_type="enterprise_value",
+        )
+        repo.add_project_member(
+            project["project_id"],
+            member_user_id=member_id,
+            role="reviewer",
+            invited_by=owner_id,
+        )
+        package = _active_package(
+            repo,
+            owner_id=owner_id,
+            package_id="pkg-api-binding-permission",
+            source_sha="7" * 64,
+        )
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+        with pytest.raises(HTTPException) as error:
+            await asset_review.bind_standard_package_to_project(
+                project["project_id"],
+                asset_review.ProjectStandardPackageBind(package_id=package["package_id"]),
+                server=server,
+                user=_user(member_id),
+            )
+        assert error.value.status_code == 403
     finally:
         pool.close()
