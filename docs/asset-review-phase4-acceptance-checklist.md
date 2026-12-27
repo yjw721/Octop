@@ -8,7 +8,7 @@
 
 ## 当前已具备的基础能力
 
-- 支持 TXT、Markdown、JSON、XML、CSV、XLSX/XLSM、DOCX 和可提取文本的 PDF 文档解析。当前 PDF 仅做文本层提取，扫描件 OCR 尚未接入，不能把无文本页视为已完成识别。
+- 支持 TXT、Markdown、JSON、XML、CSV、XLSX/XLSM、DOCX 和可提取文本的 PDF 文档解析。解析在工作线程执行，临时 I/O 错误最多重试3次；已解析且证据块完整的文件重复请求会复用结果。当前 PDF 仅做文本层提取，扫描件 OCR 尚未接入，不能把无文本页视为已完成识别。
 - 解析结果保留文本行、CSV 行、工作表/单元格、DOCX 段落/表格行及 PDF 页码定位信息。
 - 创建带来源文件的事实时，必须确认来源文件属于当前项目且解析状态为 parsed；重新计算原始文件 SHA-256 并与文档记录比对；证据定位必须与已持久化解析块中的 locator 完全匹配。
 - 文件来源事实在证据校验后仍以 pending 状态创建，不会因来源定位有效而自动确认为专业事实。
@@ -55,11 +55,11 @@
 - 提案持久化按来源内容、标准绑定、字段、候选值及 locator 计算指纹，重复生成不会重复创建提案。
 - 提案确认、拒绝均记录审计事件；确认与事实版本创建原子提交，拒绝不会产生事实版本。
 - 字段字典按分页读取，最多处理 10,000 个机构已确认字典项，避免只处理第一页或无界读取。
-- 范围识别将委托人与被评估单位/评估对象分开，币种只接受显式币种/货币单位/金额单位标签，并验证候选保留原文、匹配标签及 locator。
+- 范围识别将委托人与被评估单位/评估对象分开，币种只接受显式币种/货币单位/金额单位标签或明确金额单位，并验证候选保留原文、匹配标签及 locator。
 
 ## 第四阶段剩余工作与验收阻塞
 
-- 对接项目资料库与文档解析任务状态，补齐异步解析失败重试、幂等调度、重复文件处理及解析任务可观测性；当前已有解析状态、资源边界和同步解析流程，但不能据此认定后台解析任务闭环已验收。
+- 文档解析仍为请求内完成，尚未接入持久化后台解析队列、服务重启后的 queued/processing 任务恢复和跨进程并发去重；当前已实现请求内线程卸载、瞬时 I/O 重试、已解析结果幂等复用和失败状态记录。若要求大批量资料后台排队，需在本阶段补齐持久化 worker 或在部署阶段单独验收。
 - 继续强化范围证据校验：当前自动识别主体名称、期间、评估基准日、币种和合并口径候选，保留原文与定位；唯一期间/币种/合并口径可由用户主动填入，主体标识仍须人工映射。候选不能自动确认为事实。跨文件冲突仍须专业人员处理。
 - 对提案修订后的候选值与原始证据进行更严格的语义核对；当前修订/确认前会校验原始文件哈希、主证据 locator 及表格上下文 locator，修订理由和历史版本保留，但无法仅靠 locator 证明人工修订值在语义上必然正确。
 - 真实机构 DOCX 样本版式验收仍未完成。已检索到两份标准模板的索引文本，但当前文件服务不提供这两份 Library/Project 文件的原始 DOCX 字节，无法在本轮实际运行渲染、分页、表格、页眉页脚、文本框和复杂域回归。不能把索引文本等同于原始模板验收。
@@ -72,7 +72,7 @@
 本轮新增测试代码已提交，但当前执行环境未挂载仓库，GitHub Actions 对最新提交没有可核验的运行记录。因此不能将新增测试描述为已运行通过。需在具备仓库源码和依赖的 CI/开发环境中执行：
 
 ```bash
-pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_fact_source_provenance_api.py tests/unit/asset_review/test_fact_proposals.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_report_workflow_api.py tests/unit/asset_review/test_report_finalization_api.py tests/unit/asset_review/test_chapter_writer.py
+pytest tests/unit/asset_review/test_report_pipeline.py tests/unit/asset_review/test_document_parse_api.py tests/unit/asset_review/test_fact_source_provenance_api.py tests/unit/asset_review/test_fact_proposals.py tests/unit/asset_review/test_report_generation.py tests/unit/asset_review/test_report_workflow_api.py tests/unit/asset_review/test_report_finalization_api.py tests/unit/asset_review/test_chapter_writer.py
 ```
 
 同时执行完整后端测试、Dashboard TypeScript 检查及生产构建，并使用机构原始 DOCX/XLSX/PDF 样本开展端到端回归。
