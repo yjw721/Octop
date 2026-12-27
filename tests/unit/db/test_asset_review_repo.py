@@ -2307,6 +2307,8 @@ def test_configuration_revision_pagination_rejects_invalid_bounds(
         repo.list_configuration_revisions(limit=0)
     with pytest.raises(ValueError, match="limit must be between 1 and 501"):
         repo.list_configuration_revisions(limit=502)
+    with pytest.raises(ValueError, match="limit must be between 1 and 501"):
+        repo.list_configuration_revisions(limit=True)
     with pytest.raises(ValueError, match="offset cannot be negative"):
         repo.list_configuration_revisions(limit=10, offset=-1)
     with pytest.raises(ValueError, match="offset cannot be negative"):
@@ -2328,6 +2330,14 @@ def test_configuration_revision_pagination_rejects_invalid_bounds(
     )
     assert len(page) == 2
     assert [item["config_key"] for item in page] == [
+        "pagination-1",
+        "pagination-0",
+    ]
+    unbounded_offset = repo.list_configuration_revisions(
+        owner_user_id=owner_id,
+        offset=1,
+    )
+    assert [item["config_key"] for item in unbounded_offset] == [
         "pagination-1",
         "pagination-0",
     ]
@@ -2415,5 +2425,7 @@ def test_configuration_revision_filters_and_project_binding_pagination(
     )}
     with pytest.raises(ValueError, match="limit must be between 1 and 501"):
         repo.list_project_configuration_bindings(project["project_id"], limit=0)
+    with pytest.raises(ValueError, match="limit must be between 1 and 501"):
+        repo.list_project_configuration_bindings(project["project_id"], limit=True)
     with pytest.raises(ValueError, match="offset cannot be negative"):
         repo.list_project_configuration_bindings(project["project_id"], limit=2, offset=-1)
