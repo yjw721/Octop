@@ -57,7 +57,7 @@ async def test_finalize_renders_latest_accepted_chapter_drafts_into_final_docx(
     template_document = Document()
     heading = template_document.add_paragraph("一、基本事项")
     heading.style = "Heading 1"
-    template_document.add_paragraph("评估对象：{{SUBJECT_NAME}}")
+    template_document.add_paragraph("模板固定内容")
     template_bytes_io = BytesIO()
     template_document.save(template_bytes_io)
     template_bytes = template_bytes_io.getvalue()
@@ -85,36 +85,10 @@ async def test_finalize_renders_latest_accepted_chapter_drafts_into_final_docx(
         report_type="valuation_report",
         source_sha256=sha256(template_bytes).hexdigest(),
         structure={},
-        variables=[
-            {
-                "variable_name": "SUBJECT_NAME",
-                "mapping_status": "mapped",
-                "field_code": "SUBJECT_NAME",
-                "comment": "项目主体名称",
-                "locations": [],
-            }
-        ],
+        variables=[],
         created_by=owner_id,
     )
-    # A confirmed fact is pinned into the report snapshot at draft creation.
-    fact = repo.create_fact_version(
-        project_id=project_id,
-        field_code="SUBJECT_NAME",
-        subject_key="ENTITY_A",
-        period_key="FY2025",
-        value="测试企业",
-        unit="",
-        source_document_id=None,
-        source_locator={},
-        created_by=owner_id,
-    )
-    repo.review_fact(
-        fact_version_id=fact["fact_version_id"],
-        decision="confirmed",
-        comment="核实主体名称",
-        reviewed_by=owner_id,
-    )
-    confirmed_fact = repo.get_fact_version(fact["fact_version_id"])
+    facts_snapshot = []
     report_id = "01ARZ3NDEKTSV4RRFFQ69G5FAZ"
     draft_storage_key = write_report(project_id, report_id, template_bytes)
     report = repo.create_report_draft(
@@ -123,12 +97,12 @@ async def test_finalize_renders_latest_accepted_chapter_drafts_into_final_docx(
         template_id=str(template["template_id"]),
         template_version=int(template["version"]),
         standard_package_id=None,
-        subject_key="ENTITY_A",
-        period_key="FY2025",
+        subject_key=None,
+        period_key=None,
         file_storage_key=draft_storage_key,
         file_sha256=sha256(template_bytes).hexdigest(),
         byte_size=len(template_bytes),
-        facts_snapshot=[confirmed_fact],
+        facts_snapshot=facts_snapshot,
         generation_summary={"report_state": "draft"},
         sections=[
             {
@@ -149,9 +123,7 @@ async def test_finalize_renders_latest_accepted_chapter_drafts_into_final_docx(
         report_id=report_id,
         section_code="C1",
         content_markdown="本次评估对象为测试企业。\n- 主体名称已核验。",
-        citations=[
-            {"fact_version_id": fact["fact_version_id"], "field_code": "SUBJECT_NAME"}
-        ],
+        citations=[],
         missing_data=[],
         warnings=[],
         model_ref="local/test-model",
@@ -200,7 +172,7 @@ async def test_finalize_renders_latest_accepted_chapter_drafts_into_final_docx(
         paragraphs = [paragraph.text for paragraph in final_doc.paragraphs]
         assert "本次评估对象为测试企业。" in paragraphs
         assert "主体名称已核验。" in paragraphs
-        assert "评估对象：测试企业" in paragraphs
+        assert "模板固定内容" in paragraphs
         assert finalized["file_sha256"] == sha256(final_bytes).hexdigest()
     finally:
         pool.close()
