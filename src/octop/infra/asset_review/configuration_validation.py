@@ -334,6 +334,10 @@ def validate_schema_definition(configuration: dict[str, Any]) -> list[dict[str, 
         diagnostics.append(
             {"code": "target_config_type_required", "severity": "error"}
         )
+    elif target_type.strip() == "configuration_schema":
+        diagnostics.append(
+            {"code": "target_config_type_reserved", "severity": "error"}
+        )
     if type(target_version) is not int or target_version < 1:
         diagnostics.append(
             {"code": "target_schema_version_invalid", "severity": "error"}
