@@ -108,8 +108,8 @@ async def test_finalize_renders_latest_accepted_chapter_drafts_into_final_docx(
         source_locator={},
         created_by=owner_id,
     )
-    repo.review_fact_version(
-        fact["fact_version_id"],
+    repo.review_fact(
+        fact_version_id=fact["fact_version_id"],
         decision="confirmed",
         comment="核实主体名称",
         reviewed_by=owner_id,
