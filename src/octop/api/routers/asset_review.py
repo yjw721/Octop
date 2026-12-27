@@ -613,9 +613,13 @@ def _validate_fact_source_provenance(
     if document is None or str(document["project_id"]) != project_id:
         raise ValueError("source document must belong to the same project")
     if document.get("parse_status") != "parsed" or not document.get("extracted_key"):
-        raise ValueError("source document must be successfully parsed before fact creation")
+        raise ValueError(
+            "source document must be successfully parsed before fact creation"
+        )
     if not isinstance(source_locator, dict) or not source_locator:
-        raise ValueError("a parsed source locator is required for document-backed facts")
+        raise ValueError(
+            "a parsed source locator is required for document-backed facts"
+        )
     try:
         extracted_blocks = read_extracted(source_document_id)
     except (FileNotFoundError, OSError, ValueError, json.JSONDecodeError) as exc:
