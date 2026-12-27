@@ -558,7 +558,10 @@ def render_docx_with_chapter_sections(
                 )
             ):
                 headers = [cell.strip() for cell in line.strip("|").split("|")]
-                table = heading._parent.add_table(rows=1, cols=len(headers))
+                if hasattr(heading._parent, "_tc"):
+                    table = heading._parent.add_table(rows=1, cols=len(headers))
+                else:
+                    table = document.add_table(rows=1, cols=len(headers))
                 try:
                     table.style = "Table Grid"
                 except KeyError:
