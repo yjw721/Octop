@@ -456,3 +456,63 @@ async def test_project_viewer_can_read_but_cannot_bind_configuration(
         assert denied.value.status_code == 403
     finally:
         pool.close()
+
+
+@pytest.mark.asyncio
+async def test_configuration_registry_api_paginates_revision_history(
+    tmp_path: Path,
+) -> None:
+    pool = SqlitePool(tmp_path / "configuration-api-pagination.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="configuration-pagination-owner",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        for index in range(5):
+            repo.create_configuration_revision(
+                owner_user_id=owner_id,
+                config_type="field_dictionary",
+                config_key=f"fields-{index}",
+                configuration={"index": index},
+                schema_version=1,
+                created_by=owner_id,
+            )
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+        admin = _user(999, role="admin")
+
+        first = await asset_review.list_configuration_revisions(
+            limit=2,
+            offset=0,
+            server=server,
+            user=admin,
+        )
+        second = await asset_review.list_configuration_revisions(
+            limit=2,
+            offset=2,
+            server=server,
+            user=admin,
+        )
+        last = await asset_review.list_configuration_revisions(
+            limit=2,
+            offset=4,
+            server=server,
+            user=admin,
+        )
+
+        assert len(first["revisions"]) == 2
+        assert first["has_more"] is True
+        assert second["has_more"] is True
+        assert len(second["revisions"]) == 2
+        assert len(last["revisions"]) == 1
+        assert last["has_more"] is False
+        ids = [
+            item["revision_id"]
+            for page in (first, second, last)
+            for item in page["revisions"]
+        ]
+        assert len(ids) == len(set(ids)) == 5
+    finally:
+        pool.close()
