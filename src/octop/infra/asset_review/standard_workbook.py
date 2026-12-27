@@ -494,7 +494,7 @@ def _split_reference_values(value: Any) -> list[str]:
     return [
         token.strip()
         for value_text in values
-        for token in re.split(r"[,，;；、|｜\\n]+", value_text)
+        for token in re.split(r"[,，;；、|｜\n]+", value_text)
         if token.strip()
     ]
 
