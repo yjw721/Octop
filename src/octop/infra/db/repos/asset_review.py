@@ -970,7 +970,8 @@ class AssetReviewRepo:
                 snapshot = build_configuration_snapshot(configuration, schema_version=1)
                 conn.execute(
                     "INSERT INTO asset_review_project_standard_bindings "
-                    "(binding_id, project_id, binding_sequence, package_id, package_version_number, "
+                    "(binding_id, project_id, binding_sequence, package_id, "
+                    "package_version_number, "
                     "source_sha256, profile_sha256, snapshot_json, snapshot_sha256, "
                     "binding_action, rollback_target_binding_id, bound_by, bound_at) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
