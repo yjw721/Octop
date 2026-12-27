@@ -2153,6 +2153,9 @@ export interface AssetReviewStandardPackage {
   confirmed_dictionary_count: number;
   pending_count: number;
   rejected_count: number;
+  technical_pending_count: number;
+  technical_failed_count: number;
+  technical_passed_count: number;
   created_at: number;
   activated_at?: number | null;
 }
@@ -2188,6 +2191,7 @@ export interface AssetReviewStandardItem {
   responsibility: string[];
   source_status: string;
   review_state: "pending" | "confirmed" | "rejected";
+  technical_state: "not_applicable" | "pending" | "passed" | "failed";
   review_comment: string;
 }
 
