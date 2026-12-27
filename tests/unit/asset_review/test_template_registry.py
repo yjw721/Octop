@@ -4,6 +4,7 @@ from io import BytesIO
 import zipfile
 
 from docx import Document
+from docx.oxml import OxmlElement
 
 import octop.infra.asset_review.template_registry as template_registry
 
@@ -13,9 +14,26 @@ from octop.infra.asset_review.template_registry import (
 )
 
 
-def test_inspect_docx_collects_variables_from_body_tables_headers_and_footers() -> None:
+def test_inspect_docx_collects_variables_from_body_tables_headers_footers_and_textboxes() -> None:
     document = Document()
     document.add_heading("评估基本事项", level=1)
+    textbox_paragraph = document.add_paragraph()
+    textbox_run = textbox_paragraph.add_run()
+    pict = OxmlElement("w:pict")
+    shape = OxmlElement("v:shape")
+    textbox = OxmlElement("v:textbox")
+    textbox_content = OxmlElement("w:txbxContent")
+    textbox_p = OxmlElement("w:p")
+    textbox_r = OxmlElement("w:r")
+    textbox_t = OxmlElement("w:t")
+    textbox_t.text = "文本框变量：{{text_box_field}}"
+    textbox_r.append(textbox_t)
+    textbox_p.append(textbox_r)
+    textbox_content.append(textbox_p)
+    textbox.append(textbox_content)
+    shape.append(textbox)
+    pict.append(shape)
+    textbox_run._r.append(pict)
     paragraph = document.add_paragraph()
     paragraph.add_run("委托人：{{client_")
     paragraph.add_run("name}}")
@@ -28,8 +46,16 @@ def test_inspect_docx_collects_variables_from_body_tables_headers_and_footers() 
 
     result = inspect_docx_template(output.getvalue())
     names = {item["name"]: item for item in result["variables"]}
-    assert set(names) == {"client_name", "valuation_date", "report_no", "report_date"}
+    assert set(names) == {
+        "client_name",
+        "valuation_date",
+        "report_no",
+        "report_date",
+        "text_box_field",
+    }
     assert names["client_name"]["occurrence_count"] == 1
+    assert names["text_box_field"]["occurrence_count"] == 1
+    assert names["text_box_field"]["occurrences"][0]["textbox_paragraph"] == 1
     assert result["structure"]["table_count"] == 1
     assert any(item["text"] == "评估基本事项" for item in result["structure"]["headings"])
 
