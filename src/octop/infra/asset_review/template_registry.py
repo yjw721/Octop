@@ -33,7 +33,7 @@ def _validate_docx_container(content: bytes) -> None:
             total_size = 0
             required = {"[content_types].xml", "word/document.xml"}
             for member in members:
-                name = member.filename.replace("\\\\", "/")
+                name = member.filename.replace("\\", "/")
                 parts = name.split("/")
                 if name.startswith("/") or any(part in {".", ".."} for part in parts):
                     raise ValueError("DOCX 模板包含不安全的 ZIP 路径")
