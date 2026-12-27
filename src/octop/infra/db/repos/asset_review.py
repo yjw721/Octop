@@ -194,6 +194,113 @@ class AssetReviewRepo:
             events.append(event)
         return events
 
+    def record_configuration_validation(
+        self,
+        revision_id: str,
+        *,
+        validator_version: str,
+        passed: bool,
+        diagnostics: list[dict[str, Any]],
+        executed_by: int,
+    ) -> dict[str, Any]:
+        if not isinstance(validator_version, str) or not validator_version.strip():
+            raise ValueError("configuration validator version must be non-empty")
+        if type(passed) is not bool:
+            raise ValueError("configuration validation result must be boolean")
+        if not isinstance(diagnostics, list) or any(
+            not isinstance(item, dict) for item in diagnostics
+        ):
+            raise ValueError("configuration validation diagnostics must be a list of objects")
+        try:
+            diagnostics_json = json.dumps(
+                diagnostics,
+                ensure_ascii=False,
+                sort_keys=True,
+                allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("configuration validation diagnostics must be finite JSON data") from exc
+        validation_id = new_ulid()
+        ts = now_ts()
+        with self._db.transaction() as conn:
+            revision_sql = (
+                "SELECT status, schema_version, configuration_json, configuration_sha256 "
+                "FROM asset_review_configuration_revisions WHERE revision_id = ?"
+            )
+            if self._db.dialect == "postgresql":
+                revision_sql += " FOR UPDATE"
+            revision = conn.execute(revision_sql, (revision_id,)).fetchone()
+            if revision is None:
+                raise ValueError("configuration revision not found")
+            if revision["status"] not in {"draft", "testing"}:
+                raise ValueError("configuration validation is only allowed before approval")
+            try:
+                configuration = json.loads(revision["configuration_json"] or "{}")
+            except (TypeError, ValueError) as exc:
+                raise ValueError("stored configuration revision is invalid") from exc
+            if not verify_configuration_snapshot(
+                {
+                    "schema_version": revision["schema_version"],
+                    "configuration": configuration,
+                    "sha256": revision["configuration_sha256"],
+                }
+            ):
+                raise ValueError("stored configuration revision integrity check failed")
+            conn.execute(
+                "INSERT INTO asset_review_configuration_validation_runs "
+                "(validation_id, revision_id, configuration_sha256, validator_version, "
+                "status, diagnostics_json, executed_by, executed_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    validation_id,
+                    revision_id,
+                    revision["configuration_sha256"],
+                    validator_version.strip(),
+                    "passed" if passed else "failed",
+                    diagnostics_json,
+                    executed_by,
+                    ts,
+                ),
+            )
+        result = self.get_configuration_validation_run(validation_id)
+        if result is None:
+            raise RuntimeError("configuration validation run insert failed")
+        return result
+
+    def get_configuration_validation_run(
+        self, validation_id: str
+    ) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM asset_review_configuration_validation_runs "
+                "WHERE validation_id = ?",
+                (validation_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        try:
+            result["diagnostics"] = json.loads(result.pop("diagnostics_json") or "[]")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("configuration validation diagnostics are invalid") from exc
+        return result
+
+    def list_configuration_validation_runs(
+        self, revision_id: str
+    ) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT validation_id FROM asset_review_configuration_validation_runs "
+                "WHERE revision_id = ? ORDER BY executed_at DESC, validation_id DESC",
+                (revision_id,),
+            ).fetchall()
+        runs = []
+        for row in rows:
+            run = self.get_configuration_validation_run(str(row["validation_id"]))
+            if run is not None:
+                runs.append(run)
+        return runs
+
     def transition_configuration_revision(
         self,
         revision_id: str,
@@ -225,6 +332,22 @@ class AssetReviewRepo:
                 raise ValueError(
                     f"invalid configuration transition: {previous_status} -> {target_status}"
                 )
+            if previous_status == "testing" and target_status == "pending_approval":
+                latest_validation = conn.execute(
+                    "SELECT configuration_sha256, status "
+                    "FROM asset_review_configuration_validation_runs "
+                    "WHERE revision_id = ? ORDER BY executed_at DESC, validation_id DESC LIMIT 1",
+                    (revision_id,),
+                ).fetchone()
+                if (
+                    latest_validation is None
+                    or latest_validation["status"] != "passed"
+                    or latest_validation["configuration_sha256"]
+                    != revision["configuration_sha256"]
+                ):
+                    raise ValueError(
+                        "a passing validation run for the current configuration is required"
+                    )
             try:
                 configuration = json.loads(revision["configuration_json"] or "{}")
             except (TypeError, ValueError) as exc:
