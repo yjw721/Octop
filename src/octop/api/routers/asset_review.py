@@ -1516,12 +1516,6 @@ async def download_report_template_source(
 ) -> FileResponse:
     repo = _repo(server)
     template = _report_template_or_404(repo, template_id, user)
-    current_mapping_signature = [
-        (str(item["variable_name"]), str(item["mapping_status"]), str(item.get("field_code") or ""))
-        for item in template["variables"]
-    ]
-    if current_mapping_signature != initial_mapping_signature:
-        raise HTTPException(status_code=409, detail="template mappings changed; run the test again")
     document = repo.get_document(str(template["source_document_id"]))
     if document is None:
         raise HTTPException(status_code=404, detail="template source document not found")
@@ -1626,6 +1620,12 @@ async def download_report_template_preview(
     # Re-read the template after preflight so a concurrent mapping edit cannot
     # cause the downloaded preview to use stale variable decisions.
     template = _report_template_or_404(repo, template_id, user)
+    current_mapping_signature = [
+        (str(item["variable_name"]), str(item["mapping_status"]), str(item.get("field_code") or ""))
+        for item in template["variables"]
+    ]
+    if current_mapping_signature != initial_mapping_signature:
+        raise HTTPException(status_code=409, detail="template mappings changed; run the test again")
     document = repo.get_document(str(template["source_document_id"]))
     if document is None:
         raise HTTPException(status_code=404, detail="template source document not found")
