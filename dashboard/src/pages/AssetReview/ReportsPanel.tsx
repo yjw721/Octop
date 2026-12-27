@@ -715,6 +715,9 @@ export default function ReportsPanel({ projectId, businessType, memberRole }: Pr
                       {section.missing_field_codes.length
                         ? `；报告生成时缺失：${section.missing_field_codes.join("、")}`
                         : ""}
+                      {section.ambiguous_field_codes?.length
+                        ? `；存在多范围候选、需明确币种/合并口径：${section.ambiguous_field_codes.join("、")}`
+                        : ""}
                     </Typography.Text>
                     {drafts.map((draft) => (
                       <Card key={draft.draft_id} size="small" style={{ marginTop: 10 }}>
