@@ -4709,7 +4709,7 @@ async def bind_configuration_to_project(
     revision = repo.get_configuration_revision(revision_id)
     if revision is None:
         raise HTTPException(status_code=404, detail="configuration revision not found")
-    if not user.is_admin and int(revision["owner_user_id"]) != int(
+    if int(revision["owner_user_id"]) != int(
         repo.get_project(project_id)["owner_user_id"]
     ):
         raise HTTPException(status_code=404, detail="configuration revision not found")
