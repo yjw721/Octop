@@ -45,3 +45,19 @@ def test_standard_rule_technical_state_migrations_are_idempotent_and_indexed() -
         assert "('cel_rule', 'calculation_rule')" in sql
         assert "idx_asset_review_standard_items_technical_state" in sql
         assert "UPDATE _schema_version SET version = 72" in sql
+
+
+def test_project_standard_binding_migrations_are_append_only() -> None:
+    sqlite_sql = (
+        _MIGRATIONS / "073_asset_review_project_standard_bindings.sql"
+    ).read_text(encoding="utf-8")
+    postgres_sql = (
+        _MIGRATIONS / "073_asset_review_project_standard_bindings.pg.sql"
+    ).read_text(encoding="utf-8")
+    assert "ON DELETE RESTRICT" in sqlite_sql
+    assert "BEFORE UPDATE" in sqlite_sql
+    assert "BEFORE DELETE" in sqlite_sql
+    assert "ON DELETE RESTRICT" in postgres_sql
+    assert "BEFORE UPDATE OR DELETE" in postgres_sql
+    assert "UPDATE _schema_version SET version = 73" in sqlite_sql
+    assert "UPDATE _schema_version SET version = 73" in postgres_sql
