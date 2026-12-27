@@ -1825,13 +1825,24 @@ class AssetReviewRepo:
         return [dict(row) for row in rows]
 
     def claim_document_parse(
-        self, document_id: str, *, retry_parsed: bool = False
-    ) -> str | None:
-        """Atomically claim a pending/failed parse or a damaged parsed artifact."""
+        self,
+        document_id: str,
+        *,
+        retry_parsed: bool = False,
+        lease_seconds: int = 3600,
+    ) -> dict[str, str] | None:
+        """Claim a document parse with a lease and fencing token."""
+        if (
+            not isinstance(lease_seconds, int)
+            or isinstance(lease_seconds, bool)
+            or not 60 <= lease_seconds <= 86400
+        ):
+            raise ValueError("document parse lease must be between 60 and 86400 seconds")
+        now = now_ts()
         with self._db.transaction() as conn:
             select_sql = (
-                "SELECT parse_status FROM asset_review_documents "
-                "WHERE document_id = ?"
+                "SELECT parse_status, parse_claim_token, parse_claimed_at "
+                "FROM asset_review_documents WHERE document_id = ?"
             )
             if self._db.dialect == "postgresql":
                 select_sql += " FOR UPDATE"
@@ -1839,18 +1850,24 @@ class AssetReviewRepo:
             if row is None:
                 return None
             status = str(row["parse_status"] or "pending")
-            if status == "parsing":
-                return status
             if status == "parsed" and not retry_parsed:
-                return status
+                return {"state": "parsed"}
             if status not in {"pending", "failed", "parsed"}:
                 raise ValueError(f"unsupported document parse state: {status}")
+
+            current_token = row["parse_claim_token"]
+            claimed_at = row["parse_claimed_at"]
+            if current_token and claimed_at is not None:
+                if now - int(claimed_at) < lease_seconds:
+                    return {"state": "parsing"}
+
+            token = new_ulid()
             conn.execute(
-                "UPDATE asset_review_documents SET parse_status = 'parsing', "
-                "parse_error = '', updated_at = ? WHERE document_id = ?",
-                (now_ts(), document_id),
+                "UPDATE asset_review_documents SET parse_claim_token = ?, "
+                "parse_claimed_at = ?, updated_at = ? WHERE document_id = ?",
+                (token, now, now, document_id),
             )
-            return "claimed"
+            return {"state": "claimed", "token": token}
 
     def update_document_parse(
         self,
@@ -1860,13 +1877,40 @@ class AssetReviewRepo:
         error: str = "",
         block_count: int = 0,
         extracted_key: str | None = None,
-    ) -> None:
+        claim_token: str | None = None,
+    ) -> bool:
         with self._db.transaction() as conn:
-            conn.execute(
-                "UPDATE asset_review_documents SET parse_status = ?, parse_error = ?, "
-                "block_count = ?, extracted_key = ?, updated_at = ? WHERE document_id = ?",
-                (status, error, block_count, extracted_key, now_ts(), document_id),
-            )
+            if claim_token is None:
+                result = conn.execute(
+                    "UPDATE asset_review_documents SET parse_status = ?, parse_error = ?, "
+                    "block_count = ?, extracted_key = ?, updated_at = ? "
+                    "WHERE document_id = ?",
+                    (
+                        status,
+                        error,
+                        block_count,
+                        extracted_key,
+                        now_ts(),
+                        document_id,
+                    ),
+                )
+            else:
+                result = conn.execute(
+                    "UPDATE asset_review_documents SET parse_status = ?, parse_error = ?, "
+                    "block_count = ?, extracted_key = ?, parse_claim_token = NULL, "
+                    "parse_claimed_at = NULL, updated_at = ? "
+                    "WHERE document_id = ? AND parse_claim_token = ?",
+                    (
+                        status,
+                        error,
+                        block_count,
+                        extracted_key,
+                        now_ts(),
+                        document_id,
+                        claim_token,
+                    ),
+                )
+            return result.rowcount == 1
 
     def delete_document(self, document_id: str) -> dict[str, Any] | None:
         with self._db.transaction() as conn:
