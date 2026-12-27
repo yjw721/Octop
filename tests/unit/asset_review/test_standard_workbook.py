@@ -231,6 +231,51 @@ def test_parser_uses_actual_v22_rule_and_chapter_reference_columns() -> None:
     assert result["summary"]["technical_rule_pending_count"] == 1
 
 
+def test_parser_blocks_v22_unresolved_field_and_rule_placeholders() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    dictionary.append(["标准字段编码（Field Code）", "字段中文名称", "关联规则ID"])
+    dictionary.append(["FIELD_A", "评估基准日", "STD-008;RULE-001"])
+
+    rules = workbook.create_sheet("05_CEL审核规则")
+    rules.append(["规则ID", "金标准案例ID"])
+    rules.append(["RULE-001", "待确认"])
+
+    standards = workbook.create_sheet("20_准则规则表")
+    standards.append(["规则ID", "来源文件"])
+    standards.append(["STD-008", "资产评估基本准则"])
+
+    chapters = workbook.create_sheet("09_报告章节映射")
+    chapters.append(["模板ID", "章节编码", "所需统一字段编码", "章节审核规则ID"])
+    chapters.append(["TPL-001", "CH-01", "待确认", "STD-008;RULE-001"])
+
+    exceptions = workbook.create_sheet("15_例外事项")
+    exceptions.append(["exception_id", "关联规则ID", "关联金标准case_id"])
+    exceptions.append(["EXC-001", "STD-008;RULE-?", "待确认"])
+
+    output = BytesIO()
+    workbook.save(output)
+    result = parse_standard_workbook(output.getvalue(), "institution-v2.2.xlsx")
+
+    diagnostics = result["summary"]["warnings"]
+    assert any(
+        item["code"] == "unknown_dictionary_reference" and item["reference"] == "待确认"
+        for item in diagnostics
+    )
+    assert any(
+        item["code"] == "unknown_cross_sheet_reference"
+        and item["reference"] == "RULE-?"
+        and item["target_role"] == "cel_rule"
+        for item in diagnostics
+    )
+    assert not any(
+        item.get("reference") == "待确认" and item.get("target_role") == "gold_standard_project"
+        for item in diagnostics
+    )
+    assert result["summary"]["blocking_error_count"] == 2
+
+
 def test_parser_validates_v22_cross_sheet_references() -> None:
     workbook = Workbook()
     dictionary = workbook.active
