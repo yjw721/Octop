@@ -231,6 +231,11 @@ def test_parser_uses_actual_v22_rule_and_chapter_reference_columns() -> None:
     )
     assert result["summary"]["technical_rule_count"] == 1
     assert result["summary"]["technical_rule_pending_count"] == 1
+    assert result["summary"]["reference_edge_count"] > 0
+    assert any(
+        edge["source_role"] == "dictionary" and edge["target_role"] == "cel_rule"
+        for edge in result["summary"]["reference_graph"]
+    )
 
 
 def test_parser_blocks_v22_unresolved_field_and_rule_placeholders() -> None:
