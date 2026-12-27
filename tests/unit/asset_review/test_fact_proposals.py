@@ -35,8 +35,6 @@ def _proposal_context(tmp_path, monkeypatch):
         source_sha256="a" * 64,
         source_storage_key="standard/pkg-fact-proposals.xlsx",
         summary={
-            "profile_schema_version": 3,
-            "profile_sha256": "f" * 64,
             "role_coverage": {"dictionary": {"present": True, "item_count": 1}},
             "technical_rule_count": 0,
             "technical_rule_pending_count": 0,
