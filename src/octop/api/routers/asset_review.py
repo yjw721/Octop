@@ -4508,6 +4508,8 @@ async def list_configuration_revisions(
     config_type: str | None = Query(default=None, min_length=1, max_length=128),
     config_key: str | None = Query(default=None, min_length=1, max_length=200),
     owner_user_id: int | None = Query(default=None, ge=1),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
@@ -4519,8 +4521,15 @@ async def list_configuration_revisions(
         owner_user_id=owner_user_id,
         config_type=config_type,
         config_key=config_key,
+        limit=limit + 1,
+        offset=offset,
     )
-    return {"revisions": revisions}
+    return {
+        "revisions": revisions[:limit],
+        "has_more": len(revisions) > limit,
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @router.get("/configurations/{revision_id}")
