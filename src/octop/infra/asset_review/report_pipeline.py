@@ -167,7 +167,10 @@ def apply_confirmed_field_mapping(
             or "除以10000" in normalized_conversion
         )
     ):
-        effective_currency = currency.strip().upper() or (
+        currency_value = currency.strip().upper()
+        if currency_value in {"RMB", "人民币"}:
+            currency_value = "CNY"
+        effective_currency = currency_value or (
             "CNY" if result_unit == "人民币元" else ""
         )
         if result_unit not in {"元", "人民币元"}:
