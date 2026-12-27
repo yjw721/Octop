@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+import zipfile
 
 import pytest
 from openpyxl import Workbook
@@ -646,3 +647,23 @@ def test_profile_rejects_import_limits_above_hard_safety_ceilings(
 ) -> None:
     with pytest.raises(ValueError, match="hard safety ceilings"):
         WorkbookImportProfile.from_mapping({name: value})
+
+def test_parser_rejects_xlsx_archive_with_too_many_members() -> None:
+    output = BytesIO()
+    with zipfile.ZipFile(output, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for index in range(2049):
+            archive.writestr(f"member-{index}.xml", b"x")
+
+    with pytest.raises(ValueError, match="成员数量超过安全上限"):
+        parse_standard_workbook(output.getvalue(), "institution.xlsx")
+
+
+def test_parser_rejects_duplicate_xlsx_archive_member_paths() -> None:
+    output = BytesIO()
+    with zipfile.ZipFile(output, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", b"first")
+        archive.writestr("[Content_Types].xml", b"second")
+        archive.writestr("xl/workbook.xml", b"workbook")
+
+    with pytest.raises(ValueError, match="重复成员路径"):
+        parse_standard_workbook(output.getvalue(), "institution.xlsx")
