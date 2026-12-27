@@ -1206,12 +1206,19 @@ def unresolved_docx_variables(
     found: set[str] = set()
 
     def scan(container: Any) -> None:
-        for paragraph in container.paragraphs:
-            found.update(match.group(1) for match in DOCX_VARIABLE_RE.finditer(paragraph.text))
-        for table in container.tables:
-            for row in table.rows:
-                for cell in row.cells:
-                    scan(cell)
+        from docx.text.paragraph import Paragraph
+
+        element = getattr(container, "_element", None)
+        if element is None:
+            element = getattr(container, "element", None)
+        if element is None:
+            return
+        for paragraph_element in element.xpath(".//w:p"):
+            paragraph = Paragraph(paragraph_element, container)
+            found.update(
+                match.group(1)
+                for match in DOCX_VARIABLE_RE.finditer(paragraph.text)
+            )
 
     scan(document)
     for section in document.sections:
