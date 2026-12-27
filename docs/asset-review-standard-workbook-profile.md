@@ -32,7 +32,7 @@
 `映射ID` 和标准字段编码具有不同业务含义，不得混用：
 
 - 字典角色以标准字段编码作为字段定义的稳定身份。
-- 字段映射角色优先使用映射ID作为映射记录身份。
+- 字段映射角色优先使用“字段映射编码（Mapping Code）”作为映射记录身份，并兼容机构自定义的“映射ID / Mapping ID / Mapping Key”列。
 - 映射记录的目标字段编码仍通过 `mapping_target_columns` 引用字典中的标准字段编码。
 - 其他角色可通过 `role_key_columns` 为每种角色指定稳定身份列。
 - 未配置角色身份列时，才使用通用标识列候选和回退列策略。
@@ -108,3 +108,6 @@ asset_review_workbook:
 - 例外事项 → CEL 审核规则、金标准项目。
 
 找不到目标记录时生成 `unknown_cross_sheet_reference` 错误诊断，并计入 `error_count` 和 `blocking_error_count`。阻断诊断必须修正后重新导入，不得仅靠人工把条目状态改为已确认来绕过。Profile Schema 版本提升为 2；历史导入仍保留原 Schema 版本和原快照。
+
+
+V2.2 的字段映射主键列为“字段映射编码（Mapping Code）”，它与目标列“目标标准字段编码（Field Code）”是两个不同标识：前者标识一条映射关系，后者指向数据字典中的规范字段。导入器分别保存映射记录身份和目标字段引用，不允许把 Mapping Code 当作 Field Code。
