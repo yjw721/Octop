@@ -150,7 +150,10 @@ export default function StandardPackagesPanel() {
     if (!pendingFile) return;
     setUploading(true);
     try {
-      const result = await assetReviewApi.importStandardWorkbook(pendingFile);
+      const result = await assetReviewApi.importStandardWorkbook(
+        pendingFile,
+        preview?.profile_sha256,
+      );
       await loadPackages();
       await loadPackage(result.package.package_id);
       setOpen(true);
