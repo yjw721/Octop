@@ -134,6 +134,7 @@ def test_parser_persists_deterministic_import_profile_snapshot() -> None:
     )["summary"]
 
     assert first["profile_schema_version"] == 1
+    assert isinstance(first["profile_snapshot"]["sheet_roles"]["dictionary"], list)
     assert first["profile_snapshot"]["max_workbook_bytes"] == 20 * 1024 * 1024
     assert first["profile_sha256"] == second["profile_sha256"]
     assert first["profile_sha256"] != changed["profile_sha256"]
