@@ -352,6 +352,18 @@ class FactProposalReview(BaseModel):
     comment: str = Field(default="", max_length=4000)
 
 
+class FactProposalRevisionWrite(BaseModel):
+    candidate_value: Any
+    subject_key: str = Field(default="", max_length=256)
+    period_key: str = Field(default="", max_length=128)
+    unit: str = Field(default="", max_length=64)
+    currency: str = Field(default="", max_length=8)
+    consolidation_scope: str = Field(default="", max_length=128)
+    source_priority: int = Field(default=0, ge=0, le=1000, strict=True)
+    scope_metadata: dict[str, Any] = Field(default_factory=dict)
+    rationale: str = Field(min_length=1, max_length=4000)
+
+
 class ReportTemplateCreate(BaseModel):
     source_document_id: str = Field(min_length=26, max_length=26)
     template_code: str = Field(min_length=1, max_length=100)
@@ -1248,6 +1260,51 @@ async def list_project_fact_proposals(
     return {"items": repo.list_fact_proposals(project_id, status=status)}
 
 
+@router.post("/fact-proposals/{proposal_id}/revise")
+async def revise_document_fact_proposal(
+    proposal_id: str,
+    body: FactProposalRevisionWrite,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    proposal = repo.get_fact_proposal(proposal_id)
+    if proposal is None:
+        raise HTTPException(status_code=404, detail="fact proposal not found")
+    project_id = str(proposal["project_id"])
+    _require_project_roles(
+        repo, project_id, user, {"project_owner", "professional_reviewer"}
+    )
+    try:
+        _validate_fact_source_provenance(
+            repo,
+            project_id=project_id,
+            source_document_id=str(proposal["source_document_id"]),
+            source_locator=dict(proposal["source_locator"]),
+        )
+        revised = repo.revise_fact_proposal(
+            proposal_id,
+            candidate_value=body.candidate_value,
+            subject_key=body.subject_key,
+            period_key=body.period_key,
+            unit=body.unit,
+            currency=body.currency,
+            consolidation_scope=body.consolidation_scope,
+            source_priority=body.source_priority,
+            scope_metadata=body.scope_metadata,
+            rationale=body.rationale,
+            actor_user_id=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if revised is None:
+        raise HTTPException(status_code=404, detail="fact proposal not found")
+    return {
+        "proposal": revised,
+        "revisions": repo.list_fact_proposal_revisions(proposal_id),
+    }
+
+
 @router.post("/fact-proposals/{proposal_id}/review")
 async def review_document_fact_proposal(
     proposal_id: str,
@@ -1287,6 +1344,7 @@ async def review_document_fact_proposal(
     return {
         "proposal": reviewed,
         "events": repo.list_fact_proposal_events(proposal_id),
+        "revisions": repo.list_fact_proposal_revisions(proposal_id),
         "fact": (
             repo.get_fact_version(str(reviewed["fact_version_id"]))
             if reviewed.get("fact_version_id") else None
