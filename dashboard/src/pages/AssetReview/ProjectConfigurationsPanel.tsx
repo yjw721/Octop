@@ -22,7 +22,6 @@ import {
 
 type Props = {
   projectId: string;
-  ownerUserId: number;
   canManage: boolean;
 };
 
@@ -32,7 +31,6 @@ function formatTime(value: number): string {
 
 export default function ProjectConfigurationsPanel({
   projectId,
-  ownerUserId,
   canManage,
 }: Props) {
   const [revisions, setRevisions] = useState<AssetReviewConfigurationRevision[]>([]);
