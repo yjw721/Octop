@@ -1987,6 +1987,10 @@ export const assetReviewApi = {
     request<{ bindings: AssetReviewProjectConfigurationBinding[] }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/configurations`,
     ),
+  listProjectAvailableConfigurationRevisions: (projectId: string) =>
+    request<{ revisions: AssetReviewConfigurationRevision[] }>(
+      `/asset-review/projects/${encodeURIComponent(projectId)}/configurations/available`,
+    ),
   bindConfigurationToProject: (projectId: string, revisionId: string) =>
     request<{ binding: AssetReviewProjectConfigurationBinding }>(
       `/asset-review/projects/${encodeURIComponent(projectId)}/configurations/${encodeURIComponent(revisionId)}/bind`,
