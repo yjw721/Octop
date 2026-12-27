@@ -729,3 +729,55 @@ def test_concurrent_standard_package_activation_keeps_one_active_version(
         assert list(states.values()).count("archived") == 1
     finally:
         pool.close()
+
+
+
+def test_imported_professional_rules_start_technically_pending(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        package = repo.create_standard_package(
+            package_id="pkg-rule-technical-state",
+            owner_user_id=7,
+            name="Rule technical state",
+            source_filename="rules.xlsx",
+            source_sha256="d" * 64,
+            source_storage_key="technical/rules.xlsx",
+            summary={},
+            items=[
+                {
+                    "sheet_name": "02_数据字典",
+                    "sheet_role": "dictionary",
+                    "canonical_field_code": "FIELD_A",
+                    "row_number": 2,
+                    "item_key": "字段编码=FIELD_A",
+                    "payload": {"标准字段编码（Field Code）": "FIELD_A"},
+                },
+                {
+                    "sheet_name": "05_CEL审核规则",
+                    "sheet_role": "cel_rule",
+                    "row_number": 2,
+                    "item_key": "规则ID=RULE-001",
+                    "payload": {"规则ID": "RULE-001", "CEL表达式（技术侧填写）": "待确认"},
+                },
+                {
+                    "sheet_name": "06_计算校验规则",
+                    "sheet_role": "calculation_rule",
+                    "row_number": 2,
+                    "item_key": "计算规则ID=CALC-001",
+                    "payload": {"计算规则ID": "CALC-001", "公式/代码（技术侧填写）": "待确认"},
+                },
+            ],
+            created_by=7,
+        )
+        items = repo.list_standard_package_items(package["package_id"])
+        states = {item["sheet_role"]: item["technical_state"] for item in items}
+        assert states == {
+            "dictionary": "not_applicable",
+            "cel_rule": "pending",
+            "calculation_rule": "pending",
+        }
+        refreshed = repo.get_standard_package(package["package_id"])
+        assert refreshed["technical_pending_count"] == 2
+        assert refreshed["technical_passed_count"] == 0
+    finally:
+        pool.close()
