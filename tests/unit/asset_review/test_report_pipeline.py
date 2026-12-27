@@ -658,7 +658,10 @@ def test_confirmed_table_header_mapping_extracts_value_from_same_column() -> Non
                 "field_code": "VALUATION_DATE",
                 "field_name": "评估基准日",
                 "mapping_configs": [
-                    {"extraction_method": "表格定位+表头匹配"}
+                    {
+                        "extraction_method": "表格定位+表头匹配",
+                        "aliases": ["评估基准日"],
+                    }
                 ],
             }
         ],
@@ -690,7 +693,10 @@ def test_confirmed_row_label_mapping_extracts_adjacent_cell_value() -> None:
                 "field_code": "VALUATION_DATE",
                 "field_name": "评估基准日",
                 "mapping_configs": [
-                    {"extraction_method": "表格定位+行标签匹配"}
+                    {
+                        "extraction_method": "表格定位+行标签匹配",
+                        "aliases": ["评估基准日"],
+                    }
                 ],
             }
         ],
