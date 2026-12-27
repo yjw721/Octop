@@ -67,6 +67,8 @@ def apply_confirmed_field_mapping(
     value: str,
     unit: str,
     mapping: Mapping[str, Any] | None,
+    *,
+    currency: str = "",
 ) -> tuple[str, str, dict[str, Any]]:
     """Apply only explicit, confirmed and lossless transformations from a mapping row."""
     config = mapping or {}
@@ -165,8 +167,15 @@ def apply_confirmed_field_mapping(
             or "除以10000" in normalized_conversion
         )
     ):
+        effective_currency = currency.strip().upper() or (
+            "CNY" if result_unit == "人民币元" else ""
+        )
         if result_unit not in {"元", "人民币元"}:
             audit["warnings"].append("来源单位不是元，未执行元转万元规则")
+        elif effective_currency != "CNY":
+            audit["warnings"].append(
+                "元转万元规则要求确认人民币币种，当前币种未确认或不匹配"
+            )
         else:
             try:
                 converted = Decimal(result_value) / Decimal("10000")
