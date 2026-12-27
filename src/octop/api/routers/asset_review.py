@@ -1183,6 +1183,12 @@ async def propose_document_facts(
             "unit": candidate_unit,
             "locator": item.source_locator,
             "alias": item.matched_alias,
+            "subject_key": body.subject_key,
+            "period_key": body.period_key,
+            "currency": body.currency,
+            "consolidation_scope": body.consolidation_scope,
+            "source_priority": body.source_priority,
+            "scope_metadata": body.scope_metadata,
         }
         fingerprint = hashlib.sha256(
             json.dumps(
