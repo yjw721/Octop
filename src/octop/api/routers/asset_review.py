@@ -333,6 +333,11 @@ class FactReview(BaseModel):
     comment: str = Field(default="", max_length=4000)
 
 
+class FactProposalReview(BaseModel):
+    decision: str = Field(pattern="^(confirmed|rejected)$")
+    comment: str = Field(default="", max_length=4000)
+
+
 class ReportTemplateCreate(BaseModel):
     source_document_id: str = Field(min_length=26, max_length=26)
     template_code: str = Field(min_length=1, max_length=100)
@@ -1084,34 +1089,120 @@ async def propose_document_facts(
     except (OSError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    persisted = []
+    for item in proposals:
+        source_text = next(
+            (
+                str(block.get("text") or "")
+                for block in blocks
+                if isinstance(block, dict)
+                and dict(block.get("locator") or {}) == item.source_locator
+            ),
+            "",
+        )
+        fingerprint_payload = {
+            "document_sha256": document["sha256"],
+            "binding_id": binding["binding_id"],
+            "field_code": item.field_code,
+            "value": item.value,
+            "locator": item.source_locator,
+            "alias": item.matched_alias,
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                fingerprint_payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        persisted.append(
+            repo.create_fact_proposal(
+                project_id=project_id,
+                source_document_id=document_id,
+                standard_binding_id=str(binding["binding_id"]),
+                proposal_fingerprint=fingerprint,
+                field_code=item.field_code,
+                candidate_value=item.value,
+                subject_key="",
+                period_key="",
+                unit="",
+                matched_alias=item.matched_alias,
+                confidence=item.confidence,
+                source_locator=item.source_locator,
+                source_text=source_text,
+                created_by=user.id,
+            )
+        )
+
     return {
         "document_id": document_id,
         "standard_binding_id": binding["binding_id"],
         "dictionary_count": len(dictionary),
-        "proposal_count": len(proposals),
-        "items": [
-            {
-                "field_code": item.field_code,
-                "candidate_value": item.value,
-                "matched_alias": item.matched_alias,
-                "confidence": item.confidence,
-                "status": "pending",
-                "source_document_id": document_id,
-                "source_locator": item.source_locator,
-                "source_text": next(
-                    (
-                        str(block.get("text") or "")
-                        for block in blocks
-                        if isinstance(block, dict)
-                        and dict(block.get("locator") or {}) == item.source_locator
-                    ),
-                    "",
-                ),
-                "review_required": True,
-            }
-            for item in proposals
-        ],
-        "confirmation_policy": "proposals are not facts; confirm individually before report use",
+        "proposal_count": len(persisted),
+        "items": persisted,
+        "confirmation_policy": (
+            "proposals are persisted as pending; only professional confirmation "
+            "creates a confirmed fact usable in report context"
+        ),
+    }
+
+
+@router.get("/projects/{project_id}/fact-proposals")
+async def list_project_fact_proposals(
+    project_id: str,
+    status: str | None = Query(default=None, pattern="^(pending|confirmed|rejected)$"),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    return {"items": repo.list_fact_proposals(project_id, status=status)}
+
+
+@router.post("/fact-proposals/{proposal_id}/review")
+async def review_document_fact_proposal(
+    proposal_id: str,
+    body: FactProposalReview,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    proposal = repo.get_fact_proposal(proposal_id)
+    if proposal is None:
+        raise HTTPException(status_code=404, detail="fact proposal not found")
+    project_id = str(proposal["project_id"])
+    _require_project_roles(
+        repo, project_id, user, {"project_owner", "professional_reviewer"}
+    )
+    if body.decision == "confirmed":
+        try:
+            _validate_fact_source_provenance(
+                repo,
+                project_id=project_id,
+                source_document_id=str(proposal["source_document_id"]),
+                source_locator=dict(proposal["source_locator"]),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        reviewed = repo.review_fact_proposal(
+            proposal_id,
+            decision=body.decision,
+            comment=body.comment,
+            reviewed_by=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if reviewed is None:
+        raise HTTPException(status_code=404, detail="fact proposal not found")
+    return {
+        "proposal": reviewed,
+        "events": repo.list_fact_proposal_events(proposal_id),
+        "fact": (
+            repo.get_fact_version(str(reviewed["fact_version_id"]))
+            if reviewed.get("fact_version_id") else None
+        ),
     }
 
 
