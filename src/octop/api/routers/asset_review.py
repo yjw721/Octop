@@ -52,6 +52,7 @@ from octop.infra.asset_review.chapter_writer import (
     build_evidence_manifest,
     parse_chapter_response,
     resolve_prompt_profile,
+    validate_numeric_claims,
 )
 from octop.infra.asset_review.report_generation import (
     build_chapter_context,
@@ -4518,6 +4519,13 @@ async def generate_report_section(
             allowed_fact_ids=allowed_ids,
             allowed_fact_fields=allowed_fact_fields,
         )
+        parsed["warnings"].extend(
+            validate_numeric_claims(
+                parsed["content_markdown"],
+                facts=facts,
+                citations=parsed["citations"],
+            )
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=502, detail="model returned an invalid chapter response"
@@ -4545,6 +4553,8 @@ async def generate_report_section(
                 "standard_package_id": report.get("standard_package_id"),
                 "subject_key": report.get("subject_key"),
                 "period_key": report.get("period_key"),
+                "currency": report.get("currency"),
+                "consolidation_scope": report.get("consolidation_scope"),
                 "business_type": report.get("business_type"),
             },
             "fact_version_ids": sorted(allowed_ids),
