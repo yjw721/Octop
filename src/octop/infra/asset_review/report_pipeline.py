@@ -481,11 +481,12 @@ def propose_field_matches(
                     source_scope = str(
                         config.get("source_sheet_or_section") or ""
                     ).strip()
-                    if (
-                        source_scope
-                        and sheet_name
-                        and source_scope.casefold() not in sheet_name.casefold()
-                        and sheet_name.casefold() not in source_scope.casefold()
+                    if source_scope and (
+                        not sheet_name
+                        or (
+                            source_scope.casefold() not in sheet_name.casefold()
+                            and sheet_name.casefold() not in source_scope.casefold()
+                        )
                     ):
                         continue
                     alias_configs.append(config)
