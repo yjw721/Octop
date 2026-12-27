@@ -77,7 +77,7 @@ def apply_confirmed_field_mapping(
         "unit_currency_rule": rule,
         "applied": False,
     }
-    normalized_rule = re.sub(r"\\s+", "", rule).casefold()
+    normalized_rule = re.sub(r"\s+", "", rule).casefold()
     if (
         "元转换为万元" not in rule
         or not (
