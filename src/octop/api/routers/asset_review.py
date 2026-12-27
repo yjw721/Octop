@@ -4724,6 +4724,26 @@ async def bind_configuration_to_project(
     return {"binding": binding}
 
 
+@router.get("/projects/{project_id}/configurations/{config_type}/{config_key}")
+async def get_project_configuration_binding(
+    project_id: str,
+    config_type: str,
+    config_key: str,
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    repo = _repo(server)
+    _project_or_404(repo, project_id, user)
+    binding = repo.get_project_configuration_binding_by_key(
+        project_id,
+        config_type=config_type,
+        config_key=config_key,
+    )
+    if binding is None:
+        raise HTTPException(status_code=404, detail="project configuration binding not found")
+    return {"binding": binding}
+
+
 @router.get("/projects/{project_id}/configurations")
 async def list_project_configuration_bindings(
     project_id: str,
