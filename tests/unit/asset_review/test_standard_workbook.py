@@ -143,6 +143,13 @@ def test_parser_persists_deterministic_import_profile_snapshot() -> None:
     assert first["profile_schema_version"] == 3
     assert isinstance(first["profile_snapshot"]["sheet_roles"]["dictionary"], list)
     assert first["profile_snapshot"]["max_workbook_bytes"] == 20 * 1024 * 1024
+    assert first["profile_snapshot"]["role_composite_key_columns"]["report_section_mapping"] == [
+        ["模板ID", "模板编码", "Template ID"],
+        ["章节编码", "Chapter Code"],
+    ]
+    assert first["profile_snapshot"]["reference_prefixes"]["dictionary"]["cel_rule"] == [
+        "RULE-"
+    ]
     assert first["profile_sha256"] == second["profile_sha256"]
     assert first["profile_sha256"] != changed["profile_sha256"]
 
@@ -217,7 +224,7 @@ def test_parser_uses_actual_v22_rule_and_chapter_reference_columns() -> None:
     )
     assert not any(
         item["code"] == "unknown_cross_sheet_reference"
-        and item["reference"] in {"STD-008", "RULE-001"}
+        and item["reference"] in {"STD-008", "RULE-001", "report.purpose", "待确认"}
         for item in result["summary"]["warnings"]
     )
 
