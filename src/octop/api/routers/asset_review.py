@@ -1360,6 +1360,15 @@ async def propose_document_facts(
             )
             if priority_match:
                 mapping_priority = min(int(priority_match.group(1)), 1000)
+            priority_rule = str(
+                mapping_config.get("source_priority_rule") or ""
+            )
+            if (
+                "优先采用" in priority_rule
+                and "审计后报表" in priority_rule
+                and "审计后" in str(document.get("filename") or "")
+            ):
+                mapping_priority = max(mapping_priority, 90)
         effective_source_priority = body.source_priority or mapping_priority
         fingerprint_payload = {
             "document_sha256": document["sha256"],
