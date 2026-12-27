@@ -330,3 +330,48 @@ async def test_project_standard_package_binding_api_requires_project_manager(
         assert error.value.status_code == 403
     finally:
         pool.close()
+
+
+
+@pytest.mark.asyncio
+async def test_project_binding_api_hides_cross_institution_package_ids(tmp_path) -> None:
+    pool = SqlitePool(tmp_path / "project-standard-binding-cross-owner-api.sqlite3")
+    try:
+        run_migrations(pool)
+        users = UserRepo(pool)
+        owner_id = users.create(
+            username="standard-binding-cross-owner-project",
+            password_hash="hash",
+            role="user",
+        )
+        other_owner_id = users.create(
+            username="standard-binding-cross-owner-package",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        project = repo.create_project(
+            owner_user_id=owner_id,
+            name="Cross owner binding project",
+            project_type="enterprise_value",
+        )
+        foreign_package = _active_package(
+            repo,
+            owner_id=other_owner_id,
+            package_id="pkg-cross-owner-binding",
+            source_sha="8" * 64,
+        )
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+        with pytest.raises(HTTPException) as error:
+            await asset_review.bind_standard_package_to_project(
+                project["project_id"],
+                asset_review.ProjectStandardPackageBind(
+                    package_id=foreign_package["package_id"]
+                ),
+                server=server,
+                user=_user(owner_id),
+            )
+        assert error.value.status_code == 404
+        assert error.value.detail == "standard package not found"
+    finally:
+        pool.close()
