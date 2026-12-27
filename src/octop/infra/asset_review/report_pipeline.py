@@ -255,8 +255,16 @@ def propose_field_matches(
                     re.IGNORECASE,
                 )
                 if match:
+                    primary_name = str(field.get("field_name") or "").strip()
+                    confidence = 0.85 if alias == primary_name else 0.72
                     proposals.append(
-                        ExtractionProposal(code, match.group(1).strip(), dict(block.locator), alias)
+                        ExtractionProposal(
+                            code,
+                            match.group(1).strip(),
+                            dict(block.locator),
+                            alias,
+                            confidence=confidence,
+                        )
                     )
                     break
     return proposals
