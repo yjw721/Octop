@@ -38,6 +38,12 @@ export default function ProjectConfigurationsPanel({
   const [bindings, setBindings] = useState<AssetReviewProjectConfigurationBinding[]>([]);
   const [selectedRevisionId, setSelectedRevisionId] = useState<string>();
   const [loading, setLoading] = useState(false);
+  const [loadingMoreRevisions, setLoadingMoreRevisions] = useState(false);
+  const [loadingMoreBindings, setLoadingMoreBindings] = useState(false);
+  const [revisionOffset, setRevisionOffset] = useState(0);
+  const [bindingOffset, setBindingOffset] = useState(0);
+  const [hasMoreRevisions, setHasMoreRevisions] = useState(false);
+  const [hasMoreBindings, setHasMoreBindings] = useState(false);
   const [saving, setSaving] = useState(false);
   const [detail, setDetail] = useState<AssetReviewProjectConfigurationBinding | null>(null);
 
@@ -45,12 +51,16 @@ export default function ProjectConfigurationsPanel({
     setLoading(true);
     try {
       const [revisionResult, bindingResult] = await Promise.all([
-        assetReviewApi.listProjectAvailableConfigurationRevisions(projectId),
-        assetReviewApi.listProjectConfigurationBindings(projectId),
+        assetReviewApi.listProjectAvailableConfigurationRevisions(projectId, { limit: 100, offset: 0 }),
+        assetReviewApi.listProjectConfigurationBindings(projectId, { limit: 100, offset: 0 }),
       ]);
       const published = revisionResult.revisions;
       setRevisions(published);
       setBindings(bindingResult.bindings);
+      setRevisionOffset(revisionResult.offset);
+      setBindingOffset(bindingResult.offset);
+      setHasMoreRevisions(revisionResult.has_more);
+      setHasMoreBindings(bindingResult.has_more);
       setSelectedRevisionId((current) =>
         current && published.some((revision) => revision.revision_id === current)
           ? current
@@ -66,6 +76,50 @@ export default function ProjectConfigurationsPanel({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadMoreRevisions = async () => {
+    if (loadingMoreRevisions || !hasMoreRevisions) return;
+    setLoadingMoreRevisions(true);
+    try {
+      const nextOffset = revisionOffset + 100;
+      const result = await assetReviewApi.listProjectAvailableConfigurationRevisions(
+        projectId,
+        { limit: 100, offset: nextOffset },
+      );
+      setRevisions((current) => {
+        const known = new Set(current.map((item) => item.revision_id));
+        return [...current, ...result.revisions.filter((item) => !known.has(item.revision_id))];
+      });
+      setRevisionOffset(result.offset);
+      setHasMoreRevisions(result.has_more);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "更多可用配置加载失败");
+    } finally {
+      setLoadingMoreRevisions(false);
+    }
+  };
+
+  const loadMoreBindings = async () => {
+    if (loadingMoreBindings || !hasMoreBindings) return;
+    setLoadingMoreBindings(true);
+    try {
+      const nextOffset = bindingOffset + 100;
+      const result = await assetReviewApi.listProjectConfigurationBindings(
+        projectId,
+        { limit: 100, offset: nextOffset },
+      );
+      setBindings((current) => {
+        const known = new Set(current.map((item) => item.binding_id));
+        return [...current, ...result.bindings.filter((item) => !known.has(item.binding_id))];
+      });
+      setBindingOffset(result.offset);
+      setHasMoreBindings(result.has_more);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "更多绑定历史加载失败");
+    } finally {
+      setLoadingMoreBindings(false);
+    }
+  };
 
   const latestBindingByKey = useMemo(() => {
     const latest = new Map<string, string>();
@@ -211,6 +265,11 @@ export default function ProjectConfigurationsPanel({
             loading={loading}
             notFoundContent="本机构暂无可绑定的已发布配置"
           />
+          {hasMoreRevisions ? (
+            <Button loading={loadingMoreRevisions} onClick={() => void loadMoreRevisions()}>
+              加载更多可用配置
+            </Button>
+          ) : null}
           <Button
             type="primary"
             icon={<Link2 size={14} />}
@@ -240,6 +299,13 @@ export default function ProjectConfigurationsPanel({
         scroll={{ x: 900 }}
         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="项目尚未绑定配置版本" /> }}
       />
+      {hasMoreBindings ? (
+        <div style={{ display: "flex", justifyContent: "center", marginTop: 12 }}>
+          <Button loading={loadingMoreBindings} onClick={() => void loadMoreBindings()}>
+            加载更多绑定历史
+          </Button>
+        </div>
+      ) : null}
       {detail ? (
         <Card
           size="small"
