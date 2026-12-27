@@ -1056,6 +1056,23 @@ export const assetReviewApi = {
       `/asset-review/standards/packages/${encodeURIComponent(packageId)}?${query.toString()}`,
     );
   },
+  compareStandardPackages: (packageId: string, againstPackageId: string) =>
+    request<{
+      base_package_id: string;
+      target_package_id: string;
+      base_item_count: number;
+      target_item_count: number;
+      added_count: number;
+      removed_count: number;
+      changed_count: number;
+      unchanged_count: number;
+      added: Array<Record<string, unknown>>;
+      removed: Array<Record<string, unknown>>;
+      changed: Array<{ before: Record<string, unknown>; after: Record<string, unknown> }>;
+      truncated: boolean;
+    }>(
+      `/asset-review/standards/packages/${encodeURIComponent(packageId)}/compare?against_package_id=${encodeURIComponent(againstPackageId)}`,
+    ),
   listStandardPackageEvents: (packageId: string) =>
     request<{ items: AssetReviewStandardPackageEvent[] }>(
       `/asset-review/standards/packages/${encodeURIComponent(packageId)}/events`,
