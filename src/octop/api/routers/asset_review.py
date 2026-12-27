@@ -374,6 +374,8 @@ class ReportGenerate(BaseModel):
     template_id: str = Field(min_length=1, max_length=64)
     subject_key: str | None = Field(default=None, max_length=256)
     period_key: str | None = Field(default=None, max_length=128)
+    currency: str = Field(default="", max_length=8)
+    consolidation_scope: str = Field(default="", max_length=128)
 
 
 class WorkflowRunCreate(BaseModel):
@@ -4010,12 +4012,19 @@ async def generate_report_draft(
         if item.get("status") == "confirmed"
         and (body.subject_key is None or str(item.get("subject_key") or "") == body.subject_key)
         and (body.period_key is None or str(item.get("period_key") or "") == body.period_key)
+        and (not body.currency or str(item.get("currency") or "").upper() == body.currency.upper())
+        and (
+            not body.consolidation_scope
+            or str(item.get("consolidation_scope") or "") == body.consolidation_scope
+        )
     ]
     variable_mapping, field_values, ambiguous = resolve_template_values(
         template["variables"],
         facts,
         subject_key=body.subject_key,
         period_key=body.period_key,
+        currency=body.currency,
+        consolidation_scope=body.consolidation_scope,
     )
     unresolved = [
         str(item["variable_name"])
@@ -4035,6 +4044,8 @@ async def generate_report_draft(
             facts=facts,
             subject_key=body.subject_key,
             period_key=body.period_key,
+            currency=body.currency,
+            consolidation_scope=body.consolidation_scope,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -4076,6 +4087,8 @@ async def generate_report_draft(
             generation_summary=summary,
             sections=sections,
             created_by=user.id,
+            currency=body.currency,
+            consolidation_scope=body.consolidation_scope,
         )
     except Exception:
         delete_report(project_id, report_id)
