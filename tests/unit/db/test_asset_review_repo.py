@@ -1812,6 +1812,11 @@ def test_configuration_revision_rejects_invalid_transitions_and_unpublished_bind
             revision_id=revision["revision_id"],
             bound_by=owner_id,
         )
+    service = ConfigurationService(repo, ConfigurationSchemaRegistry())
+    with pytest.raises(ValueError, match="published or retired"):
+        service.rollback_to_revision(
+            revision["revision_id"], created_by=owner_id
+        )
 
 
 def test_configuration_revision_rejects_non_object_content_and_unknown_owner(
