@@ -517,6 +517,7 @@ async def test_configuration_registry_api_paginates_revision_history(
     finally:
         pool.close()
 
+
 @pytest.mark.asyncio
 async def test_project_configuration_apis_paginate_available_and_bound_revisions(
     tmp_path: Path,
