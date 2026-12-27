@@ -4985,6 +4985,8 @@ async def bind_standard_package_to_project(
             project_id, payload.package_id, bound_by=user.id
         )
     except ValueError as exc:
+        if str(exc) in {"project not found", "standard package not found", "standard package belongs to a different institution"}:
+            raise HTTPException(status_code=404, detail="standard package not found") from exc
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"binding": binding}
 
@@ -5005,6 +5007,8 @@ async def rollback_project_standard_package_binding(
             rolled_back_by=user.id,
         )
     except ValueError as exc:
+        if "history was not found" in str(exc) or str(exc) == "project not found":
+            raise HTTPException(status_code=404, detail="project standard binding not found") from exc
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"binding": binding}
 
