@@ -43,7 +43,10 @@ def _proposal_context(tmp_path, monkeypatch):
         source_sha256="a" * 64,
         source_storage_key="standard/pkg-fact-proposals.xlsx",
         summary={
-            "role_coverage": {"dictionary": {"present": True, "item_count": 1}},
+            "role_coverage": {
+                "dictionary": {"present": True, "item_count": 1},
+                "field_mapping": {"present": True, "item_count": 1},
+            },
             "technical_rule_count": 0,
             "technical_rule_pending_count": 0,
             "warning_count": 0,
@@ -62,14 +65,35 @@ def _proposal_context(tmp_path, monkeypatch):
                     "标准字段名称": "评估基准日",
                     "字段别名": "基准日;评估时点",
                 },
+            },
+            {
+                "sheet_name": "03_字段映射",
+                "sheet_role": "field_mapping",
+                "canonical_field_code": "VALUATION_DATE",
+                "row_number": 2,
+                "item_key": "字段映射编码=MAP-VAL-DATE",
+                "payload": {
+                    "字段映射编码（Mapping Code）": "MAP-VAL-DATE",
+                    "目标标准字段编码（Field Code）": "VALUATION_DATE",
+                    "源字段名称/表头": "评估基准日",
+                    "别名/同义词": "评估时点",
+                    "提取方式": "文本标签匹配",
+                    "数据类型转换": "日期转ISO8601",
+                    "单位/币种转换": "",
+                    "标准化/清洗规则": "空白不得自动转为0",
+                    "多来源冲突处理/来源优先级": "优先级=90",
+                    "是否必需": "是",
+                    "适用条件": "企业价值评估",
+                    "样本文件ID": "SAMPLE-01",
+                },
             }
         ],
         created_by=user_id,
     )
-    item = repo.list_standard_package_items(package_id)[0]
+    items = repo.list_standard_package_items(package_id)
     repo.review_standard_items(
         package_id=package_id,
-        item_ids=[item["item_id"]],
+        item_ids=[item["item_id"] for item in items],
         decision="confirmed",
         comment="机构确认",
         reviewed_by=user_id,
@@ -305,6 +329,11 @@ async def test_document_proposal_api_uses_confirmed_dictionary_and_persists_scop
         assert proposal["period_key"] == "FY2026"
         assert proposal["currency"] == "CNY"
         assert proposal["consolidation_scope"] == "合并口径"
+        mapping = proposal["scope_metadata"]["institution_mapping"]
+        assert mapping["mapping_code"] == "MAP-VAL-DATE"
+        assert mapping["data_type_conversion"] == "日期转ISO8601"
+        assert proposal["scope_metadata"]["normalization"]["applied"] is True
+        assert proposal["source_priority"] == 80
         persisted = repo.list_fact_proposals(project_id, status="pending")
         assert len(persisted) == 1
     finally:
