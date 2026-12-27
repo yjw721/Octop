@@ -459,3 +459,55 @@ async def test_batch_standard_review_api_is_owner_scoped_and_audited(tmp_path: P
         )
     finally:
         pool.close()
+
+
+
+@pytest.mark.asyncio
+async def test_standard_package_compare_api_rejects_cross_owner_targets(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "standard-package-compare-api.sqlite3")
+    try:
+        run_migrations(pool)
+        owner_id = UserRepo(pool).create(
+            username="standard-compare-owner",
+            password_hash="hash",
+            role="user",
+        )
+        other_owner_id = UserRepo(pool).create(
+            username="standard-compare-other",
+            password_hash="hash",
+            role="user",
+        )
+        repo = AssetReviewRepo(pool)
+        base = repo.create_standard_package(
+            package_id="01ARZ3NDEKTSV4RRFFQ69G5FA1",
+            owner_user_id=owner_id,
+            name="Base standards",
+            source_filename="base.xlsx",
+            source_sha256="a" * 64,
+            source_storage_key="compare/base.xlsx",
+            summary={},
+            items=[],
+            created_by=owner_id,
+        )
+        target = repo.create_standard_package(
+            package_id="01ARZ3NDEKTSV4RRFFQ69G5FA2",
+            owner_user_id=other_owner_id,
+            name="Other owner standards",
+            source_filename="other.xlsx",
+            source_sha256="b" * 64,
+            source_storage_key="compare/other.xlsx",
+            summary={},
+            items=[],
+            created_by=other_owner_id,
+        )
+        server = SimpleNamespace(services=SimpleNamespace(db=pool))
+        with pytest.raises(HTTPException) as error:
+            await asset_review.compare_standard_packages(
+                base["package_id"],
+                against_package_id=target["package_id"],
+                server=server,
+                user=_user(owner_id),
+            )
+        assert error.value.status_code == 404
+    finally:
+        pool.close()
