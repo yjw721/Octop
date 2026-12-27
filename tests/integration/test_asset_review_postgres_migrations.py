@@ -313,6 +313,7 @@ def test_asset_review_postgres_migrations_033_through_069() -> None:
             }
             assert {
                 "trg_asset_review_configuration_events_immutable",
+                "trg_asset_review_configuration_revisions_immutable",
                 "trg_asset_review_project_config_bindings_immutable",
                 "trg_asset_review_configuration_validation_runs_immutable",
             }.issubset(configuration_triggers)
