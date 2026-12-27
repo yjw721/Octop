@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import re
+import zipfile
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
@@ -392,6 +393,31 @@ def _source_status(
     return ""
 
 
+def _validate_xlsx_container(content: bytes) -> None:
+    """Reject oversized or ambiguous ZIP containers before openpyxl expands them."""
+    try:
+        with zipfile.ZipFile(BytesIO(content)) as archive:
+            entries = archive.infolist()
+            if len(entries) > 2048:
+                raise ValueError("工作簿压缩包成员数量超过安全上限（2048个）")
+            names = [entry.filename for entry in entries]
+            if len(names) != len(set(names)):
+                raise ValueError("工作簿压缩包包含重复成员路径")
+            if not {"[Content_Types].xml", "xl/workbook.xml"}.issubset(names):
+                raise ValueError("文件不是有效的 XLSX 工作簿容器")
+            total_uncompressed = 0
+            for entry in entries:
+                if entry.flag_bits & 0x1:
+                    raise ValueError("工作簿压缩包不允许包含加密成员")
+                if entry.file_size > 128 * 1024 * 1024:
+                    raise ValueError("工作簿单个压缩成员解压后超过安全上限")
+                total_uncompressed += entry.file_size
+                if total_uncompressed > 128 * 1024 * 1024:
+                    raise ValueError("工作簿压缩包总解压体积超过安全上限（128 MiB）")
+    except zipfile.BadZipFile as exc:
+        raise ValueError("无法读取 Excel 工作簿，请检查文件是否损坏或格式是否正确") from exc
+
+
 def parse_standard_workbook(
     content: bytes,
     filename: str,
@@ -409,6 +435,7 @@ def parse_standard_workbook(
         raise ValueError("工作簿超过配置的导入大小上限")
     if not filename.lower().endswith(".xlsx"):
         raise ValueError("目前仅支持 .xlsx 格式的机构填报工作簿")
+    _validate_xlsx_container(content)
 
     try:
         workbook = load_workbook(BytesIO(content), read_only=True, data_only=False)
