@@ -175,8 +175,8 @@ def test_parser_validates_v22_cross_sheet_references() -> None:
         ("dictionary", "FIELD_MISSING"),
         ("gold_standard_project", "CASE_MISSING"),
     }
-    assert result["summary"]["blocking_error_count"] == 2
-    assert result["summary"]["error_count"] == 2
+    assert result["summary"]["blocking_error_count"] == 3
+    assert result["summary"]["error_count"] == 3
 
 
 def test_profile_reference_columns_are_configurable_and_validated() -> None:
@@ -286,6 +286,36 @@ def test_mapping_reference_validation_uses_canonical_field_code_not_mapping_id()
     )
     dictionary_row = next(item for item in result["items"] if item["sheet_name"] == "02_数据字典")
     assert dictionary_row["item_key"] == "字段编码=FIELD_A"
+
+
+def test_v22_mapping_code_is_distinct_from_target_field_code() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    dictionary.append(["标准字段编码（Field Code）", "字段中文名称"])
+    dictionary.append(["FIELD_A", "评估基准日"])
+
+    mappings = workbook.create_sheet("03_字段映射")
+    mappings.append(
+        [
+            "字段映射编码（Mapping Code）",
+            "目标标准字段编码（Field Code）",
+            "源字段名称/表头",
+        ]
+    )
+    mappings.append(["MAP_001", "FIELD_A", "评估基准日"])
+
+    output = BytesIO()
+    workbook.save(output)
+    result = parse_standard_workbook(output.getvalue(), "institution-v2.2.xlsx")
+
+    mapping = next(item for item in result["items"] if item["sheet_role"] == "field_mapping")
+    assert mapping["item_key"] == "字段映射编码（Mapping Code）=MAP_001"
+    assert mapping["payload"]["目标标准字段编码（Field Code）"] == "FIELD_A"
+    assert not any(
+        item["code"] == "unknown_dictionary_reference"
+        for item in result["summary"]["warnings"]
+    )
 
 
 def test_duplicate_dictionary_codes_share_the_same_stable_item_key() -> None:
