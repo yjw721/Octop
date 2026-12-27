@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Drawer, Empty, Select, Space, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Drawer, Empty, Modal, Select, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Check, Download, FileSpreadsheet, RefreshCw, UploadCloud, X } from "lucide-react";
 import {
@@ -34,6 +34,11 @@ export default function StandardPackagesPanel() {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<
+    Awaited<ReturnType<typeof assetReviewApi.previewStandardWorkbook>> | null
+  >(null);
   const [activating, setActivating] = useState(false);
 
   const loadPackages = useCallback(async () => {
@@ -123,20 +128,38 @@ export default function StandardPackagesPanel() {
     }
     setUploading(true);
     try {
-      const result = await assetReviewApi.importStandardWorkbook(file);
+      const result = await assetReviewApi.previewStandardWorkbook(file);
+      setPendingFile(file);
+      setPreview(result);
+      setPreviewOpen(true);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "机构标准工作簿预检失败");
+    } finally {
+      setUploading(false);
+      if (fileInput.current) fileInput.current.value = "";
+    }
+  };
+
+  const confirmImport = async () => {
+    if (!pendingFile) return;
+    setUploading(true);
+    try {
+      const result = await assetReviewApi.importStandardWorkbook(pendingFile);
       await loadPackages();
       await loadPackage(result.package.package_id);
       setOpen(true);
+      setPreviewOpen(false);
+      setPendingFile(null);
+      setPreview(null);
       message.success(
         result.duplicate
-          ? "检测到相同文件和解析配置，已返回原导入批次，未重复创建数据。"
+          ? "检测到相同文件和解析配置，已返回原批次，未重复创建数据。"
           : `导入完成：${result.package.item_count} 条数据已保存为待审核草稿，未自动启用。`,
       );
     } catch (error) {
       message.error(error instanceof Error ? error.message : "机构标准导入失败");
     } finally {
       setUploading(false);
-      if (fileInput.current) fileInput.current.value = "";
     }
   };
 
@@ -297,6 +320,102 @@ export default function StandardPackagesPanel() {
 
   return (
     <>
+      <Modal
+        title="机构数据标准导入预览"
+        open={previewOpen}
+        width={920}
+        okText="确认导入为待审核批次"
+        cancelText="取消"
+        confirmLoading={uploading}
+        onCancel={() => {
+          setPreviewOpen(false);
+          setPendingFile(null);
+          setPreview(null);
+        }}
+        onOk={() => void confirmImport()}
+      >
+        {preview ? (
+          <Space direction="vertical" size={12} style={{ width: "100%" }}>
+            <Typography.Text strong>{preview.filename}</Typography.Text>
+            <Space wrap>
+              <Tag>识别数据行 {preview.item_count}</Tag>
+              <Tag>工作表 {Object.keys(
+                (preview.summary.sheet_roles ?? {}) as Record<string, string>,
+              ).length}</Tag>
+              <Tag color="warning">
+                诊断 {Array.isArray(preview.summary.warnings)
+                  ? preview.summary.warnings.length
+                  : 0}
+              </Tag>
+              <Tag color={Number(preview.summary.blocking_error_count ?? 0) > 0 ? "error" : "success"}>
+                阻断错误 {Number(preview.summary.blocking_error_count ?? 0)}
+              </Tag>
+            </Space>
+            {Number(preview.summary.blocking_error_count ?? 0) > 0 ? (
+              <Alert
+                type="error"
+                showIcon
+                message="本次导入存在阻断性错误"
+                description="仍可保存为待审核草稿以便查看和修正，但该批次不能启用。修正源工作簿后请重新导入。"
+              />
+            ) : null}
+            <Card size="small" title="19 个主题覆盖">
+              <Space wrap>
+                {Object.entries(
+                  (preview.summary.role_coverage ?? {}) as Record<
+                    string,
+                    { present?: boolean; item_count?: number }
+                  >,
+                ).map(([role, coverage]) => (
+                  <Tag key={role} color={coverage.present ? "success" : "default"}>
+                    {role} · {coverage.present ? `${coverage.item_count ?? 0} 行` : "缺失"}
+                  </Tag>
+                ))}
+              </Space>
+            </Card>
+            <Table
+              size="small"
+              rowKey="item_key"
+              pagination={false}
+              dataSource={preview.preview_items.slice(0, 20)}
+              columns={[
+                { title: "工作表", dataIndex: "sheet_name" },
+                { title: "源行", dataIndex: "row_number", width: 70 },
+                { title: "记录标识", dataIndex: "item_key" },
+                {
+                  title: "内容预览",
+                  dataIndex: "payload",
+                  render: (value: Record<string, unknown>) => (
+                    <Typography.Text ellipsis={{ tooltip: formatPayload(value) }}>
+                      {formatPayload(value)}
+                    </Typography.Text>
+                  ),
+                },
+              ]}
+            />
+            {Array.isArray(preview.summary.warnings) &&
+            preview.summary.warnings.length > 0 ? (
+              <Alert
+                type="warning"
+                showIcon
+                message="导入诊断摘要"
+                description={
+                  <Space direction="vertical" size={2}>
+                    {(preview.summary.warnings as Array<Record<string, unknown>>)
+                      .slice(0, 10)
+                      .map((item, index) => (
+                        <Typography.Text key={index}>
+                          {String(item.sheet_name ?? "")} 第 {String(item.row_number ?? "")} 行 ·
+                          {String(item.code ?? "")} · {String(item.message ?? "")}
+                        </Typography.Text>
+                      ))}
+                  </Space>
+                }
+              />
+            ) : null}
+          </Space>
+        ) : null}
+      </Modal>
       <Card
         size="small"
         title={
