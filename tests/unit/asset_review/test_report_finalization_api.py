@@ -148,7 +148,7 @@ async def test_finalize_renders_latest_accepted_chapter_drafts_into_final_docx(
     chapter = repo.create_chapter_draft(
         report_id=report_id,
         section_code="C1",
-        content_markdown="本次评估对象为测试企业。\\n- 主体名称已核验。",
+        content_markdown="本次评估对象为测试企业。\n- 主体名称已核验。",
         citations=[
             {"fact_version_id": fact["fact_version_id"], "field_code": "SUBJECT_NAME"}
         ],
