@@ -1269,11 +1269,20 @@ async def propose_document_facts(
             "",
         )
         candidate_value, candidate_unit = split_candidate_value_and_unit(item.value)
+        source_sheet = str(item.source_locator.get("sheet") or "")
         mapping_config = next(
             (
                 config
                 for config in mapping_configs_by_code.get(item.field_code, [])
                 if item.matched_alias in config.get("aliases", [])
+                and (
+                    not config.get("source_sheet_or_section")
+                    or not source_sheet
+                    or str(config["source_sheet_or_section"]).casefold()
+                    in source_sheet.casefold()
+                    or source_sheet.casefold()
+                    in str(config["source_sheet_or_section"]).casefold()
+                )
             ),
             None,
         )
