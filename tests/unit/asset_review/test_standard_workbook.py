@@ -801,3 +801,26 @@ def test_parser_rejects_duplicate_xlsx_archive_member_paths() -> None:
 
     with pytest.raises(ValueError, match="重复成员路径"):
         parse_standard_workbook(output.getvalue(), "institution.xlsx")
+
+
+
+def test_parser_caps_large_diagnostic_payload_and_keeps_blocking_totals() -> None:
+    workbook = Workbook()
+    dictionary = workbook.active
+    dictionary.title = "02_数据字典"
+    dictionary.append(["标准字段编码（Field Code）", "字段中文名称", "数据类型"])
+    dictionary.append(["FIELD_A", "评估基准日", "日期"])
+    rules = workbook.create_sheet("05_CEL审核规则")
+    rules.append(["规则ID", "输入字段编码"])
+    for index in range(5001):
+        rules.append([f"RULE_{index}", f"MISSING_{index}"])
+    output = BytesIO()
+    workbook.save(output)
+
+    result = parse_standard_workbook(output.getvalue(), "large-diagnostics.xlsx")
+    summary = result["summary"]
+    assert summary["warning_count"] == 5001
+    assert summary["diagnostics_returned_count"] == 5000
+    assert summary["diagnostics_truncated"] is True
+    assert summary["blocking_error_count"] == 5001
+    assert summary["warnings"][-1]["code"] == "diagnostics_truncated"
