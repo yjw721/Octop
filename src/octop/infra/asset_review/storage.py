@@ -106,7 +106,7 @@ def read_extracted(
             raise ValueError("invalid extracted document storage key")
         filename = storage_key[len(prefix):]
         if not re.fullmatch(
-            r"extracted(?:-[0-9A-HJKMNP-TV-Z]{26})?\\.json",
+            r"extracted(?:-[0-9A-HJKMNP-TV-Z]{26})?\.json",
             filename,
         ):
             raise ValueError("invalid extracted document storage key")
@@ -121,7 +121,7 @@ def delete_extracted(document_id: str, storage_key: str) -> None:
         raise ValueError("invalid extracted document storage key")
     filename = storage_key[len(prefix):]
     if not re.fullmatch(
-        r"extracted(?:-[0-9A-HJKMNP-TV-Z]{26})?\\.json",
+        r"extracted(?:-[0-9A-HJKMNP-TV-Z]{26})?\.json",
         filename,
     ):
         raise ValueError("invalid extracted document storage key")
