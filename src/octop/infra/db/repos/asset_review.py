@@ -3080,6 +3080,7 @@ class AssetReviewRepo:
         result = dict(row)
         result["facts_snapshot"] = json.loads(result.pop("facts_snapshot_json") or "[]")
         result["generation_summary"] = json.loads(result.pop("generation_summary_json") or "{}")
+        result["is_stale"] = bool(result.get("is_stale"))
         return result
 
     def list_reports_for_reviewer(self, reviewer_user_id: int) -> list[dict[str, Any]]:
