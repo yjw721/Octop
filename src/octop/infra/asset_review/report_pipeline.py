@@ -495,10 +495,16 @@ def render_docx_with_chapter_sections(
     """Render confirmed chapter text beneath its matching template heading."""
     from docx import Document
     from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
     from docx.text.paragraph import Paragraph
 
     rendered = render_docx_template(template_bytes, field_values, variable_mapping)
     document = Document(io.BytesIO(rendered))
+    update_fields = document.settings.element.find(qn("w:updateFields"))
+    if update_fields is None:
+        update_fields = OxmlElement("w:updateFields")
+        document.settings.element.append(update_fields)
+    update_fields.set(qn("w:val"), "true")
 
     def iter_paragraphs(container: Any) -> Iterable[Any]:
         yield from container.paragraphs
