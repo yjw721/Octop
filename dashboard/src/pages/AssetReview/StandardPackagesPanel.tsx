@@ -317,7 +317,7 @@ export default function StandardPackagesPanel() {
       await assetReviewApi.activateStandardPackage(selected.package_id);
       await loadPackages();
       await loadPackage(selected.package_id);
-      message.success("标准版本已启用；该批次全部记录均已完成专业确认");
+      message.success("标准版本已启用；CEL/计算规则仍须技术验证通过后才能执行");
     } catch (error) {
       message.error(error instanceof Error ? error.message : "标准版本启用失败");
     } finally {
@@ -350,6 +350,21 @@ export default function StandardPackagesPanel() {
       dataIndex: "source_status",
       width: 120,
       render: (value: string) => value || "未填写",
+    },
+    {
+      title: "技术状态",
+      dataIndex: "technical_state",
+      width: 115,
+      render: (value: AssetReviewStandardItem["technical_state"]) =>
+        value === "pending" ? (
+          <Tag color="warning">待技术验证</Tag>
+        ) : value === "passed" ? (
+          <Tag color="success">技术通过</Tag>
+        ) : value === "failed" ? (
+          <Tag color="error">技术未通过</Tag>
+        ) : (
+          <Tag>不适用</Tag>
+        ),
     },
     {
       title: "系统复核",
@@ -769,6 +784,16 @@ export default function StandardPackagesPanel() {
                     </Space>
                   </Card>
                 ) : null}
+                {selected.technical_pending_count > 0 ||
+                selected.technical_failed_count > 0 ? (
+                  <Alert
+                    type={selected.technical_failed_count > 0 ? "error" : "warning"}
+                    showIcon
+                    style={{ marginBottom: 12 }}
+                    message="专业规则尚未完成技术验证"
+                    description="CEL 与计算规则已作为标准数据保存，但技术状态为待验证或未通过时不得进入规则执行链。后续技术验证服务通过后才可标记为可执行。"
+                  />
+                ) : null}
                 {diagnostics.length > 0 ? (
                   <Alert
                     type={blockingDiagnostics.length > 0 ? "error" : "warning"}
@@ -830,6 +855,12 @@ export default function StandardPackagesPanel() {
                   />
                   <Tag color="success">已确认 {selected.confirmed_count}</Tag>
                   <Tag color="warning">待确认 {selected.pending_count}</Tag>
+                  <Tag color={selected.technical_pending_count > 0 ? "warning" : "default"}>
+                    技术待验证 {selected.technical_pending_count}
+                  </Tag>
+                  <Tag color={selected.technical_failed_count > 0 ? "error" : "default"}>
+                    技术未通过 {selected.technical_failed_count}
+                  </Tag>
                   <Tag color={selected.rejected_count > 0 ? "error" : "default"}>
                     已退回 {selected.rejected_count}
                   </Tag>
