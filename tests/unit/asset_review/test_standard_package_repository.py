@@ -401,3 +401,23 @@ def test_item_review_events_are_queryable_in_transition_order(tmp_path: Path) ->
         assert events[0]["comment"] == "已核验规则依据"
     finally:
         pool.close()
+
+
+
+def test_activation_rejects_package_with_blocking_import_diagnostics(tmp_path: Path) -> None:
+    pool, repo = _repo(tmp_path)
+    try:
+        _package(pool, "pkg-invalid")
+        _dictionary_item(pool, "pkg-invalid", "item-invalid", 1, "FIELD_A")
+        with pool.connect() as conn:
+            conn.execute(
+                "UPDATE asset_review_standard_packages SET summary_json = ? WHERE package_id = ?",
+                (json.dumps({"blocking_error_count": 1}), "pkg-invalid"),
+            )
+
+        with pytest.raises(ValueError, match="blocking import diagnostics"):
+            repo.activate_standard_package("pkg-invalid", activated_by=7)
+
+        assert repo.get_standard_package("pkg-invalid")["status"] == "draft"
+    finally:
+        pool.close()
