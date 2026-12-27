@@ -20,7 +20,7 @@ from octop.infra.asset_review.configuration_snapshot import (
 )
 
 
-PROFILE_SCHEMA_VERSION = 2
+PROFILE_SCHEMA_VERSION = 3
 MAX_WORKBOOK_DIAGNOSTICS = 5000
 
 
@@ -98,30 +98,70 @@ class WorkbookImportProfile:
             "field_mapping": ("字段映射编码（Mapping Code）", "映射ID", "Mapping ID", "Mapping Key"),
         }
     )
+    role_composite_key_columns: dict[str, tuple[tuple[str, ...], ...]] = field(
+        default_factory=lambda: {
+            "report_section_mapping": (("模板ID",), ("章节编码",)),
+            "controlled_vocabulary": (("词表类型",), ("取值",)),
+        }
+    )
     reference_columns: dict[str, dict[str, tuple[str, ...]]] = field(
         default_factory=lambda: {
+            "dictionary": {
+                "cel_rule": ("关联规则ID",),
+                "standard_rule": ("关联规则ID",),
+            },
+            "field_mapping": {"file_sample": ("样本文件ID",)},
             "field_relation": {
-                "dictionary": ("源字段编码", "目标字段编码"),
+                "dictionary": ("源字段编码/字段组", "目标字段编码"),
+                "cel_rule": ("关联规则ID",),
+                "standard_rule": ("关联规则ID",),
             },
-            "cel_rule": {
-                "dictionary": ("输入字段编码",),
-                "gold_standard_project": ("金标准案例ID",),
-                "standard_rule": ("准则条款ID", "准则规则ID"),
+            "cel_rule": {"gold_standard_project": ("金标准案例ID",)},
+            "calculation_rule": {"dictionary": ("输入字段编码",)},
+            "review_issue_annotation": {"gold_standard_project": ("case_id",)},
+            "report_section_mapping": {
+                "dictionary": ("所需统一字段编码",),
+                "cel_rule": ("章节审核规则ID",),
+                "standard_rule": ("章节审核规则ID",),
             },
-            "calculation_rule": {
-                "dictionary": ("输入字段编码",),
-                "standard_rule": ("准则条款ID", "准则规则ID"),
-            },
-            "review_issue_annotation": {
-                "gold_standard_project": ("case_id",),
-                "file_sample": ("File ID", "文件ID", "文件样本ID"),
-            },
-            "report_section_mapping": {"cel_rule": ("章节审核规则ID",)},
             "file_sample": {"gold_standard_project": ("case_id",)},
             "exception": {
                 "cel_rule": ("关联规则ID",),
                 "gold_standard_project": ("关联金标准case_id",),
-                "standard_rule": ("关联准则规则ID", "关联条款ID"),
+                "standard_rule": ("关联规则ID",),
+            },
+        }
+    )
+    reference_prefixes: dict[str, dict[str, tuple[str, ...]]] = field(
+        default_factory=lambda: {
+            "dictionary": {
+                "cel_rule": ("RULE-",),
+                "standard_rule": ("STD-",),
+            },
+            "field_mapping": {
+                "file_sample": ("FILE-", "FILE_", "EXAMPLE_FILE_"),
+            },
+            "field_relation": {
+                "cel_rule": ("RULE-",),
+                "standard_rule": ("STD-",),
+            },
+            "cel_rule": {
+                "gold_standard_project": ("CASE-", "CASE_", "EXAMPLE_CASE_"),
+            },
+            "review_issue_annotation": {
+                "gold_standard_project": ("CASE-", "CASE_", "EXAMPLE_CASE_"),
+            },
+            "report_section_mapping": {
+                "cel_rule": ("RULE-",),
+                "standard_rule": ("STD-",),
+            },
+            "file_sample": {
+                "gold_standard_project": ("CASE-", "CASE_", "EXAMPLE_CASE_"),
+            },
+            "exception": {
+                "cel_rule": ("RULE-",),
+                "gold_standard_project": ("CASE-", "CASE_", "EXAMPLE_CASE_"),
+                "standard_rule": ("STD-",),
             },
         }
     )
@@ -232,6 +272,50 @@ class WorkbookImportProfile:
                     normalized_columns.append(column)
             if normalized_columns:
                 role_key_columns[role_name] = tuple(normalized_columns)
+        default_composite_keys = {
+            role: groups
+            for role, groups in defaults.role_composite_key_columns.items()
+            if role in roles
+        }
+        composite_keys_raw = raw.get(
+            "role_composite_key_columns", default_composite_keys
+        )
+        if not isinstance(composite_keys_raw, dict):
+            raise ValueError(
+                "asset_review_workbook.role_composite_key_columns must be an object"
+            )
+        role_composite_key_columns: dict[str, tuple[tuple[str, ...], ...]] = {}
+        for role, groups in composite_keys_raw.items():
+            if not isinstance(role, str) or role not in roles:
+                raise ValueError(
+                    "asset_review_workbook.role_composite_key_columns references unknown role"
+                )
+            if not isinstance(groups, (list, tuple)) or not groups:
+                raise ValueError(
+                    f"asset_review_workbook.role_composite_key_columns.{role} must be a list"
+                )
+            normalized_groups: list[tuple[str, ...]] = []
+            for group in groups:
+                if isinstance(group, str):
+                    group = [group]
+                if not isinstance(group, (list, tuple)) or not group:
+                    raise ValueError(
+                        f"asset_review_workbook.role_composite_key_columns.{role} "
+                        "components must be non-empty lists"
+                    )
+                aliases = tuple(
+                    value.strip()
+                    for value in group
+                    if isinstance(value, str) and value.strip()
+                )
+                if len(aliases) != len(group):
+                    raise ValueError(
+                        f"asset_review_workbook.role_composite_key_columns.{role} "
+                        "aliases must be non-empty strings"
+                    )
+                normalized_groups.append(aliases)
+            role_composite_key_columns[role] = tuple(normalized_groups)
+
         reference_columns_raw = raw.get("reference_columns")
         if reference_columns_raw is None:
             reference_columns_raw = {
@@ -284,7 +368,59 @@ class WorkbookImportProfile:
             if normalized_targets:
                 reference_columns[source_role] = normalized_targets
 
-        limits: dict[str, int] = {}
+        reference_prefixes_raw = raw.get("reference_prefixes")
+        if reference_prefixes_raw is None:
+            reference_prefixes_raw = {
+                role: {
+                    target_role: prefixes
+                    for target_role, prefixes in targets.items()
+                    if target_role in roles
+                }
+                for role, targets in defaults.reference_prefixes.items()
+                if role in roles
+            }
+        if not isinstance(reference_prefixes_raw, dict):
+            raise ValueError("asset_review_workbook.reference_prefixes must be an object")
+        reference_prefixes: dict[str, dict[str, tuple[str, ...]]] = {}
+        for source_role, targets in reference_prefixes_raw.items():
+            if not isinstance(source_role, str) or source_role not in roles:
+                raise ValueError(
+                    "asset_review_workbook.reference_prefixes references an unknown source role"
+                )
+            if not isinstance(targets, dict):
+                raise ValueError(
+                    f"asset_review_workbook.reference_prefixes.{source_role} must be an object"
+                )
+            normalized_targets: dict[str, tuple[str, ...]] = {}
+            for target_role, prefixes in targets.items():
+                if not isinstance(target_role, str) or target_role not in roles:
+                    raise ValueError(
+                        "asset_review_workbook.reference_prefixes."
+                        f"{source_role} references an unknown target role"
+                    )
+                if isinstance(prefixes, str):
+                    prefixes = [prefixes]
+                if not isinstance(prefixes, (list, tuple)):
+                    raise ValueError(
+                        "asset_review_workbook.reference_prefixes."
+                        f"{source_role}.{target_role} must be a string or list"
+                    )
+                normalized_prefixes = tuple(
+                    prefix.strip()
+                    for prefix in prefixes
+                    if isinstance(prefix, str) and prefix.strip()
+                )
+                if len(normalized_prefixes) != len(prefixes):
+                    raise ValueError(
+                        "asset_review_workbook.reference_prefixes."
+                        f"{source_role}.{target_role} entries must be non-empty strings"
+                    )
+                if normalized_prefixes:
+                    normalized_targets[target_role] = normalized_prefixes
+            if normalized_targets:
+                reference_prefixes[source_role] = normalized_targets
+
+        limits: dict[str, int] = {
         for name in (
             "header_scan_rows",
             "minimum_header_columns",
@@ -354,7 +490,9 @@ class WorkbookImportProfile:
             ),
             key_column_tokens=strings("key_column_tokens", defaults.key_column_tokens),
             role_key_columns=role_key_columns,
+            role_composite_key_columns=role_composite_key_columns,
             reference_columns=reference_columns,
+            reference_prefixes=reference_prefixes,
             **limits,
         )
 
@@ -417,6 +555,23 @@ def _key_column_indices(
     *,
     role: str | None = None,
 ) -> list[int]:
+    composite_groups = profile.role_composite_key_columns.get(role or "", ())
+    if composite_groups:
+        composite_indices: list[int] = []
+        for aliases in composite_groups:
+            accepted = {alias.casefold() for alias in aliases}
+            matches = [
+                index for index, header in enumerate(headers) if header.casefold() in accepted
+            ]
+            if len(matches) != 1:
+                raise ValueError(
+                    f"工作表业务角色 {role} 缺少唯一的复合身份列：{' / '.join(aliases)}"
+                )
+            composite_indices.append(matches[0])
+        if len(set(composite_indices)) != len(composite_indices):
+            raise ValueError(f"工作表业务角色 {role} 的复合身份列发生重叠")
+        return composite_indices
+
     preferred = {
         column.casefold() for column in profile.role_key_columns.get(role or "", ())
     }
@@ -546,7 +701,14 @@ def _cross_reference_diagnostics(
                 seen_references: set[str] = set()
                 for column in columns:
                     raw_value = normalized_payload.get(column.casefold())
+                    prefixes = profile.reference_prefixes.get(source_role, {}).get(
+                        target_role, ()
+                    )
                     for reference in _split_reference_values(raw_value):
+                        if prefixes and not reference.casefold().startswith(
+                            tuple(prefix.casefold() for prefix in prefixes)
+                        ):
+                            continue
                         normalized_reference = reference.casefold()
                         if normalized_reference in seen_references:
                             continue
