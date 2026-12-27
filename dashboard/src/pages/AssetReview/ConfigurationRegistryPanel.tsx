@@ -215,6 +215,32 @@ export default function ConfigurationRegistryPanel() {
     }
   };
 
+  const confirmAction = (
+    revision: AssetReviewConfigurationRevision,
+    action: "publish" | "rollback" | "retire",
+  ) => {
+    const copy = {
+      publish: {
+        title: "确认发布配置",
+        content: "发布后新项目可绑定该版本，同一配置键的旧发布版本将退役；历史项目快照不受影响。",
+      },
+      rollback: {
+        title: "确认回滚配置",
+        content: "系统将从该历史版本创建一个新的草稿版本，仍需重新测试、校验和审批。",
+      },
+      retire: {
+        title: "确认退役配置",
+        content: "退役后该版本不能再用于新的项目绑定，既有项目绑定快照不受影响。",
+      },
+    }[action];
+    Modal.confirm({
+      ...copy,
+      okText: "确认",
+      cancelText: "取消",
+      onOk: () => performAction(revision, action),
+    });
+  };
+
   const columns: ColumnsType<AssetReviewConfigurationRevision> = [
       { title: "配置类型", dataIndex: "config_type", width: 180 },
       { title: "配置编码", dataIndex: "config_key", width: 190 },
@@ -289,7 +315,7 @@ export default function ConfigurationRegistryPanel() {
                 type="primary"
                 icon={<CheckCircle2 size={13} />}
                 loading={saving === revision.revision_id}
-                onClick={() => void performAction(revision, "publish")}
+                onClick={() => confirmAction(revision, "publish")}
               >
                 发布
               </Button>
@@ -299,7 +325,7 @@ export default function ConfigurationRegistryPanel() {
                 size="small"
                 icon={<RotateCcw size={13} />}
                 loading={saving === revision.revision_id}
-                onClick={() => void performAction(revision, "rollback")}
+                onClick={() => confirmAction(revision, "rollback")}
               >
                 回滚
               </Button>
@@ -310,7 +336,7 @@ export default function ConfigurationRegistryPanel() {
                 danger
                 icon={<Archive size={13} />}
                 loading={saving === revision.revision_id}
-                onClick={() => void performAction(revision, "retire")}
+                onClick={() => confirmAction(revision, "retire")}
               >
                 退役
               </Button>
