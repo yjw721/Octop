@@ -224,7 +224,11 @@ class WorkbookImportProfile:
         reference_columns_raw = raw.get("reference_columns")
         if reference_columns_raw is None:
             reference_columns_raw = {
-                role: targets
+                role: {
+                    target_role: columns
+                    for target_role, columns in targets.items()
+                    if target_role in roles
+                }
                 for role, targets in defaults.reference_columns.items()
                 if role in roles
             }
