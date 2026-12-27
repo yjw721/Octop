@@ -65,7 +65,10 @@ class ConfigurationSchemaRegistry:
                     {
                         "code": "configuration_schema_not_registered",
                         "severity": "error",
-                        "message": "No validator is registered for this configuration type and schema version.",
+                        "message": (
+                            "No validator is registered for this configuration type "
+                            "and schema version."
+                        ),
                     }
                 ],
                 validator_version="unregistered",
