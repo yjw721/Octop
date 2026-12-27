@@ -384,38 +384,41 @@ def test_document_parse_claim_is_atomic_and_failed_parses_are_retryable(
 ) -> None:
     _, repo, _, _, document_id, _ = _proposal_context(tmp_path, monkeypatch)
 
-    assert repo.claim_document_parse(document_id) == "parsed"
-    assert repo.claim_document_parse(document_id, retry_parsed=True) == "claimed"
-    assert repo.claim_document_parse(document_id) == "parsing"
+    assert repo.claim_document_parse(document_id) == {"state": "parsed"}
+    first_claim = repo.claim_document_parse(document_id, retry_parsed=True)
+    assert first_claim is not None
+    assert first_claim["state"] == "claimed"
+    assert repo.claim_document_parse(document_id) == {"state": "parsing"}
 
     repo.update_document_parse(
         document_id=document_id,
         status="failed",
         error="temporary parser failure",
+        claim_token=first_claim["token"],
     )
-    assert repo.claim_document_parse(document_id) == "claimed"
-    assert repo.claim_document_parse(document_id) == "parsing"
+    retry_claim = repo.claim_document_parse(document_id)
+    assert retry_claim is not None
+    assert retry_claim["state"] == "claimed"
+    assert repo.claim_document_parse(document_id) == {"state": "parsing"}
 
     repo.update_document_parse(
         document_id=document_id,
         status="parsed",
         block_count=1,
         extracted_key=f"{document_id}/extracted.json",
+        claim_token=retry_claim["token"],
     )
-    assert repo.claim_document_parse(document_id) == "parsed"
+    assert repo.claim_document_parse(document_id) == {"state": "parsed"}
 
 
-def test_document_parse_claim_rejects_unknown_document_and_invalid_state(
+def test_document_parse_claim_rejects_unknown_document_and_invalid_lease(
     tmp_path, monkeypatch
 ) -> None:
-    _, repo, _, _, document_id, _ = _proposal_context(tmp_path, monkeypatch)
+    _, repo, _, _, _, _ = _proposal_context(tmp_path, monkeypatch)
 
     assert repo.claim_document_parse("missing-document") is None
-    with repo._db.transaction() as conn:
-        conn.execute(
-            "UPDATE asset_review_documents SET parse_status = 'unexpected' "
-            "WHERE document_id = ?",
-            (document_id,),
+    with pytest.raises(ValueError, match="lease must be between"):
+        repo.claim_document_parse(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+            lease_seconds=10,
         )
-    with pytest.raises(ValueError, match="unsupported document parse state"):
-        repo.claim_document_parse(document_id)
