@@ -57,30 +57,75 @@ def read_source(document_id: str) -> bytes:
     return (_document_dir(document_id) / "source.bin").read_bytes()
 
 
-def write_extracted(document_id: str, blocks: list[dict[str, Any]]) -> str:
+def write_extracted(
+    document_id: str,
+    blocks: list[dict[str, Any]],
+    *,
+    claim_token: str | None = None,
+) -> str:
     root = storage_root()
     root.mkdir(parents=True, exist_ok=True)
     os.chmod(root, 0o700)
     directory = _document_dir(document_id)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
-    target = directory / "extracted.json"
-    temporary = directory / "extracted.tmp"
+    if claim_token is not None and not _DOCUMENT_ID_RE.fullmatch(claim_token):
+        raise ValueError("invalid document parse claim token")
+    target_name = (
+        f"extracted-{claim_token}.json"
+        if claim_token is not None
+        else "extracted.json"
+    )
+    target = directory / target_name
+    temporary = directory / f"{target_name}.{new_ulid()}.tmp"
     payload = json.dumps(blocks, ensure_ascii=False, separators=(",", ":"))
-    with temporary.open("x", encoding="utf-8") as stream:
-        stream.write(payload)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.chmod(temporary, 0o600)
-    temporary.replace(target)
-    os.chmod(target, 0o600)
-    return f"{document_id}/extracted.json"
+    try:
+        with temporary.open("x", encoding="utf-8") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        temporary.replace(target)
+        os.chmod(target, 0o600)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    return f"{document_id}/{target_name}"
 
 
-def read_extracted(document_id: str) -> list[dict[str, Any]]:
-    path = _document_dir(document_id) / "extracted.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+def read_extracted(
+    document_id: str,
+    storage_key: str | None = None,
+) -> list[dict[str, Any]]:
+    directory = _document_dir(document_id)
+    if storage_key is None:
+        filename = "extracted.json"
+    else:
+        prefix = f"{document_id}/"
+        if not storage_key.startswith(prefix):
+            raise ValueError("invalid extracted document storage key")
+        filename = storage_key[len(prefix):]
+        if not re.fullmatch(
+            r"extracted(?:-[0-9A-HJKMNP-TV-Z]{26})?\\.json",
+            filename,
+        ):
+            raise ValueError("invalid extracted document storage key")
+    payload = json.loads((directory / filename).read_text(encoding="utf-8"))
     return payload if isinstance(payload, list) else []
+
+
+def delete_extracted(document_id: str, storage_key: str) -> None:
+    directory = _document_dir(document_id)
+    prefix = f"{document_id}/"
+    if not storage_key.startswith(prefix):
+        raise ValueError("invalid extracted document storage key")
+    filename = storage_key[len(prefix):]
+    if not re.fullmatch(
+        r"extracted(?:-[0-9A-HJKMNP-TV-Z]{26})?\\.json",
+        filename,
+    ):
+        raise ValueError("invalid extracted document storage key")
+    (directory / filename).unlink(missing_ok=True)
 
 
 def source_path(document_id: str) -> Path:
