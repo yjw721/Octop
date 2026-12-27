@@ -284,6 +284,7 @@ class WorkflowRecoveryApprovalDecision(BaseModel):
 
 
 class ConfigurationRevisionCreate(BaseModel):
+    owner_user_id: int | None = Field(default=None, ge=1)
     config_type: str = Field(min_length=1, max_length=128)
     config_key: str = Field(min_length=1, max_length=200)
     schema_version: int = Field(ge=1)
@@ -4490,7 +4491,7 @@ async def create_configuration_revision(
     repo = _repo(server)
     try:
         revision = repo.create_configuration_revision(
-            owner_user_id=user.id,
+            owner_user_id=body.owner_user_id or user.id,
             config_type=body.config_type,
             config_key=body.config_key,
             configuration=body.configuration,
@@ -4506,13 +4507,14 @@ async def create_configuration_revision(
 async def list_configuration_revisions(
     config_type: str | None = Query(default=None, min_length=1, max_length=128),
     config_key: str | None = Query(default=None, min_length=1, max_length=200),
+    owner_user_id: int | None = Query(default=None, ge=1),
     server: OctopServer = Depends(get_server),
     user: User = Depends(current_user),
 ) -> dict[str, Any]:
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="administrator access required")
     revisions = _repo(server).list_configuration_revisions(
-        owner_user_id=user.id,
+        owner_user_id=owner_user_id or user.id,
         config_type=config_type,
         config_key=config_key,
     )
@@ -4528,7 +4530,9 @@ async def get_configuration_revision(
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="administrator access required")
     revision = _repo(server).get_configuration_revision(revision_id)
-    if revision is None or int(revision["owner_user_id"]) != user.id:
+    if revision is None or (
+        not user.is_admin and int(revision["owner_user_id"]) != user.id
+    ):
         raise HTTPException(status_code=404, detail="configuration revision not found")
     return {
         "revision": revision,
@@ -4547,7 +4551,9 @@ async def start_configuration_testing(
         raise HTTPException(status_code=403, detail="administrator access required")
     repo = _repo(server)
     revision = repo.get_configuration_revision(revision_id)
-    if revision is None or int(revision["owner_user_id"]) != user.id:
+    if revision is None or (
+        not user.is_admin and int(revision["owner_user_id"]) != user.id
+    ):
         raise HTTPException(status_code=404, detail="configuration revision not found")
     try:
         result = repo.transition_configuration_revision(
@@ -4568,7 +4574,9 @@ async def validate_configuration_revision(
         raise HTTPException(status_code=403, detail="administrator access required")
     repo = _repo(server)
     revision = repo.get_configuration_revision(revision_id)
-    if revision is None or int(revision["owner_user_id"]) != user.id:
+    if revision is None or (
+        not user.is_admin and int(revision["owner_user_id"]) != user.id
+    ):
         raise HTTPException(status_code=404, detail="configuration revision not found")
     from octop.infra.asset_review.configuration_service import (  # noqa: PLC0415
         ConfigurationService,
@@ -4592,7 +4600,9 @@ async def submit_configuration_for_approval(
         raise HTTPException(status_code=403, detail="administrator access required")
     repo = _repo(server)
     revision = repo.get_configuration_revision(revision_id)
-    if revision is None or int(revision["owner_user_id"]) != user.id:
+    if revision is None or (
+        not user.is_admin and int(revision["owner_user_id"]) != user.id
+    ):
         raise HTTPException(status_code=404, detail="configuration revision not found")
     from octop.infra.asset_review.configuration_service import (  # noqa: PLC0415
         ConfigurationService,
@@ -4618,7 +4628,9 @@ async def publish_configuration_revision(
         raise HTTPException(status_code=403, detail="administrator access required")
     repo = _repo(server)
     revision = repo.get_configuration_revision(revision_id)
-    if revision is None or int(revision["owner_user_id"]) != user.id:
+    if revision is None or (
+        not user.is_admin and int(revision["owner_user_id"]) != user.id
+    ):
         raise HTTPException(status_code=404, detail="configuration revision not found")
     from octop.infra.asset_review.configuration_service import (  # noqa: PLC0415
         ConfigurationService,
