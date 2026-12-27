@@ -228,7 +228,9 @@ class AssetReviewRepo:
                 return {
                     "revision_id": revision["revision_id"],
                     "version": revision["version"],
-                    "validator_version": f"json-schema/{revision['version']}",
+                    "validator_version": (
+                        f"json-schema/{revision['revision_id']}/v{revision['version']}"
+                    ),
                     "schema": configuration["json_schema"],
                 }
         return None
