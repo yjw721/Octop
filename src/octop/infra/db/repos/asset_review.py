@@ -1963,6 +1963,32 @@ class AssetReviewRepo:
             ).fetchone()
         return int(row["total"] if row is not None else 0)
 
+    def list_executable_standard_rules(
+        self, package_id: str, *, limit: int = 500, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        """Return only active-package rules that have passed technical validation."""
+        if not 1 <= limit <= 500 or offset < 0:
+            raise ValueError("invalid executable standard rule pagination")
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT i.* FROM asset_review_standard_items i "
+                "JOIN asset_review_standard_packages p ON p.package_id = i.package_id "
+                "WHERE i.package_id = ? AND p.status = 'active' "
+                "AND i.sheet_role IN ('cel_rule', 'calculation_rule') "
+                "AND i.technical_state = 'passed' "
+                "ORDER BY i.sheet_role, i.row_number LIMIT ? OFFSET ?",
+                (package_id, limit, offset),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["payload"] = _decode_json_value(item.pop("payload_json"), {})
+            item["responsibility"] = _decode_json_value(
+                item.pop("responsibility_json"), []
+            )
+            result.append(item)
+        return result
+
     def compare_standard_packages(
         self, base_package_id: str, target_package_id: str, *, sample_limit: int = 200
     ) -> dict[str, Any]:
