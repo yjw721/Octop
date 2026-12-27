@@ -167,6 +167,29 @@ export default function FactProposalsPanel({
     { title: "合并口径", dataIndex: "consolidation_scope", width: 110 },
     { title: "来源优先级", dataIndex: "source_priority", width: 100 },
     {
+      title: "映射规则",
+      width: 150,
+      render: (_, row) => {
+        const mapping = row.scope_metadata?.institution_mapping as
+          | Record<string, unknown>
+          | undefined;
+        return String(mapping?.mapping_code ?? "字段字典匹配");
+      },
+    },
+    {
+      title: "转换提示",
+      width: 220,
+      render: (_, row) => {
+        const normalization = row.scope_metadata?.normalization as
+          | Record<string, unknown>
+          | undefined;
+        const warnings = normalization?.warnings;
+        return Array.isArray(warnings) && warnings.length
+          ? String(warnings.join("；"))
+          : "无";
+      },
+    },
+    {
       title: "修订版本",
       dataIndex: "revision_number",
       width: 90,
