@@ -4907,8 +4907,12 @@ async def finalize_project_report(
         )
 
     template = repo.get_report_template(str(report["template_id"]))
-    if template is None or str(template["project_id"]) != str(report["project_id"]):
-        raise HTTPException(status_code=409, detail="pinned report template is unavailable")
+    if (
+        template is None
+        or str(template["project_id"]) != str(report["project_id"])
+        or int(template["version"]) != int(report["template_version"])
+    ):
+        raise HTTPException(status_code=409, detail="pinned report template version is unavailable")
     source_document = repo.get_document(str(template["source_document_id"]))
     if source_document is None or str(source_document["project_id"]) != str(report["project_id"]):
         raise HTTPException(status_code=409, detail="report template source is unavailable")
