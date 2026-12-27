@@ -4900,6 +4900,11 @@ async def finalize_project_report(
         raise HTTPException(status_code=404, detail="report not found")
     if report.get("workflow_status") != "approved":
         raise HTTPException(status_code=409, detail="only an approved report can be finalized")
+    if report.get("is_stale"):
+        raise HTTPException(
+            status_code=409,
+            detail="report fact snapshot is stale; regenerate the report before finalization",
+        )
 
     template = repo.get_report_template(str(report["template_id"]))
     if template is None or str(template["project_id"]) != str(report["project_id"]):
