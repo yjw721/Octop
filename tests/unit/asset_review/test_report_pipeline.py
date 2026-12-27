@@ -754,6 +754,9 @@ def test_document_scope_separates_client_from_appraisal_subject_and_requires_lab
     assert suggestions["client_name_candidates"][0]["value"] == "甲方公司"
     assert suggestions["currency_candidates"] == []
     assert suggestions["subject_name_candidates"][0]["source_locator"] == {"page": 2}
+    assert suggestions["subject_name_candidates"][0]["matched_label"] == "被评估单位名称"
+    assert "乙方公司" in suggestions["subject_name_candidates"][0]["source_text"]
+    assert suggestions["client_name_candidates"][0]["matched_label"] == "委托人名称"
     assert suggestions["requires_professional_confirmation"] is True
 
 
