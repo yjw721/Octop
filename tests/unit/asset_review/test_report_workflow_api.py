@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from hashlib import sha256
 from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -16,11 +16,11 @@ from octop.api.routers.asset_review import (
     ReportIssueCreate,
     ReportIssueUpdate,
     ReportReview,
-    ReportSubmit,
     ReportReviewerReassignment,
+    ReportSubmit,
     TemplateRenderTest,
-    download_report_template_preview,
     create_report_issue,
+    download_report_template_preview,
     finalize_project_report,
     get_chapter_draft_provenance,
     get_project_report,
