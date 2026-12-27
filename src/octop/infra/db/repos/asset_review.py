@@ -1824,8 +1824,10 @@ class AssetReviewRepo:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def claim_document_parse(self, document_id: str) -> str | None:
-        """Atomically claim a pending/failed document parse or report its state."""
+    def claim_document_parse(
+        self, document_id: str, *, retry_parsed: bool = False
+    ) -> str | None:
+        """Atomically claim a pending/failed parse or a damaged parsed artifact."""
         with self._db.transaction() as conn:
             select_sql = (
                 "SELECT parse_status FROM asset_review_documents "
@@ -1837,9 +1839,11 @@ class AssetReviewRepo:
             if row is None:
                 return None
             status = str(row["parse_status"] or "pending")
-            if status in {"parsing", "parsed"}:
+            if status == "parsing":
                 return status
-            if status not in {"pending", "failed"}:
+            if status == "parsed" and not retry_parsed:
+                return status
+            if status not in {"pending", "failed", "parsed"}:
                 raise ValueError(f"unsupported document parse state: {status}")
             conn.execute(
                 "UPDATE asset_review_documents SET parse_status = 'parsing', "
