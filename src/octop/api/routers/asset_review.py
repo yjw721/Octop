@@ -1254,7 +1254,7 @@ async def propose_document_facts(
         mapping_priority = 0
         if mapping_config:
             priority_match = re.search(
-                r"(?:优先级|priority)\\s*[:：=]?\\s*(\\d+)",
+                r"(?:优先级|priority)\s*[:：=]?\s*(\d+)",
                 str(mapping_config.get("source_priority_rule") or ""),
                 re.IGNORECASE,
             )
