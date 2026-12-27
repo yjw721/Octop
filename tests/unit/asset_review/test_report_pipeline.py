@@ -158,3 +158,13 @@ def test_docx_render_preserves_run_formatting_for_split_placeholders() -> None:
     assert result.runs[2].text == ""
     assert result.runs[2].italic is True
     assert result.runs[3].text == "，后续说明。"
+
+
+
+def test_docx_preflight_and_render_reject_malformed_archives() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="不是有效的 OOXML"):
+        unresolved_docx_variables(b"not-a-docx", {}, {})
+    with pytest.raises(ValueError, match="不是有效的 OOXML"):
+        render_docx_template(b"not-a-docx", {}, {})
