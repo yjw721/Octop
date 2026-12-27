@@ -80,6 +80,8 @@ def test_asset_review_migration_creates_tables(db: SqlitePool) -> None:
     assert {
         "trg_asset_review_configuration_events_no_update",
         "trg_asset_review_configuration_events_no_delete",
+        "trg_asset_review_configuration_revisions_no_content_update",
+        "trg_asset_review_configuration_revisions_no_delete",
         "trg_asset_review_project_config_bindings_no_update",
         "trg_asset_review_project_config_bindings_no_delete",
         "trg_asset_review_configuration_validation_runs_no_update",
@@ -1937,7 +1939,18 @@ def test_configuration_revision_and_project_binding_detect_tampering(
         revision_id=revision["revision_id"],
         bound_by=owner_id,
     )
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        with db.transaction() as conn:
+            conn.execute(
+                "UPDATE asset_review_project_config_bindings "
+                "SET configuration_snapshot_json = ? WHERE binding_id = ?",
+                (json.dumps({"fields": ["FIELD_TAMPERED"]}), binding["binding_id"]),
+            )
+    # Simulate out-of-band database tampering to prove read-time digest verification.
     with db.transaction() as conn:
+        conn.execute(
+            "DROP TRIGGER trg_asset_review_project_config_bindings_no_update"
+        )
         conn.execute(
             "UPDATE asset_review_project_config_bindings "
             "SET configuration_snapshot_json = ? WHERE binding_id = ?",
