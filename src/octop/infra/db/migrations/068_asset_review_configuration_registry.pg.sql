@@ -46,3 +46,18 @@ CREATE TABLE IF NOT EXISTS asset_review_project_config_bindings (
 );
 CREATE INDEX IF NOT EXISTS idx_asset_review_project_config_bindings
   ON asset_review_project_config_bindings(project_id, config_type, config_key, bound_at DESC);
+
+CREATE OR REPLACE FUNCTION asset_review_reject_configuration_mutation()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$ BEGIN
+  RAISE EXCEPTION 'configuration audit records are immutable';
+END; $$;
+DROP TRIGGER IF EXISTS trg_asset_review_configuration_events_immutable
+  ON asset_review_configuration_events;
+CREATE TRIGGER trg_asset_review_configuration_events_immutable
+BEFORE UPDATE OR DELETE ON asset_review_configuration_events
+FOR EACH ROW EXECUTE FUNCTION asset_review_reject_configuration_mutation();
+DROP TRIGGER IF EXISTS trg_asset_review_project_config_bindings_immutable
+  ON asset_review_project_config_bindings;
+CREATE TRIGGER trg_asset_review_project_config_bindings_immutable
+BEFORE UPDATE OR DELETE ON asset_review_project_config_bindings
+FOR EACH ROW EXECUTE FUNCTION asset_review_reject_configuration_mutation();
