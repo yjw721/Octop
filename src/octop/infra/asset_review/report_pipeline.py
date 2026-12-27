@@ -70,21 +70,37 @@ def extract_source_blocks(filename: str, content: bytes) -> list[SourceBlock]:
         raise ValueError("source document exceeds the 100 MiB parsing limit")
     suffix = Path(filename).suffix.lower()
     if suffix in {".txt", ".md", ".json", ".xml"}:
-        blocks = [
-            SourceBlock(line, {"line": index}, "text")
-            for index, line in enumerate(_decode(content).splitlines(), 1)
-            if line.strip()
-        ]
-        _validate_extracted_blocks(blocks)
+        blocks: list[SourceBlock] = []
+        total_chars = 0
+        for index, line in enumerate(io.StringIO(_decode(content)), 1):
+            line = line.rstrip("\\r\\n")
+            if not line.strip():
+                continue
+            blocks.append(SourceBlock(line, {"line": index}, "text"))
+            total_chars += len(line)
+            if len(blocks) > _MAX_SOURCE_BLOCKS:
+                raise ValueError("source document exceeds the 100,000-block parsing limit")
+            if total_chars > _MAX_TOTAL_EXTRACTED_CHARS:
+                raise ValueError(
+                    "source document extracted text exceeds the 20-million-character limit"
+                )
         return blocks
     if suffix == ".csv":
         rows = csv.reader(io.StringIO(_decode(content)))
-        blocks = [
-            SourceBlock(" | ".join(row), {"row": index}, "row")
-            for index, row in enumerate(rows, 1)
-            if any(cell.strip() for cell in row)
-        ]
-        _validate_extracted_blocks(blocks)
+        blocks = []
+        total_chars = 0
+        for index, row in enumerate(rows, 1):
+            if not any(cell.strip() for cell in row):
+                continue
+            value = " | ".join(row)
+            blocks.append(SourceBlock(value, {"row": index}, "row"))
+            total_chars += len(value)
+            if len(blocks) > _MAX_SOURCE_BLOCKS:
+                raise ValueError("source document exceeds the 100,000-block parsing limit")
+            if total_chars > _MAX_TOTAL_EXTRACTED_CHARS:
+                raise ValueError(
+                    "source document extracted text exceeds the 20-million-character limit"
+                )
         return blocks
     if suffix in {".xlsx", ".xlsm"}:
         validate_xlsx_container(content)
