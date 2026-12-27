@@ -995,6 +995,22 @@ export const assetReviewApi = {
     request<void>(`/asset-review/documents/${encodeURIComponent(documentId)}`, {
       method: "DELETE",
     }),
+  previewStandardWorkbook: (file: File) =>
+    request<{
+      filename: string;
+      source_sha256: string;
+      profile_sha256: string;
+      summary: Record<string, unknown>;
+      item_count: number;
+      preview_items: AssetReviewStandardItem[];
+    }>("/asset-review/standards/packages/preview", {
+      method: "POST",
+      body: file,
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Asset-Review-Filename": encodeURIComponent(file.name),
+      },
+    }),
   downloadStandardWorkbook: (packageId: string) =>
     requestBlob(
       `/asset-review/standards/packages/${encodeURIComponent(packageId)}/source`,
