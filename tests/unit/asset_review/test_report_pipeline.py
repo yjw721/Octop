@@ -837,3 +837,85 @@ def test_confirmed_mapping_is_restricted_to_its_source_worksheet() -> None:
         ],
     )
     assert proposals == []
+
+
+def test_docx_template_render_fills_body_tables_headers_and_footers() -> None:
+    document = Document()
+    document.add_paragraph("委托人：{{client_name}}")
+    table = document.add_table(rows=1, cols=1)
+    table.cell(0, 0).text = "被评估单位：{{subject_name}}"
+    document.sections[0].header.paragraphs[0].text = "报告：{{report_no}}"
+    document.sections[0].footer.paragraphs[0].text = "基准日：{{valuation_date}}"
+
+    output = render_docx_template(
+        _document_bytes(document),
+        {
+            "CLIENT": "甲方公司",
+            "SUBJECT": "乙方公司",
+            "REPORT_NO": "评报字〔2026〕001号",
+            "VALUATION_DATE": "2026-12-31",
+        },
+        {
+            "client_name": "CLIENT",
+            "subject_name": "SUBJECT",
+            "report_no": "REPORT_NO",
+            "valuation_date": "VALUATION_DATE",
+        },
+    )
+    rendered = Document(BytesIO(output))
+    assert rendered.paragraphs[0].text == "委托人：甲方公司"
+    assert rendered.tables[0].cell(0, 0).text == "被评估单位：乙方公司"
+    assert rendered.sections[0].header.paragraphs[0].text == (
+        "报告：评报字〔2026〕001号"
+    )
+    assert rendered.sections[0].footer.paragraphs[0].text == (
+        "基准日：2026-12-31"
+    )
+
+
+def test_chapter_docx_render_inserts_markdown_table_after_page_break_heading() -> None:
+    document = Document()
+    heading = document.add_heading("评估结论", level=1)
+    heading.paragraph_format.page_break_before = True
+    document.add_paragraph("后续模板固定说明")
+
+    output = render_docx_with_chapter_sections(
+        _document_bytes(document),
+        {},
+        {},
+        [
+            {
+                "section_code": "CONCLUSION",
+                "section_name": "评估结论",
+                "ordinal": 1,
+                "content_markdown": (
+                    "经专业人员复核，形成如下事实汇总。\\n\\n"
+                    "| 项目 | 金额（万元） |\\n"
+                    "| --- | --- |\\n"
+                    "| 账面价值 | 100.00 |"
+                ),
+            }
+        ],
+    )
+    rendered = Document(BytesIO(output))
+    rendered_heading = next(
+        paragraph
+        for paragraph in rendered.paragraphs
+        if paragraph.text == "评估结论"
+    )
+    assert rendered_heading.paragraph_format.page_break_before is True
+    assert "经专业人员复核，形成如下事实汇总。" in [
+        paragraph.text for paragraph in rendered.paragraphs
+    ]
+    assert len(rendered.tables) == 1
+    assert rendered.tables[0].rows[1].cells[0].text == "账面价值"
+    assert rendered.tables[0].rows[1].cells[1].text == "100.00"
+    assert "后续模板固定说明" in [
+        paragraph.text for paragraph in rendered.paragraphs
+    ]
+
+
+def _document_bytes(document: Document) -> bytes:
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue()
