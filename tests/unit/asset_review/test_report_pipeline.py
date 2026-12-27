@@ -728,8 +728,8 @@ def test_document_scope_inference_returns_candidates_without_auto_confirmation()
     suggestions = infer_document_scope(
         [
             SourceBlock(
-                "被评估单位名称：甲公司\\n报告期：2025年度\\n"
-                "评估基准日：2025-12-31\\n币种：人民币万元\\n合并口径",
+                "被评估单位名称：甲公司\n报告期：2025年度\\n"
+                "评估基准日：2025-12-31\n币种：人民币万元\\n合并口径",
                 {"line": 1},
             )
         ]
