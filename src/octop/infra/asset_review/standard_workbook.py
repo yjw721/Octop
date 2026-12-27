@@ -99,18 +99,28 @@ class WorkbookImportProfile:
     )
     reference_columns: dict[str, dict[str, tuple[str, ...]]] = field(
         default_factory=lambda: {
-            "field_relation": {"dictionary": ("目标字段编码",)},
+            "field_relation": {
+                "dictionary": ("源字段编码", "目标字段编码"),
+            },
             "cel_rule": {
                 "dictionary": ("输入字段编码",),
                 "gold_standard_project": ("金标准案例ID",),
+                "standard_rule": ("准则条款ID", "准则规则ID"),
             },
-            "calculation_rule": {"dictionary": ("输入字段编码",)},
-            "review_issue_annotation": {"gold_standard_project": ("case_id",)},
+            "calculation_rule": {
+                "dictionary": ("输入字段编码",),
+                "standard_rule": ("准则条款ID", "准则规则ID"),
+            },
+            "review_issue_annotation": {
+                "gold_standard_project": ("case_id",),
+                "file_sample": ("File ID", "文件ID", "文件样本ID"),
+            },
             "report_section_mapping": {"cel_rule": ("章节审核规则ID",)},
             "file_sample": {"gold_standard_project": ("case_id",)},
             "exception": {
                 "cel_rule": ("关联规则ID",),
                 "gold_standard_project": ("关联金标准case_id",),
+                "standard_rule": ("关联准则规则ID", "关联条款ID"),
             },
         }
     )
@@ -528,12 +538,15 @@ def _cross_reference_diagnostics(
             payload = item.get("payload") or {}
             if not isinstance(payload, dict):
                 continue
+            normalized_payload = {
+                str(key).casefold(): value for key, value in payload.items()
+            }
             for target_role, columns in target_roles.items():
                 raw_value = next(
                     (
-                        payload.get(column)
+                        normalized_payload.get(column.casefold())
                         for column in columns
-                        if payload.get(column) not in (None, "")
+                        if normalized_payload.get(column.casefold()) not in (None, "")
                     ),
                     None,
                 )
@@ -704,7 +717,8 @@ def parse_standard_workbook(
                             "message": "该行缺少稳定业务标识，已使用工作表行号作为临时标识",
                         }
                     )
-                if key in seen_keys[title]:
+                identity_scope = role or title
+                if key in seen_keys[identity_scope]:
                     warnings.append(
                         {
                             "sheet_name": title,
@@ -715,7 +729,7 @@ def parse_standard_workbook(
                             "message": f"标识 {key} 在本工作表重复出现",
                         }
                     )
-                seen_keys[title].add(key)
+                seen_keys[identity_scope].add(key)
                 items.append(
                     {
                         "sheet_name": title,
@@ -818,6 +832,20 @@ def parse_standard_workbook(
         warnings.extend(_cross_reference_diagnostics(items, import_profile))
 
         counts = Counter(item["sheet_name"] for item in items)
+        role_item_counts = Counter(
+            item["sheet_role"] for item in items if item.get("sheet_role")
+        )
+        role_sheet_counts = Counter(
+            role for role in sheet_roles.values() if role is not None
+        )
+        role_coverage = {
+            role: {
+                "sheet_count": role_sheet_counts.get(role, 0),
+                "item_count": role_item_counts.get(role, 0),
+                "present": role_sheet_counts.get(role, 0) > 0,
+            }
+            for role in import_profile.sheet_roles
+        }
         profile_configuration = json.loads(
             json.dumps(
                 asdict(import_profile),
@@ -852,6 +880,13 @@ def parse_standard_workbook(
                 name for name in workbook.sheetnames if _is_meta_sheet(name, import_profile)
             ],
             "sheet_roles": {name: role for name, role in sheet_roles.items() if role is not None},
+            "role_coverage": role_coverage,
+            "missing_optional_roles": [
+                role
+                for role in import_profile.sheet_roles
+                if role not in import_profile.required_sheet_roles
+                and role_sheet_counts.get(role, 0) == 0
+            ],
         }
         return {"summary": summary, "items": items}
     finally:
