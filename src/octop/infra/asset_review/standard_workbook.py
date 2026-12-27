@@ -89,6 +89,7 @@ class WorkbookImportProfile:
         "标注状态",
         "质量状态",
         "当前有效状态",
+        "是否通过",
         "状态",
     )
     key_column_tokens: tuple[str, ...] = ("id", "编码", "编号", "code")
