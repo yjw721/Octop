@@ -580,3 +580,49 @@ def test_final_docx_renderer_matches_real_appraisal_template_heading_patterns() 
     texts = [paragraph.text for paragraph in result.paragraphs]
     assert "委托人与产权持有人信息已经核实。" in texts
     assert "评估对象和评估范围已按委托资料确认。" in texts
+
+
+def test_confirmed_field_mapping_applies_only_explicit_numeric_date_and_unit_rules() -> None:
+    value, unit, audit = apply_confirmed_field_mapping(
+        "12,000,000",
+        "元",
+        {
+            "mapping_code": "MAP-REVENUE-01",
+            "data_type_conversion": "数值转Decimal",
+            "normalization_rule": "去除千分位分隔符；空白不得自动转为0",
+            "unit_currency_conversion": "元转换为万元：原值/10000；保留原币种和原单位元数据",
+        },
+    )
+    assert value == "1200"
+    assert unit == "万元"
+    assert audit["applied"] is True
+    assert audit["source_value"] == "12,000,000"
+    assert audit["source_unit"] == "元"
+    assert audit["mapping_code"] == "MAP-REVENUE-01"
+    assert audit["applied_operations"] == [
+        "remove_thousands_separator",
+        "decimal_normalization",
+        "yuan_to_ten_thousand_yuan",
+    ]
+
+    date_value, date_unit, date_audit = apply_confirmed_field_mapping(
+        "2025年6月30日",
+        "",
+        {"data_type_conversion": "日期转ISO8601"},
+    )
+    assert date_value == "2025-06-30"
+    assert date_unit == ""
+    assert "date_to_iso8601" in date_audit["applied_operations"]
+
+
+def test_confirmed_field_mapping_does_not_infer_unknown_source_units() -> None:
+    value, unit, audit = apply_confirmed_field_mapping(
+        "12000000",
+        "",
+        {
+            "unit_currency_conversion": "元转换为万元：原值/10000",
+        },
+    )
+    assert value == "12000000"
+    assert unit == ""
+    assert audit["applied"] is False
