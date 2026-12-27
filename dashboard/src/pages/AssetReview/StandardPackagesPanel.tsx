@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Drawer, Empty, Space, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Drawer, Empty, Select, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Check, FileSpreadsheet, RefreshCw, UploadCloud, X } from "lucide-react";
 import {
@@ -24,6 +24,8 @@ export default function StandardPackagesPanel() {
   const [selected, setSelected] = useState<AssetReviewStandardPackage | null>(null);
   const [items, setItems] = useState<AssetReviewStandardItem[]>([]);
   const [itemHasMore, setItemHasMore] = useState(false);
+  const [selectedItemTotal, setSelectedItemTotal] = useState(0);
+  const [selectedSheetRole, setSelectedSheetRole] = useState<string>();
   const [loadingMoreItems, setLoadingMoreItems] = useState(false);
   const [events, setEvents] = useState<AssetReviewStandardPackageEvent[]>([]);
   const [itemEvents, setItemEvents] = useState<Record<string, AssetReviewStandardItemEvent[]>>({});
@@ -51,15 +53,17 @@ export default function StandardPackagesPanel() {
     }
   }, []);
 
-  const loadPackage = useCallback(async (packageId: string) => {
+  const loadPackage = useCallback(async (packageId: string, sheetRole?: string) => {
     try {
       const [result, history] = await Promise.all([
-        assetReviewApi.getStandardPackage(packageId, 100, 0),
+        assetReviewApi.getStandardPackage(packageId, 100, 0, sheetRole),
         assetReviewApi.listStandardPackageEvents(packageId),
       ]);
       setSelected(result.package);
       setItems(result.items);
       setSelectedItemIds([]);
+      setSelectedSheetRole(sheetRole);
+      setSelectedItemTotal(result.total);
       setItemHasMore(result.has_more);
       setEvents(history.items);
     } catch (error) {
@@ -92,11 +96,13 @@ export default function StandardPackagesPanel() {
         selected.package_id,
         100,
         items.length,
+        selectedSheetRole,
       );
       setItems((current) => {
         const known = new Set(current.map((item) => item.item_id));
         return [...current, ...result.items.filter((item) => !known.has(item.item_id))];
       });
+      setSelectedItemTotal(result.total);
       setItemHasMore(result.has_more);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "更多标准数据行加载失败");
@@ -376,7 +382,7 @@ export default function StandardPackagesPanel() {
                     <div>
                       <div>{item.name}</div>
                       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {item.status === "active"
+                        V{item.version_number} · {item.status === "active"
                           ? "已启用"
                           : item.status === "archived"
                             ? "已归档"
@@ -400,7 +406,7 @@ export default function StandardPackagesPanel() {
           </Card>
           <Card
             size="small"
-            title={selected ? selected.name : "请选择导入批次"}
+            title={selected ? `V${selected.version_number} · ${selected.name}` : "请选择导入批次"}
             extra={
               selected ? (
                 <Tag>
@@ -453,6 +459,18 @@ export default function StandardPackagesPanel() {
                 ) : null}
                 <Space wrap style={{ marginBottom: 12 }}>
                   <Tag>数据行 {selected.item_count}</Tag>
+                  <Select
+                    allowClear
+                    showSearch
+                    placeholder="全部主题"
+                    style={{ minWidth: 190 }}
+                    value={selectedSheetRole}
+                    options={Object.keys(roleCoverage).map((role) => ({
+                      label: role,
+                      value: role,
+                    }))}
+                    onChange={(value) => void loadPackage(selected.package_id, value || undefined)}
+                  />
                   <Tag color="success">已确认 {selected.confirmed_count}</Tag>
                   <Tag color="warning">待确认 {selected.pending_count}</Tag>
                   <Tag color={selected.rejected_count > 0 ? "error" : "default"}>
@@ -537,7 +555,7 @@ export default function StandardPackagesPanel() {
                     loading={loadingMoreItems}
                     onClick={() => void loadMoreItems()}
                   >
-                    加载更多数据行（已加载 {items.length}/{selected.item_count}）
+                    加载更多数据行（已加载 {items.length}/{selectedItemTotal}）
                   </Button>
                 ) : null}
                 <Card
