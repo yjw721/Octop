@@ -40,11 +40,10 @@ export default function StandardPackagesPanel() {
       const result = await assetReviewApi.listStandardPackages(100, 0);
       setPackages(result.items);
       setPackageHasMore(result.has_more);
-      setSelected((current) =>
-        current
-          ? result.items.find((item) => item.package_id === current.package_id) ?? null
-          : null,
-      );
+      setSelected((current) => {
+        if (!current) return null;
+        return result.items.find((item) => item.package_id === current.package_id) ?? current;
+      });
     } catch (error) {
       message.error(error instanceof Error ? error.message : "机构标准批次加载失败");
     } finally {
@@ -203,6 +202,19 @@ export default function StandardPackagesPanel() {
       setActivating(false);
     }
   };
+
+  const diagnostics = Array.isArray(selected?.summary.warnings)
+    ? (selected.summary.warnings as Array<Record<string, unknown>>)
+    : [];
+  const roleCoverage =
+    selected?.summary.role_coverage &&
+    typeof selected.summary.role_coverage === "object"
+      ? (selected.summary.role_coverage as Record<
+          string,
+          { present?: boolean; sheet_count?: number; item_count?: number }
+        >)
+      : {};
+  const blockingDiagnostics = diagnostics.filter((item) => item.blocking === true);
 
   const columns: ColumnsType<AssetReviewStandardItem> = [
     { title: "工作表", dataIndex: "sheet_name", width: 150, fixed: "left" },
@@ -405,6 +417,40 @@ export default function StandardPackagesPanel() {
               <Empty description="选择左侧批次查看导入内容" />
             ) : (
               <>
+                {Object.keys(roleCoverage).length > 0 ? (
+                  <Card size="small" title="V2.2 主题覆盖情况" style={{ marginBottom: 12 }}>
+                    <Space wrap>
+                      {Object.entries(roleCoverage).map(([role, coverage]) => (
+                        <Tag key={role} color={coverage.present ? "success" : "default"}>
+                          {role} · {coverage.present ? "已提供" : "缺失"} · {coverage.item_count ?? 0} 行
+                        </Tag>
+                      ))}
+                    </Space>
+                  </Card>
+                ) : null}
+                {diagnostics.length > 0 ? (
+                  <Alert
+                    type={blockingDiagnostics.length > 0 ? "error" : "warning"}
+                    showIcon
+                    style={{ marginBottom: 12 }}
+                    message={`导入诊断：${diagnostics.length} 条，其中阻断 ${blockingDiagnostics.length} 条`}
+                    description={
+                      <Space direction="vertical" size={2}>
+                        {diagnostics.slice(0, 20).map((item, index) => (
+                          <Typography.Text key={`${String(item.code ?? "diagnostic")}-${index}`}>
+                            {String(item.sheet_name ?? "")} 第 {String(item.row_number ?? "")} 行 ·
+                            {String(item.code ?? "diagnostic")} · {String(item.message ?? "")}
+                          </Typography.Text>
+                        ))}
+                        {diagnostics.length > 20 ? (
+                          <Typography.Text type="secondary">
+                            仅显示前 20 条诊断，请下载原始工作簿并结合完整导入摘要复核。
+                          </Typography.Text>
+                        ) : null}
+                      </Space>
+                    }
+                  />
+                ) : null}
                 <Space wrap style={{ marginBottom: 12 }}>
                   <Tag>数据行 {selected.item_count}</Tag>
                   <Tag color="success">已确认 {selected.confirmed_count}</Tag>
