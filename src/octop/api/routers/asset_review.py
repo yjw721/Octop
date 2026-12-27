@@ -670,13 +670,15 @@ def _validate_fact_source_provenance(
         extracted_blocks = read_extracted(source_document_id)
     except (FileNotFoundError, OSError, ValueError) as exc:
         raise ValueError("source document extracted evidence is unavailable") from exc
-    if not any(
-        isinstance(block, dict)
-        and isinstance(block.get("locator"), dict)
-        and block["locator"] == source_locator
+    valid_locators = [
+        block["locator"]
         for block in extracted_blocks
-    ):
+        if isinstance(block, dict) and isinstance(block.get("locator"), dict)
+    ]
+    if source_locator not in valid_locators:
         raise ValueError("source locator does not identify a parsed evidence block")
+    if any(locator not in valid_locators for locator in additional_locators):
+        raise ValueError("context locator does not identify a parsed evidence block")
 
 
 @router.post("/projects/{project_id}/documents", status_code=201)
