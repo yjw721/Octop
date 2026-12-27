@@ -903,11 +903,6 @@ async def parse_project_document(
     if claim_state == "parsed":
         try:
             content = read_source(document_id)
-            if hashlib.sha256(content).hexdigest() != document["sha256"]:
-                raise HTTPException(
-                    status_code=422,
-                    detail="source document integrity check failed",
-                )
             current_document = repo.get_document(document_id)
             if current_document is None:
                 raise HTTPException(status_code=404, detail="document not found")
