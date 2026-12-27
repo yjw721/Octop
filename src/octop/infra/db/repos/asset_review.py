@@ -1716,8 +1716,8 @@ class AssetReviewRepo:
                         "INSERT INTO asset_review_standard_items "
                         "(item_id, package_id, sheet_name, sheet_role, canonical_field_code, "
                         "row_number, item_key, payload_json, responsibility_json, source_status, "
-                        "review_state, created_at) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+                        "review_state, technical_state, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
                         (
                             new_ulid(),
                             package_id,
@@ -1729,6 +1729,11 @@ class AssetReviewRepo:
                             json.dumps(item["payload"], ensure_ascii=False),
                             json.dumps(item.get("responsibility") or [], ensure_ascii=False),
                             item.get("source_status", ""),
+                            (
+                                "pending"
+                                if item.get("sheet_role") in {"cel_rule", "calculation_rule"}
+                                else "not_applicable"
+                            ),
                             ts,
                         ),
                     )
@@ -1815,7 +1820,16 @@ class AssetReviewRepo:
             "AS pending_count, "
             "(SELECT COUNT(*) FROM asset_review_standard_items i "
             "WHERE i.package_id = p.package_id AND i.review_state = 'rejected') "
-            "AS rejected_count "
+            "AS rejected_count, "
+            "(SELECT COUNT(*) FROM asset_review_standard_items i "
+            "WHERE i.package_id = p.package_id AND i.technical_state = 'pending') "
+            "AS technical_pending_count, "
+            "(SELECT COUNT(*) FROM asset_review_standard_items i "
+            "WHERE i.package_id = p.package_id AND i.technical_state = 'failed') "
+            "AS technical_failed_count, "
+            "(SELECT COUNT(*) FROM asset_review_standard_items i "
+            "WHERE i.package_id = p.package_id AND i.technical_state = 'passed') "
+            "AS technical_passed_count "
             "FROM asset_review_standard_packages p"
         )
         params: tuple[Any, ...] = ()
@@ -1880,7 +1894,16 @@ class AssetReviewRepo:
                 "AS pending_count, "
                 "(SELECT COUNT(*) FROM asset_review_standard_items i "
                 "WHERE i.package_id = p.package_id AND i.review_state = 'rejected') "
-                "AS rejected_count "
+                "AS rejected_count, "
+            "(SELECT COUNT(*) FROM asset_review_standard_items i "
+            "WHERE i.package_id = p.package_id AND i.technical_state = 'pending') "
+            "AS technical_pending_count, "
+            "(SELECT COUNT(*) FROM asset_review_standard_items i "
+            "WHERE i.package_id = p.package_id AND i.technical_state = 'failed') "
+            "AS technical_failed_count, "
+            "(SELECT COUNT(*) FROM asset_review_standard_items i "
+            "WHERE i.package_id = p.package_id AND i.technical_state = 'passed') "
+            "AS technical_passed_count "
                 "FROM asset_review_standard_packages p WHERE p.package_id = ?",
                 (package_id,),
             ).fetchone()
