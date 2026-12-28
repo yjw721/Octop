@@ -349,6 +349,52 @@ async def test_document_proposal_api_uses_confirmed_dictionary_and_persists_scop
 
 
 @pytest.mark.asyncio
+async def test_rejected_proposal_does_not_satisfy_required_mapping(
+    tmp_path, monkeypatch
+):
+    pool, repo, user_id, project_id, document_id, _binding = _proposal_context(
+        tmp_path, monkeypatch
+    )
+    server = SimpleNamespace(services=SimpleNamespace(db=pool))
+    user = User(
+        id=user_id,
+        username="fact-proposal-owner",
+        role="user",
+        display_name=None,
+    )
+    try:
+        first = await propose_document_facts(
+            project_id,
+            document_id,
+            body=FactProposalGenerate(),
+            server=server,
+            user=user,
+        )
+        assert first["proposal_count"] == 1
+        rejected = repo.review_fact_proposal(
+            first["items"][0]["proposal_id"],
+            decision="rejected",
+            comment="来源内容与必需映射不符",
+            reviewed_by=user_id,
+        )
+        assert rejected is not None
+        assert rejected["status"] == "rejected"
+
+        repeated = await propose_document_facts(
+            project_id,
+            document_id,
+            body=FactProposalGenerate(),
+            server=server,
+            user=user,
+        )
+        assert repeated["items"][0]["proposal_id"] == rejected["proposal_id"]
+        assert repeated["items"][0]["status"] == "rejected"
+        assert len(repeated["unmatched_required_mappings"]) == 1
+    finally:
+        pool.close()
+
+
+@pytest.mark.asyncio
 async def test_required_mapping_source_type_mismatch_is_reported_and_not_applied(
     tmp_path, monkeypatch
 ):
