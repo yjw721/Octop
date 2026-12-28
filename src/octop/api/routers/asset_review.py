@@ -1692,36 +1692,37 @@ async def propose_document_facts(
         target_code = str(mapping.get("target_field_code") or "")
         source_scope = str(mapping.get("source_sheet_or_section") or "")
         matched = any(
-            proposal.status in {"pending", "confirmed"}
-            and proposal.field_code == target_code
-            and proposal.matched_alias in (mapping.get("aliases") or [])
+            proposal.get("status") in {"pending", "confirmed"}
+            and proposal.get("field_code") == target_code
+            and proposal.get("matched_alias") in (mapping.get("aliases") or [])
             and source_location_matches(
-                proposal.source_locator, mapping.get("source_location")
+                proposal.get("source_locator") or {},
+                mapping.get("source_location"),
             )
             and bool(mapping.get("source_type_match"))
             and (
                 not source_scope
                 or (
                     bool(
-                        proposal.source_locator.get("sheet")
-                        or proposal.source_locator.get("section")
+                        (proposal.get("source_locator") or {}).get("sheet")
+                        or (proposal.get("source_locator") or {}).get("section")
                     )
                     and (
                         source_scope.casefold()
                         in str(
-                            proposal.source_locator.get("sheet")
-                            or proposal.source_locator.get("section")
+                            (proposal.get("source_locator") or {}).get("sheet")
+                            or (proposal.get("source_locator") or {}).get("section")
                             or ""
                         ).casefold()
                         or str(
-                            proposal.source_locator.get("sheet")
-                            or proposal.source_locator.get("section")
+                            (proposal.get("source_locator") or {}).get("sheet")
+                            or (proposal.get("source_locator") or {}).get("section")
                             or ""
                         ).casefold() in source_scope.casefold()
                     )
                 )
             )
-            for proposal in proposals
+            for proposal in persisted
         )
         if not matched:
             unmatched_required_mappings.append(
