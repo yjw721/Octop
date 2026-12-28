@@ -1692,7 +1692,8 @@ async def propose_document_facts(
         target_code = str(mapping.get("target_field_code") or "")
         source_scope = str(mapping.get("source_sheet_or_section") or "")
         matched = any(
-            proposal.field_code == target_code
+            proposal.status in {"pending", "confirmed"}
+            and proposal.field_code == target_code
             and proposal.matched_alias in (mapping.get("aliases") or [])
             and source_location_matches(
                 proposal.source_locator, mapping.get("source_location")
