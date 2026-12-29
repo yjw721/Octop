@@ -1224,6 +1224,32 @@ def render_docx_template(
     return output.getvalue()
 
 
+def _split_markdown_table_row(line: str) -> list[str]:
+    """Split a Markdown table row while preserving escaped pipe characters."""
+    value = line.strip()
+    if value.startswith("|"):
+        value = value[1:]
+    if value.endswith("|") and not value.endswith("\\\\|"):
+        value = value[:-1]
+    cells: list[str] = []
+    current: list[str] = []
+    escaped = False
+    for character in value:
+        if escaped:
+            current.append(character)
+            escaped = False
+        elif character == "\\\\":
+            escaped = True
+        elif character == "|":
+            cells.append("".join(current).strip())
+            current = []
+        else:
+            current.append(character)
+    if escaped:
+        current.append("\\\\")
+    cells.append("".join(current).strip())
+    return cells
+
 def render_docx_with_chapter_sections(
     template_bytes: bytes,
     field_values: Mapping[str, Any],
@@ -1311,7 +1337,7 @@ def render_docx_with_chapter_sections(
                     lines[line_index + 1].strip(),
                 )
             ):
-                headers = [cell.strip() for cell in line.strip("|").split("|")]
+                headers = _split_markdown_table_row(line)
                 if hasattr(heading._parent, "_tc"):
                     table = heading._parent.add_table(rows=1, cols=len(headers))
                 else:
@@ -1326,13 +1352,15 @@ def render_docx_with_chapter_sections(
                 cursor = table._tbl
                 line_index += 2
                 while line_index < len(lines) and lines[line_index].strip().startswith("|"):
-                    cells = [
-                        cell.strip()
-                        for cell in lines[line_index].strip().strip("|").split("|")
-                    ]
+                    cells = _split_markdown_table_row(lines[line_index])
+                    if len(cells) != len(headers):
+                        raise ValueError(
+                            f"chapter {section.get('section_code')} contains a Markdown "
+                            "table row with a different number of cells than its header"
+                        )
                     row = table.add_row()
-                    for column in range(len(headers)):
-                        row.cells[column].text = cells[column] if column < len(cells) else ""
+                    for column, cell in enumerate(cells):
+                        row.cells[column].text = cell
                     line_index += 1
                 continue
 
