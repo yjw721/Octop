@@ -1071,3 +1071,58 @@ def test_confirmed_mapping_source_location_restricts_target_cell() -> None:
         "row": 2,
         "cells": ["A2", "B2"],
     }
+
+
+def test_chapter_renderer_preserves_escaped_pipe_in_markdown_table() -> None:
+    source = Document()
+    source.add_heading("评估结论", level=1)
+    buffer = BytesIO()
+    source.save(buffer)
+
+    rendered = render_docx_with_chapter_sections(
+        buffer.getvalue(),
+        {},
+        {},
+        [
+            {
+                "section_code": "CONCLUSION",
+                "section_name": "评估结论",
+                "ordinal": 1,
+                "content_markdown": (
+                    "| 指标 | 说明 |\\n"
+                    "| --- | --- |\\n"
+                    "| 收益率 | 12\\\\|13% |"
+                ),
+            }
+        ],
+    )
+    output = Document(BytesIO(rendered))
+    assert output.tables[0].rows[1].cells[1].text == "12|13%"
+
+
+def test_chapter_renderer_rejects_markdown_table_rows_with_wrong_width() -> None:
+    import pytest
+
+    source = Document()
+    source.add_heading("评估结论", level=1)
+    buffer = BytesIO()
+    source.save(buffer)
+
+    with pytest.raises(ValueError, match="different number of cells"):
+        render_docx_with_chapter_sections(
+            buffer.getvalue(),
+            {},
+            {},
+            [
+                {
+                    "section_code": "CONCLUSION",
+                    "section_name": "评估结论",
+                    "ordinal": 1,
+                    "content_markdown": (
+                        "| 指标 | 说明 |\\n"
+                        "| --- | --- |\\n"
+                        "| 收益率 | 12% | 多余单元格 |"
+                    ),
+                }
+            ],
+        )
