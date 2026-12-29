@@ -1089,9 +1089,9 @@ def test_chapter_renderer_preserves_escaped_pipe_in_markdown_table() -> None:
                 "section_name": "评估结论",
                 "ordinal": 1,
                 "content_markdown": (
-                    "| 指标 | 说明 |\\n"
-                    "| --- | --- |\\n"
-                    "| 收益率 | 12\\\\|13% |"
+                    "| 指标 | 说明 |\n"
+                    "| --- | --- |\n"
+                    "| 收益率 | 12\\|13% |"
                 ),
             }
         ],
@@ -1119,8 +1119,8 @@ def test_chapter_renderer_rejects_markdown_table_rows_with_wrong_width() -> None
                     "section_name": "评估结论",
                     "ordinal": 1,
                     "content_markdown": (
-                        "| 指标 | 说明 |\\n"
-                        "| --- | --- |\\n"
+                        "| 指标 | 说明 |\n"
+                        "| --- | --- |\n"
                         "| 收益率 | 12% | 多余单元格 |"
                     ),
                 }
