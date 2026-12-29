@@ -1229,7 +1229,7 @@ def _split_markdown_table_row(line: str) -> list[str]:
     value = line.strip()
     if value.startswith("|"):
         value = value[1:]
-    if value.endswith("|") and not value.endswith("\\\\|"):
+    if value.endswith("|") and not value.endswith("\\|"):
         value = value[:-1]
     cells: list[str] = []
     current: list[str] = []
@@ -1238,7 +1238,7 @@ def _split_markdown_table_row(line: str) -> list[str]:
         if escaped:
             current.append(character)
             escaped = False
-        elif character == "\\\\":
+        elif character == "\\":
             escaped = True
         elif character == "|":
             cells.append("".join(current).strip())
@@ -1246,7 +1246,7 @@ def _split_markdown_table_row(line: str) -> list[str]:
         else:
             current.append(character)
     if escaped:
-        current.append("\\\\")
+        current.append("\\")
     cells.append("".join(current).strip())
     return cells
 
