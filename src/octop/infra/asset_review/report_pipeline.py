@@ -1250,6 +1250,7 @@ def _split_markdown_table_row(line: str) -> list[str]:
     cells.append("".join(current).strip())
     return cells
 
+
 def render_docx_with_chapter_sections(
     template_bytes: bytes,
     field_values: Mapping[str, Any],
