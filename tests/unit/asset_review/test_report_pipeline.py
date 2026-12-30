@@ -1091,13 +1091,15 @@ def test_chapter_renderer_preserves_escaped_pipe_in_markdown_table() -> None:
                 "content_markdown": (
                     "| 指标 | 说明 |\n"
                     "| --- | --- |\n"
-                    "| 收益率 | 12\\|13% |"
+                    "| 收益率 | 12\\|13% |\\n"
+                    "| 路径 | C:\\项目\\资料 |"
                 ),
             }
         ],
     )
     output = Document(BytesIO(rendered))
     assert output.tables[0].rows[1].cells[1].text == "12|13%"
+    assert output.tables[0].rows[2].cells[1].text == "C:\\项目\\资料"
 
 
 def test_chapter_renderer_rejects_markdown_table_rows_with_wrong_width() -> None:
