@@ -1118,8 +1118,8 @@ def test_chapter_renderer_uses_backslash_parity_for_table_delimiters() -> None:
                 "section_name": "评估结论",
                 "ordinal": 1,
                 "content_markdown": (
-                    "| 类型 | 路径 | 说明 |\\n"
-                    "| --- | --- | --- |\\n"
+                    "| 类型 | 路径 | 说明 |\n"
+                    "| --- | --- | --- |\n"
                     r"| 双反斜杠 | C:\\|项目目录 | 分隔符应生效 |"
                 ),
             }
@@ -1128,6 +1128,7 @@ def test_chapter_renderer_uses_backslash_parity_for_table_delimiters() -> None:
     output = Document(BytesIO(rendered))
     assert output.tables[0].rows[1].cells[1].text == "C:\\"
     assert output.tables[0].rows[1].cells[2].text == "项目目录"
+
 
 def test_chapter_renderer_rejects_markdown_table_rows_with_wrong_width() -> None:
     import pytest
