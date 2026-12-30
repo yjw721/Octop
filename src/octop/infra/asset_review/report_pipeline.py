@@ -1229,9 +1229,15 @@ def _split_markdown_table_row(line: str) -> list[str]:
     value = line.strip()
     if value.startswith("|"):
         value = value[1:]
-    trailing_slashes = len(value) - len(value.rstrip("\\"))
-    if value.endswith("|") and trailing_slashes % 2 == 0:
-        value = value[:-1]
+    trailing_slashes = 0
+    if value.endswith("|"):
+        pipe_index = len(value) - 1
+        cursor = pipe_index - 1
+        while cursor >= 0 and value[cursor] == "\\":
+            trailing_slashes += 1
+            cursor -= 1
+        if trailing_slashes % 2 == 0:
+            value = value[:-1]
     cells: list[str] = []
     current: list[str] = []
     index = 0
