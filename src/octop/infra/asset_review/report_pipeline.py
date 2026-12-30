@@ -1225,39 +1225,51 @@ def render_docx_template(
 
 
 def _split_markdown_table_row(line: str) -> list[str]:
-    """Split a Markdown table row without consuming unrelated backslashes."""
+    """Split a Markdown table row using backslash parity for escaped pipes."""
     value = line.strip()
     if value.startswith("|"):
         value = value[1:]
-    trailing_slashes = 0
     if value.endswith("|"):
-        pipe_index = len(value) - 1
-        cursor = pipe_index - 1
+        trailing_slashes = 0
+        cursor = len(value) - 2
         while cursor >= 0 and value[cursor] == "\\":
             trailing_slashes += 1
             cursor -= 1
         if trailing_slashes % 2 == 0:
             value = value[:-1]
+
     cells: list[str] = []
     current: list[str] = []
     index = 0
     while index < len(value):
-        character = value[index]
-        if character == "\\" and index + 1 < len(value):
-            following = value[index + 1]
-            if following == "|":
+        if value[index] != "\\":
+            if value[index] == "|":
+                cells.append("".join(current).strip())
+                current = []
+            else:
+                current.append(value[index])
+            index += 1
+            continue
+
+        run_end = index
+        while run_end < len(value) and value[run_end] == "\\":
+            run_end += 1
+        slash_count = run_end - index
+        current.extend("\\" * (slash_count // 2))
+        if run_end < len(value) and value[run_end] == "|":
+            if slash_count % 2:
                 current.append("|")
-                index += 2
-                continue
-        if character == "|":
-            cells.append("".join(current).strip())
-            current = []
+            else:
+                cells.append("".join(current).strip())
+                current = []
+            index = run_end + 1
         else:
-            current.append(character)
-        index += 1
+            if slash_count % 2:
+                current.append("\\")
+            index = run_end
+
     cells.append("".join(current).strip())
     return cells
-
 
 def render_docx_with_chapter_sections(
     template_bytes: bytes,
