@@ -1225,28 +1225,30 @@ def render_docx_template(
 
 
 def _split_markdown_table_row(line: str) -> list[str]:
-    """Split a Markdown table row while preserving escaped pipe characters."""
+    """Split a Markdown table row without consuming unrelated backslashes."""
     value = line.strip()
     if value.startswith("|"):
         value = value[1:]
-    if value.endswith("|") and not value.endswith("\\|"):
+    trailing_slashes = len(value) - len(value.rstrip("\\"))
+    if value.endswith("|") and trailing_slashes % 2 == 0:
         value = value[:-1]
     cells: list[str] = []
     current: list[str] = []
-    escaped = False
-    for character in value:
-        if escaped:
-            current.append(character)
-            escaped = False
-        elif character == "\\":
-            escaped = True
-        elif character == "|":
+    index = 0
+    while index < len(value):
+        character = value[index]
+        if character == "\\" and index + 1 < len(value):
+            following = value[index + 1]
+            if following == "|":
+                current.append("|")
+                index += 2
+                continue
+        if character == "|":
             cells.append("".join(current).strip())
             current = []
         else:
             current.append(character)
-    if escaped:
-        current.append("\\")
+        index += 1
     cells.append("".join(current).strip())
     return cells
 
