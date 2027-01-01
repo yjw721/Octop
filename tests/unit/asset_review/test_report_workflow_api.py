@@ -729,3 +729,61 @@ def test_fact_change_marks_active_report_snapshot_stale_and_blocks_submission(
             )
     finally:
         pool.close()
+
+
+def test_only_latest_chapter_draft_version_can_be_reviewed(
+    tmp_path: Path,
+) -> None:
+    pool, _server, repo, report, owner_id, _reviewer_id, _outsider_id = _report_context(
+        tmp_path
+    )
+    try:
+        original = repo.create_chapter_draft(
+            report_id=str(report["report_id"]),
+            section_code="C1",
+            content_markdown="第一版章节内容。",
+            citations=[],
+            missing_data=[],
+            warnings=[],
+            model_ref="local/test",
+            prompt_version="test",
+            input_snapshot={},
+            created_by=owner_id,
+        )
+        revised = repo.create_chapter_draft(
+            report_id=str(report["report_id"]),
+            section_code="C1",
+            content_markdown="第二版章节内容。",
+            citations=[],
+            missing_data=[],
+            warnings=[],
+            model_ref="human/revision",
+            prompt_version="test",
+            input_snapshot={
+                "revision_of": original["draft_id"],
+                "revision_reason": "修正章节内容",
+            },
+            created_by=owner_id,
+        )
+
+        assert revised["version"] == original["version"] + 1
+        with pytest.raises(ValueError, match="only the latest chapter draft can be reviewed"):
+            repo.review_chapter_draft(
+                draft_id=str(original["draft_id"]),
+                decision="accepted",
+                comment="不应接受过期版本。",
+                reviewed_by=owner_id,
+            )
+
+        accepted = repo.review_chapter_draft(
+            draft_id=str(revised["draft_id"]),
+            decision="accepted",
+            comment="已复核最新版本。",
+            reviewed_by=owner_id,
+        )
+        assert accepted is not None and accepted["status"] == "accepted"
+        assert repo.get_chapter_draft(str(original["draft_id"]))["status"] == "draft"
+        assert repo.get_report(str(report["report_id"]))["sections"][0]["status"] == "reviewed"
+    finally:
+        pool.close()
+
