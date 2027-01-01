@@ -787,3 +787,48 @@ def test_only_latest_chapter_draft_version_can_be_reviewed(
     finally:
         pool.close()
 
+
+def test_stale_report_blocks_chapter_review_after_fact_change(
+    tmp_path: Path,
+) -> None:
+    pool, _server, repo, report, owner_id, _reviewer_id, _outsider_id = _report_context(
+        tmp_path
+    )
+    try:
+        draft = repo.create_chapter_draft(
+            report_id=str(report["report_id"]),
+            section_code="C1",
+            content_markdown="基于报告事实快照生成的章节内容。",
+            citations=[],
+            missing_data=[],
+            warnings=[],
+            model_ref="local/test",
+            prompt_version="test",
+            input_snapshot={},
+            created_by=owner_id,
+        )
+        repo.create_fact_version(
+            project_id=str(report["project_id"]),
+            field_code="VALUATION_DATE",
+            subject_key="ENTITY_A",
+            period_key="FY2025",
+            value="2025-12-31",
+            unit="",
+            source_document_id=None,
+            source_locator={},
+            created_by=owner_id,
+        )
+
+        stale = repo.get_report(str(report["report_id"]))
+        assert stale is not None and stale["is_stale"] is True
+        with pytest.raises(ValueError, match="report fact snapshot is stale"):
+            repo.review_chapter_draft(
+                draft_id=str(draft["draft_id"]),
+                decision="accepted",
+                comment="不得审核过期快照。",
+                reviewed_by=owner_id,
+            )
+        assert repo.get_chapter_draft(str(draft["draft_id"]))["status"] == "draft"
+    finally:
+        pool.close()
+
