@@ -3392,7 +3392,7 @@ class AssetReviewRepo:
             if draft_hint is None:
                 return None
             report_query = (
-                "SELECT r.workflow_status, p.owner_user_id, p.project_id "
+                "SELECT r.workflow_status, r.is_stale, p.owner_user_id, p.project_id "
                 "FROM asset_review_reports r "
                 "JOIN asset_review_projects p ON p.project_id = r.project_id "
                 "WHERE r.report_id = ?"
