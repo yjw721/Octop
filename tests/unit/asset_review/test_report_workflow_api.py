@@ -545,7 +545,10 @@ async def test_accepted_chapter_can_be_revised_as_a_new_version_during_rectifica
             reviewed_by=owner_id,
         )
         assert revised_accepted is not None and revised_accepted["status"] == "accepted"
-        assert repo.get_report(str(report["report_id"]))["sections"][0]["status"] == "reviewed"
+        assert (
+            repo.get_report(str(report["report_id"]))["sections"][0]["status"]
+            == "reviewed"
+        )
     finally:
         pool.close()
 
@@ -767,7 +770,9 @@ def test_only_latest_chapter_draft_version_can_be_reviewed(
         )
 
         assert revised["version"] == original["version"] + 1
-        with pytest.raises(ValueError, match="only the latest chapter draft can be reviewed"):
+        with pytest.raises(
+            ValueError, match="only the latest chapter draft can be reviewed"
+        ):
             repo.review_chapter_draft(
                 draft_id=str(original["draft_id"]),
                 decision="accepted",
