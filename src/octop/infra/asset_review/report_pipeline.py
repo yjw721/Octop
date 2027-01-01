@@ -1255,8 +1255,8 @@ def _split_markdown_table_row(line: str) -> list[str]:
         while run_end < len(value) and value[run_end] == "\\":
             run_end += 1
         slash_count = run_end - index
-        current.extend("\\" * (slash_count // 2))
         if run_end < len(value) and value[run_end] == "|":
+            current.extend("\\\\" * (slash_count // 2))
             if slash_count % 2:
                 current.append("|")
             else:
@@ -1264,8 +1264,7 @@ def _split_markdown_table_row(line: str) -> list[str]:
                 current = []
             index = run_end + 1
         else:
-            if slash_count % 2:
-                current.append("\\")
+            current.extend("\\\\" * slash_count)
             index = run_end
 
     cells.append("".join(current).strip())
