@@ -1146,9 +1146,9 @@ def test_chapter_renderer_preserves_consecutive_backslashes_not_before_pipe() ->
                 "section_name": "评估结论",
                 "ordinal": 1,
                 "content_markdown": (
-                    "| 类型 | 路径 |\\n"
-                    "| --- | --- |\\n"
-                    r"| Windows 路径 | C:\\\\项目\\\\资料 |"
+                    "| 类型 | 路径 |\n"
+                    "| --- | --- |\n"
+                    r"| Windows 路径 | C:\\项目\\资料 |"
                 ),
             }
         ],
